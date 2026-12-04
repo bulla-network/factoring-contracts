@@ -204,8 +204,12 @@ Deployment addresses and ABIs are stored in the `deployments/` directory.
 
 ### Audits
 
--   Latest audit report: `audits/report_2024_10_03.pdf`
--   Audit scope: See `audit_scope.md`
+All smart contract audits were conducted by LPHAC (`0xleastwood` & `kamensec`):
+
+-   **2026-07-30 (V2.2 — latest):** [`audits/report-2026-07-30.pdf`](audits/report-2026-07-30.pdf) (`20ec4a6` → `5c67916`) — scope in [`audits/V2_2_AUDIT_SCOPE.md`](audits/V2_2_AUDIT_SCOPE.md)
+-   **2025-12-24 (V2.1 / Core V2):** [`audits/report-2025-12-24.pdf`](audits/report-2025-12-24.pdf) (`b003dca` → `90ba7e8`) — post-V2 changelog in [`audits/FACTORING_AUDIT_CHANGELOG_POST_V2.md`](audits/FACTORING_AUDIT_CHANGELOG_POST_V2.md)
+-   **2025-09-04 (V2 / Core V2):** [`audits/report-2025-09-04.pdf`](audits/report-2025-09-04.pdf) (`063ed28` → `b003dca`) — scope in [`audit_scope.md`](audit_scope.md)
+-   **2024-10-03 (V1):** [`audits/report_2024_10_03.pdf`](audits/report_2024_10_03.pdf) (`a354fe5` → `0aa634a`)
 
 ## License
 
