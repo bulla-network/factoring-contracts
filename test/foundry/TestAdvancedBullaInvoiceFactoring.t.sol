@@ -2,7 +2,6 @@
 pragma solidity ^0.8.20;
 
 import 'forge-std/Test.sol';
-import { BullaFactoringV2_2 } from 'contracts/BullaFactoring.sol';
 import { CommonSetup } from './CommonSetup.t.sol';
 import { MockUSDC } from 'contracts/mocks/MockUSDC.sol';
 import {CreateInvoiceParams, InterestConfig} from "bulla-contracts-v2/src/interfaces/IBullaInvoice.sol";
@@ -11,6 +10,7 @@ import {CreateClaimApprovalType} from "bulla-contracts-v2/src/types/Types.sol";
 import {EIP712Helper} from './utils/EIP712Helper.sol';
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 import "contracts/interfaces/IBullaFactoring.sol";
+import {PoolTypes} from "./helpers/PoolTypes.sol";
 
 contract TestAdvancedBullaInvoiceFactoring is CommonSetup {
     
@@ -27,7 +27,7 @@ contract TestAdvancedBullaInvoiceFactoring is CommonSetup {
         sigHelper = new EIP712Helper(address(bullaClaim));
         
         // Add factoring pool to feeExemption whitelist
-        feeExemptionWhitelist.allow(address(bullaFactoring));
+        feeExemptionWhitelist.allow(_creditModuleAddress());
 
         // Set up approval for bob to create invoices through BullaInvoice
         bullaClaim.approvalRegistry().permitCreateClaim({
@@ -50,7 +50,7 @@ contract TestAdvancedBullaInvoiceFactoring is CommonSetup {
     function testBullaInvoiceComplexInterestCalculation() public {
         uint256 initialDeposit = 500000;
         vm.startPrank(alice);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         uint256 invoiceAmount = 250000;
@@ -68,7 +68,7 @@ contract TestAdvancedBullaInvoiceFactoring is CommonSetup {
         vm.stopPrank();
 
         vm.startPrank(bob);
-        IERC721(address(bullaInvoice)).approve(address(bullaFactoring), invoiceId);
+        IERC721(address(bullaInvoice)).approve(_creditModuleAddress(), invoiceId);
         _fundInvoice(invoiceId, upfrontBps, address(0));
         vm.stopPrank();
 
@@ -83,7 +83,7 @@ contract TestAdvancedBullaInvoiceFactoring is CommonSetup {
         for (uint256 i = 0; i < paymentTimes.length; i++) {
             vm.warp(block.timestamp + paymentTimes[i]);
             
-        (, uint256 trueInterest, uint256 trueSpreadAmount, uint256 trueAdminFee) = bullaFactoring.calculateKickbackAmount(invoiceId);
+        (, uint256 trueInterest, uint256 trueSpreadAmount, uint256 trueAdminFee) = _calculateKickbackAmount(invoiceId);
             
             // Interest should increase with time
             if (i > 0) {
@@ -107,7 +107,7 @@ contract TestAdvancedBullaInvoiceFactoring is CommonSetup {
     function testBullaInvoiceMultipleInvoicesWithDifferentInterestRates() public {
         uint256 initialDeposit = 1000000;
         vm.startPrank(alice);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         uint256 invoiceAmount = 100000;
@@ -130,7 +130,7 @@ contract TestAdvancedBullaInvoiceFactoring is CommonSetup {
             vm.stopPrank();
 
             vm.startPrank(bob);
-            IERC721(address(bullaInvoice)).approve(address(bullaFactoring), invoiceIds[i]);
+            IERC721(address(bullaInvoice)).approve(_creditModuleAddress(), invoiceIds[i]);
             _fundInvoice(invoiceIds[i], upfrontBps, address(0));
             vm.stopPrank();
         }
@@ -138,10 +138,10 @@ contract TestAdvancedBullaInvoiceFactoring is CommonSetup {
         // Fast forward and pay all invoices
         vm.warp(block.timestamp + 60 days);
 
-        uint256 totalAccruedProfitsBefore = bullaFactoring.calculateAccruedProfits();
+        uint256 totalAccruedProfitsBefore = _accruedProfits();
         assertGt(totalAccruedProfitsBefore, 0);
 
-        uint256 pricePerShareBefore = bullaFactoring.pricePerShare();
+        uint256 pricePerShareBefore = _pricePerShare();
 
         for (uint256 i = 0; i < invoiceIds.length; i++) {
             IInvoiceProviderAdapterV2.Invoice memory invoice = invoiceAdapterBulla.getInvoiceDetails(invoiceIds[i]);
@@ -152,7 +152,7 @@ contract TestAdvancedBullaInvoiceFactoring is CommonSetup {
             vm.stopPrank();
         }
         
-        uint256 pricePerShareAfter = bullaFactoring.pricePerShare();
+        uint256 pricePerShareAfter = _pricePerShare();
 
         assertGt(pricePerShareAfter, pricePerShareBefore, "Price per share should increase after all invoices are paid");
     }
@@ -160,7 +160,7 @@ contract TestAdvancedBullaInvoiceFactoring is CommonSetup {
     function testBullaInvoiceFactoringCapacityLimits() public {
         uint256 initialDeposit = 100000; // Limited deposit
         vm.startPrank(alice);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         uint256 largeInvoiceAmount = 150000; // More than available capital
@@ -179,14 +179,14 @@ contract TestAdvancedBullaInvoiceFactoring is CommonSetup {
 
         // Try to fund invoice when insufficient capital
         vm.startPrank(bob);
-        IERC721(address(bullaInvoice)).approve(address(bullaFactoring), invoiceId);
+        IERC721(address(bullaInvoice)).approve(_creditModuleAddress(), invoiceId);
 
 
-        (uint256 fundedAmountGross, , , , , , ) = bullaFactoring.calculateTargetFees(invoiceId, upfrontBps);
+        (uint256 fundedAmountGross, , , , , , ) = _calculateTargetFees(invoiceId, upfrontBps);
         
         // fundedAmountGross now includes protocol fee
         // Should revert due to insufficient funds
-        vm.expectRevert(abi.encodeWithSelector(BullaFactoringV2_2.InsufficientFunds.selector, initialDeposit, fundedAmountGross));
+        vm.expectRevert(abi.encodeWithSelector(PoolTypes.InsufficientFunds.selector, initialDeposit, fundedAmountGross));
         _fundInvoiceExpectRevert(invoiceId, upfrontBps, address(0));
         vm.stopPrank();
     }
@@ -194,7 +194,7 @@ contract TestAdvancedBullaInvoiceFactoring is CommonSetup {
     function testBullaInvoiceMultipleFundingAttempts() public{
         uint256 initialDeposit = 200000;
         vm.startPrank(alice);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         uint256 invoiceAmount = 100000;
@@ -213,7 +213,7 @@ contract TestAdvancedBullaInvoiceFactoring is CommonSetup {
 
         // Fund invoice first time
         vm.startPrank(bob);
-        IERC721(address(bullaInvoice)).approve(address(bullaFactoring), invoiceId);
+        IERC721(address(bullaInvoice)).approve(_creditModuleAddress(), invoiceId);
         _fundInvoice(invoiceId, upfrontBps, address(0));
         vm.stopPrank();
 
@@ -230,7 +230,7 @@ contract TestAdvancedBullaInvoiceFactoring is CommonSetup {
         uint256 initialDeposit = 100_000_000; // 100 USDC
         
         vm.startPrank(alice);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         uint256 _dueBy = block.timestamp + 365 days;
@@ -244,21 +244,21 @@ contract TestAdvancedBullaInvoiceFactoring is CommonSetup {
         vm.stopPrank();
 
         vm.startPrank(bob);
-        IERC721(address(bullaInvoice)).approve(address(bullaFactoring), invoiceId);
+        IERC721(address(bullaInvoice)).approve(_creditModuleAddress(), invoiceId);
         _fundInvoice(invoiceId, upfrontBps, address(0));
         vm.stopPrank();
 
         // Check approval and validate per-second interest rate is not 0
-        (,,,,,,,,,,,,,uint256 perSecondInterestRateRay) = bullaFactoring.approvedInvoices(invoiceId);
+        (,,,,,,,,,,,,,uint256 perSecondInterestRateRay) = _approvedInvoices(invoiceId);
         assertGt(perSecondInterestRateRay, 0, "Per-second interest rate should not be 0");
 
         // Record accrued profits at 1,000 second intervals (i * 1000 seconds, up to 10,000 seconds)
         uint256[] memory accruedAtInterval = new uint256[](11);
-        accruedAtInterval[0] = bullaFactoring.calculateAccruedProfits();
+        accruedAtInterval[0] = _accruedProfits();
 
         for (uint256 i = 1; i <= 10; i++) {
             vm.warp(i * 1000 seconds);
-            accruedAtInterval[i] = bullaFactoring.calculateAccruedProfits();
+            accruedAtInterval[i] = _accruedProfits();
         }
 
         // Log the accrual at each 1,000 second interval

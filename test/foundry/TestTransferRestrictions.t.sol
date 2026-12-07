@@ -2,7 +2,6 @@
 pragma solidity ^0.8.20;
 
 import 'forge-std/Test.sol';
-import { BullaFactoringV2_2 } from 'contracts/BullaFactoring.sol';
 import { CommonSetup } from './CommonSetup.t.sol';
 
 contract TestTransferRestrictions is CommonSetup {
@@ -11,7 +10,7 @@ contract TestTransferRestrictions is CommonSetup {
 
     function _depositAs(address user, uint256 amount) internal returns (uint256 shares) {
         vm.startPrank(user);
-        shares = bullaFactoring.deposit(amount, user);
+        shares = _deposit(amount, user);
         vm.stopPrank();
     }
 
@@ -19,11 +18,11 @@ contract TestTransferRestrictions is CommonSetup {
         uint256 shares = _depositAs(alice, DEPOSIT_AMOUNT);
 
         vm.startPrank(alice);
-        bullaFactoring.transfer(bob, shares);
+        _shareToken().transfer(bob, shares);
         vm.stopPrank();
 
-        assertEq(bullaFactoring.balanceOf(bob), shares);
-        assertEq(bullaFactoring.balanceOf(alice), 0);
+        assertEq(_shareToken().balanceOf(bob), shares);
+        assertEq(_shareToken().balanceOf(alice), 0);
     }
 
     function testTransferToUnapprovedAddressReverts() public {
@@ -31,7 +30,7 @@ contract TestTransferRestrictions is CommonSetup {
 
         vm.startPrank(alice);
         vm.expectRevert(abi.encodeWithSignature("UnauthorizedTransfer(address)", charlie));
-        bullaFactoring.transfer(charlie, shares);
+        _shareToken().transfer(charlie, shares);
         vm.stopPrank();
     }
 
@@ -43,7 +42,7 @@ contract TestTransferRestrictions is CommonSetup {
 
         vm.startPrank(alice);
         vm.expectRevert(abi.encodeWithSignature("UnauthorizedTransfer(address)", alice));
-        bullaFactoring.transfer(bob, shares);
+        _shareToken().transfer(bob, shares);
         vm.stopPrank();
     }
 
@@ -52,16 +51,16 @@ contract TestTransferRestrictions is CommonSetup {
 
         // alice approves bob to spend her shares
         vm.startPrank(alice);
-        bullaFactoring.approve(bob, shares);
+        _shareToken().approve(bob, shares);
         vm.stopPrank();
 
         // bob transfers alice's shares to himself
         vm.startPrank(bob);
-        bullaFactoring.transferFrom(alice, bob, shares);
+        _shareToken().transferFrom(alice, bob, shares);
         vm.stopPrank();
 
-        assertEq(bullaFactoring.balanceOf(bob), shares);
-        assertEq(bullaFactoring.balanceOf(alice), 0);
+        assertEq(_shareToken().balanceOf(bob), shares);
+        assertEq(_shareToken().balanceOf(alice), 0);
     }
 
     function testTransferFromToUnapprovedReverts() public {
@@ -69,31 +68,31 @@ contract TestTransferRestrictions is CommonSetup {
 
         // alice approves bob to spend her shares
         vm.startPrank(alice);
-        bullaFactoring.approve(bob, shares);
+        _shareToken().approve(bob, shares);
         vm.stopPrank();
 
         // bob tries to transfer alice's shares to charlie (unapproved)
         vm.startPrank(bob);
         vm.expectRevert(abi.encodeWithSignature("UnauthorizedTransfer(address)", charlie));
-        bullaFactoring.transferFrom(alice, charlie, shares);
+        _shareToken().transferFrom(alice, charlie, shares);
         vm.stopPrank();
     }
 
     function testDepositStillWorksForApprovedUser() public {
         uint256 shares = _depositAs(alice, DEPOSIT_AMOUNT);
         assertGt(shares, 0);
-        assertEq(bullaFactoring.balanceOf(alice), shares);
+        assertEq(_shareToken().balanceOf(alice), shares);
     }
 
     function testRedeemStillWorksForApprovedUser() public {
         uint256 shares = _depositAs(alice, DEPOSIT_AMOUNT);
 
         vm.startPrank(alice);
-        uint256 assets = bullaFactoring.redeem(shares, alice, alice);
+        uint256 assets = _redeem(shares, alice, alice);
         vm.stopPrank();
 
         assertGt(assets, 0);
-        assertEq(bullaFactoring.balanceOf(alice), 0);
+        assertEq(_shareToken().balanceOf(alice), 0);
     }
 
     function testNewlyApprovedAddressCanReceiveTransfer() public {
@@ -103,17 +102,17 @@ contract TestTransferRestrictions is CommonSetup {
         depositPermissions.allow(charlie);
 
         vm.startPrank(alice);
-        bullaFactoring.transfer(charlie, shares);
+        _shareToken().transfer(charlie, shares);
         vm.stopPrank();
 
-        assertEq(bullaFactoring.balanceOf(charlie), shares);
+        assertEq(_shareToken().balanceOf(charlie), shares);
     }
 
     function testDepositToUnapprovedReceiverReverts() public {
         // alice is approved, charlie is not — alice cannot mint shares to charlie
         vm.startPrank(alice);
         vm.expectRevert(abi.encodeWithSignature("UnauthorizedDeposit(address)", charlie));
-        bullaFactoring.deposit(DEPOSIT_AMOUNT, charlie);
+        _deposit(DEPOSIT_AMOUNT, charlie);
         vm.stopPrank();
     }
 
@@ -125,7 +124,7 @@ function testRemovedUserCannotTransfer() public {
 
         vm.startPrank(bob);
         vm.expectRevert(abi.encodeWithSignature("UnauthorizedTransfer(address)", bob));
-        bullaFactoring.transfer(alice, shares);
+        _shareToken().transfer(alice, shares);
         vm.stopPrank();
     }
 }

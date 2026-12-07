@@ -2,7 +2,7 @@
 pragma solidity ^0.8.20;
 
 import "./CommonSetup.t.sol";
-import {IBullaFactoringV2_2} from "../../contracts/interfaces/IBullaFactoring.sol";
+import {PoolTypes} from "./helpers/PoolTypes.sol";
 
 contract TestBatchOperations is CommonSetup {
 
@@ -21,22 +21,22 @@ contract TestBatchOperations is CommonSetup {
 
     /// @dev Batch-approves 3 invoices via the batch interface
     function _batchApprove3(uint256 id1, uint256 id2, uint256 id3) internal {
-        IBullaFactoringV2_2.ApproveInvoiceParams[] memory params = new IBullaFactoringV2_2.ApproveInvoiceParams[](3);
-        params[0] = IBullaFactoringV2_2.ApproveInvoiceParams({
+        PoolTypes.ApproveInvoiceParams[] memory params = new PoolTypes.ApproveInvoiceParams[](3);
+        params[0] = PoolTypes.ApproveInvoiceParams({
             invoiceId: id1,
             targetYieldBps: targetYield,
             spreadBps: spreadBps,
             upfrontBps: upfrontBps,
             initialInvoiceValueOverride: 0
         });
-        params[1] = IBullaFactoringV2_2.ApproveInvoiceParams({
+        params[1] = PoolTypes.ApproveInvoiceParams({
             invoiceId: id2,
             targetYieldBps: targetYield,
             spreadBps: spreadBps,
             upfrontBps: upfrontBps,
             initialInvoiceValueOverride: 0
         });
-        params[2] = IBullaFactoringV2_2.ApproveInvoiceParams({
+        params[2] = PoolTypes.ApproveInvoiceParams({
             invoiceId: id3,
             targetYieldBps: targetYield,
             spreadBps: spreadBps,
@@ -45,36 +45,36 @@ contract TestBatchOperations is CommonSetup {
         });
 
         vm.prank(underwriter);
-        bullaFactoring.approveInvoices(params);
+        _approveInvoices(params);
     }
 
     /// @dev Batch-funds 3 invoices via the batch interface, all pointing to receiver index 0
     function _batchFund3(uint256 id1, uint256 id2, uint256 id3, address receiver) internal returns (uint256[] memory) {
-        IBullaFactoringV2_2.FundInvoiceParams[] memory params = new IBullaFactoringV2_2.FundInvoiceParams[](3);
+        PoolTypes.FundInvoiceParams[] memory params = new PoolTypes.FundInvoiceParams[](3);
         address[] memory receivers = new address[](1);
         receivers[0] = receiver;
 
-        params[0] = IBullaFactoringV2_2.FundInvoiceParams({
+        params[0] = PoolTypes.FundInvoiceParams({
             invoiceId: id1,
             factorerUpfrontBps: upfrontBps,
             receiverAddressIndex: 0
         });
-        params[1] = IBullaFactoringV2_2.FundInvoiceParams({
+        params[1] = PoolTypes.FundInvoiceParams({
             invoiceId: id2,
             factorerUpfrontBps: upfrontBps,
             receiverAddressIndex: 0
         });
-        params[2] = IBullaFactoringV2_2.FundInvoiceParams({
+        params[2] = PoolTypes.FundInvoiceParams({
             invoiceId: id3,
             factorerUpfrontBps: upfrontBps,
             receiverAddressIndex: 0
         });
 
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), id1);
-        bullaClaim.approve(address(bullaFactoring), id2);
-        bullaClaim.approve(address(bullaFactoring), id3);
-        uint256[] memory amounts = bullaFactoring.fundInvoices(params, receivers);
+        bullaClaim.approve(_creditModuleAddress(), id1);
+        bullaClaim.approve(_creditModuleAddress(), id2);
+        bullaClaim.approve(_creditModuleAddress(), id3);
+        uint256[] memory amounts = _fundInvoices(params, receivers);
         vm.stopPrank();
 
         return amounts;
@@ -82,25 +82,25 @@ contract TestBatchOperations is CommonSetup {
 
     /// @dev Helper to check if an invoice is approved by trying to fund it and verifying calculateTargetFees succeeds
     function _isApproved(uint256 invoiceId) internal view returns (bool) {
-        (bool approved, , , , , , , , , , , , , ) = bullaFactoring.approvedInvoices(invoiceId);
+        (bool approved, , , , , , , , , , , , , ) = _approvedInvoices(invoiceId);
         return approved;
     }
 
     /// @dev Helper to get the initialInvoiceValue from the auto-generated getter
     function _getInitialInvoiceValue(uint256 invoiceId) internal view returns (uint256) {
-        (, , , , , , , , uint256 initialInvoiceValue, , , , , ) = bullaFactoring.approvedInvoices(invoiceId);
+        (, , , , , , , , uint256 initialInvoiceValue, , , , , ) = _approvedInvoices(invoiceId);
         return initialInvoiceValue;
     }
 
     /// @dev Helper to get fundedAmountNet from the auto-generated getter
     function _getFundedAmountNet(uint256 invoiceId) internal view returns (uint256) {
-        (, , , , , , , uint256 fundedAmountNet, , , , , , ) = bullaFactoring.approvedInvoices(invoiceId);
+        (, , , , , , , uint256 fundedAmountNet, , , , , , ) = _approvedInvoices(invoiceId);
         return fundedAmountNet;
     }
 
     /// @dev Helper to get receiverAddress from the auto-generated getter
     function _getReceiverAddress(uint256 invoiceId) internal view returns (address) {
-        (, , , , , , , , , , , address receiverAddress, , ) = bullaFactoring.approvedInvoices(invoiceId);
+        (, , , , , , , , , , , address receiverAddress, , ) = _approvedInvoices(invoiceId);
         return receiverAddress;
     }
 
@@ -130,8 +130,8 @@ contract TestBatchOperations is CommonSetup {
         vm.prank(bob);
         uint256 invoiceId = createClaim(bob, alice, invoiceAmount, dueBy);
 
-        IBullaFactoringV2_2.ApproveInvoiceParams[] memory params = new IBullaFactoringV2_2.ApproveInvoiceParams[](1);
-        params[0] = IBullaFactoringV2_2.ApproveInvoiceParams({
+        PoolTypes.ApproveInvoiceParams[] memory params = new PoolTypes.ApproveInvoiceParams[](1);
+        params[0] = PoolTypes.ApproveInvoiceParams({
             invoiceId: invoiceId,
             targetYieldBps: targetYield,
             spreadBps: spreadBps,
@@ -140,7 +140,7 @@ contract TestBatchOperations is CommonSetup {
         });
 
         vm.prank(underwriter);
-        bullaFactoring.approveInvoices(params);
+        _approveInvoices(params);
 
         assertTrue(_isApproved(invoiceId), "Single invoice should be approved");
         assertEq(_getInitialInvoiceValue(invoiceId), invoiceAmount, "Initial value matches invoice amount");
@@ -151,8 +151,8 @@ contract TestBatchOperations is CommonSetup {
         vm.prank(bob);
         uint256 invoiceId = createClaim(bob, alice, invoiceAmount, dueBy);
 
-        IBullaFactoringV2_2.ApproveInvoiceParams[] memory params = new IBullaFactoringV2_2.ApproveInvoiceParams[](1);
-        params[0] = IBullaFactoringV2_2.ApproveInvoiceParams({
+        PoolTypes.ApproveInvoiceParams[] memory params = new PoolTypes.ApproveInvoiceParams[](1);
+        params[0] = PoolTypes.ApproveInvoiceParams({
             invoiceId: invoiceId,
             targetYieldBps: targetYield,
             spreadBps: spreadBps,
@@ -163,7 +163,7 @@ contract TestBatchOperations is CommonSetup {
         // alice is not the underwriter
         vm.prank(alice);
         vm.expectRevert(abi.encodeWithSignature("CallerNotUnderwriter()"));
-        bullaFactoring.approveInvoices(params);
+        _approveInvoices(params);
     }
 
     // ============================================
@@ -173,7 +173,7 @@ contract TestBatchOperations is CommonSetup {
     function test_fundInvoices_batchMultipleInvoices() public {
         uint256 depositAmount = 500000;
         vm.prank(alice);
-        bullaFactoring.deposit(depositAmount, alice);
+        _deposit(depositAmount, alice);
 
         uint256 invoiceAmount = 100000;
         (uint256 id1, uint256 id2, uint256 id3) = _create3Invoices(invoiceAmount);
@@ -193,7 +193,7 @@ contract TestBatchOperations is CommonSetup {
         assertEq(fundedAmounts[1], fundedAmounts[2], "Invoice 2 and 3 funded amounts should match");
 
         // Verify all are now active
-        uint256[] memory activeInvoices = bullaFactoring.getActiveInvoices();
+        uint256[] memory activeInvoices = _getActiveInvoices();
         assertEq(activeInvoices.length, 3, "Should have 3 active invoices");
 
         // Verify bob received the total net funded amount (address(0) maps to msg.sender=bob)
@@ -209,7 +209,7 @@ contract TestBatchOperations is CommonSetup {
     function test_fundInvoices_differentReceivers() public {
         uint256 depositAmount = 500000;
         vm.prank(alice);
-        bullaFactoring.deposit(depositAmount, alice);
+        _deposit(depositAmount, alice);
 
         // Allow charlie and alice in factoring permissions so they can be receivers
         factoringPermissions.allow(charlie);
@@ -224,21 +224,21 @@ contract TestBatchOperations is CommonSetup {
         receivers[0] = charlie;
         receivers[1] = alice;
 
-        IBullaFactoringV2_2.FundInvoiceParams[] memory params = new IBullaFactoringV2_2.FundInvoiceParams[](3);
+        PoolTypes.FundInvoiceParams[] memory params = new PoolTypes.FundInvoiceParams[](3);
         // Invoice 1 -> receiver index 0 (charlie)
-        params[0] = IBullaFactoringV2_2.FundInvoiceParams({
+        params[0] = PoolTypes.FundInvoiceParams({
             invoiceId: id1,
             factorerUpfrontBps: upfrontBps,
             receiverAddressIndex: 0
         });
         // Invoice 2 -> receiver index 1 (alice)
-        params[1] = IBullaFactoringV2_2.FundInvoiceParams({
+        params[1] = PoolTypes.FundInvoiceParams({
             invoiceId: id2,
             factorerUpfrontBps: upfrontBps,
             receiverAddressIndex: 1
         });
         // Invoice 3 -> receiver index 0 (charlie)
-        params[2] = IBullaFactoringV2_2.FundInvoiceParams({
+        params[2] = PoolTypes.FundInvoiceParams({
             invoiceId: id3,
             factorerUpfrontBps: upfrontBps,
             receiverAddressIndex: 0
@@ -248,10 +248,10 @@ contract TestBatchOperations is CommonSetup {
         uint256 aliceBalanceBefore = asset.balanceOf(alice);
 
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), id1);
-        bullaClaim.approve(address(bullaFactoring), id2);
-        bullaClaim.approve(address(bullaFactoring), id3);
-        uint256[] memory fundedAmounts = bullaFactoring.fundInvoices(params, receivers);
+        bullaClaim.approve(_creditModuleAddress(), id1);
+        bullaClaim.approve(_creditModuleAddress(), id2);
+        bullaClaim.approve(_creditModuleAddress(), id3);
+        uint256[] memory fundedAmounts = _fundInvoices(params, receivers);
         vm.stopPrank();
 
         // charlie receives invoice 1 + invoice 3
@@ -271,7 +271,7 @@ contract TestBatchOperations is CommonSetup {
     function test_fundInvoices_addressZeroReceiver() public {
         uint256 depositAmount = 500000;
         vm.prank(alice);
-        bullaFactoring.deposit(depositAmount, alice);
+        _deposit(depositAmount, alice);
 
         uint256 invoiceAmount = 100000;
         vm.prank(bob);
@@ -281,10 +281,10 @@ contract TestBatchOperations is CommonSetup {
         _approveInvoice(invoiceId, targetYield, spreadBps, upfrontBps, 0);
 
         // Use address(0) in the receiver addresses array
-        IBullaFactoringV2_2.FundInvoiceParams[] memory params = new IBullaFactoringV2_2.FundInvoiceParams[](1);
+        PoolTypes.FundInvoiceParams[] memory params = new PoolTypes.FundInvoiceParams[](1);
         address[] memory receivers = new address[](1);
         receivers[0] = address(0);
-        params[0] = IBullaFactoringV2_2.FundInvoiceParams({
+        params[0] = PoolTypes.FundInvoiceParams({
             invoiceId: invoiceId,
             factorerUpfrontBps: upfrontBps,
             receiverAddressIndex: 0
@@ -293,8 +293,8 @@ contract TestBatchOperations is CommonSetup {
         uint256 bobBalanceBefore = asset.balanceOf(bob);
 
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId);
-        uint256[] memory amounts = bullaFactoring.fundInvoices(params, receivers);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId);
+        uint256[] memory amounts = _fundInvoices(params, receivers);
         vm.stopPrank();
 
         // address(0) maps to msg.sender (bob), so bob should receive the funds
@@ -307,7 +307,7 @@ contract TestBatchOperations is CommonSetup {
     function test_fundInvoices_singleItemBatch() public {
         uint256 depositAmount = 500000;
         vm.prank(alice);
-        bullaFactoring.deposit(depositAmount, alice);
+        _deposit(depositAmount, alice);
 
         uint256 invoiceAmount = 100000;
         vm.prank(bob);
@@ -316,31 +316,31 @@ contract TestBatchOperations is CommonSetup {
         vm.prank(underwriter);
         _approveInvoice(invoiceId, targetYield, spreadBps, upfrontBps, 0);
 
-        IBullaFactoringV2_2.FundInvoiceParams[] memory params = new IBullaFactoringV2_2.FundInvoiceParams[](1);
+        PoolTypes.FundInvoiceParams[] memory params = new PoolTypes.FundInvoiceParams[](1);
         address[] memory receivers = new address[](1);
         receivers[0] = address(0);
-        params[0] = IBullaFactoringV2_2.FundInvoiceParams({
+        params[0] = PoolTypes.FundInvoiceParams({
             invoiceId: invoiceId,
             factorerUpfrontBps: upfrontBps,
             receiverAddressIndex: 0
         });
 
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId);
-        uint256[] memory amounts = bullaFactoring.fundInvoices(params, receivers);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId);
+        uint256[] memory amounts = _fundInvoices(params, receivers);
         vm.stopPrank();
 
         assertEq(amounts.length, 1, "Should return exactly 1 funded amount");
         assertGt(amounts[0], 0, "Funded amount should be > 0");
 
         // Verify the invoice is now active
-        assertEq(bullaFactoring.getActiveInvoicesCount(), 1, "Should have 1 active invoice");
+        assertEq(_getActiveInvoicesCount(), 1, "Should have 1 active invoice");
     }
 
     function test_fundInvoices_invalidReceiverAddressIndex() public {
         uint256 depositAmount = 500000;
         vm.prank(alice);
-        bullaFactoring.deposit(depositAmount, alice);
+        _deposit(depositAmount, alice);
 
         uint256 invoiceAmount = 100000;
         vm.prank(bob);
@@ -350,19 +350,19 @@ contract TestBatchOperations is CommonSetup {
         _approveInvoice(invoiceId, targetYield, spreadBps, upfrontBps, 0);
 
         // receiverAddresses has 1 element (index 0), but we reference index 1
-        IBullaFactoringV2_2.FundInvoiceParams[] memory params = new IBullaFactoringV2_2.FundInvoiceParams[](1);
+        PoolTypes.FundInvoiceParams[] memory params = new PoolTypes.FundInvoiceParams[](1);
         address[] memory receivers = new address[](1);
         receivers[0] = address(0);
-        params[0] = IBullaFactoringV2_2.FundInvoiceParams({
+        params[0] = PoolTypes.FundInvoiceParams({
             invoiceId: invoiceId,
             factorerUpfrontBps: upfrontBps,
             receiverAddressIndex: 1  // out of bounds
         });
 
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId);
         vm.expectRevert(abi.encodeWithSignature("InvalidReceiverAddressIndex()"));
-        bullaFactoring.fundInvoices(params, receivers);
+        _fundInvoices(params, receivers);
         vm.stopPrank();
     }
 
@@ -378,7 +378,7 @@ contract TestBatchOperations is CommonSetup {
         uint256 invoiceAmount = 100000;
 
         vm.prank(alice);
-        bullaFactoring.deposit(depositAmount, alice);
+        _deposit(depositAmount, alice);
 
         // Create 4 identical invoices (2 for individual, 2 for batch)
         vm.startPrank(bob);
@@ -397,45 +397,45 @@ contract TestBatchOperations is CommonSetup {
         vm.stopPrank();
 
         // --- Scenario A: Fund 2 invoices individually ---
-        uint256 protocolFeeBefore_A = bullaFactoring.protocolFeeBalance();
-        uint256 insuranceBefore_A = bullaFactoring.insuranceBalance();
+        uint256 protocolFeeBefore_A = _protocolFeeBalance();
+        uint256 insuranceBefore_A = _insuranceBalance();
 
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), idA1);
+        bullaClaim.approve(_creditModuleAddress(), idA1);
         uint256 netA1 = _fundInvoice(idA1, upfrontBps, bob);
-        bullaClaim.approve(address(bullaFactoring), idA2);
+        bullaClaim.approve(_creditModuleAddress(), idA2);
         uint256 netA2 = _fundInvoice(idA2, upfrontBps, bob);
         vm.stopPrank();
 
-        uint256 protocolFeeIndividual = bullaFactoring.protocolFeeBalance() - protocolFeeBefore_A;
-        uint256 insuranceIndividual = bullaFactoring.insuranceBalance() - insuranceBefore_A;
+        uint256 protocolFeeIndividual = _protocolFeeBalance() - protocolFeeBefore_A;
+        uint256 insuranceIndividual = _insuranceBalance() - insuranceBefore_A;
 
         // --- Scenario B: Fund 2 invoices in a single batch ---
-        uint256 protocolFeeBefore_B = bullaFactoring.protocolFeeBalance();
-        uint256 insuranceBefore_B = bullaFactoring.insuranceBalance();
+        uint256 protocolFeeBefore_B = _protocolFeeBalance();
+        uint256 insuranceBefore_B = _insuranceBalance();
 
-        IBullaFactoringV2_2.FundInvoiceParams[] memory batchParams = new IBullaFactoringV2_2.FundInvoiceParams[](2);
+        PoolTypes.FundInvoiceParams[] memory batchParams = new PoolTypes.FundInvoiceParams[](2);
         address[] memory receivers = new address[](1);
         receivers[0] = address(0);
-        batchParams[0] = IBullaFactoringV2_2.FundInvoiceParams({
+        batchParams[0] = PoolTypes.FundInvoiceParams({
             invoiceId: idB1,
             factorerUpfrontBps: upfrontBps,
             receiverAddressIndex: 0
         });
-        batchParams[1] = IBullaFactoringV2_2.FundInvoiceParams({
+        batchParams[1] = PoolTypes.FundInvoiceParams({
             invoiceId: idB2,
             factorerUpfrontBps: upfrontBps,
             receiverAddressIndex: 0
         });
 
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), idB1);
-        bullaClaim.approve(address(bullaFactoring), idB2);
-        uint256[] memory batchAmounts = bullaFactoring.fundInvoices(batchParams, receivers);
+        bullaClaim.approve(_creditModuleAddress(), idB1);
+        bullaClaim.approve(_creditModuleAddress(), idB2);
+        uint256[] memory batchAmounts = _fundInvoices(batchParams, receivers);
         vm.stopPrank();
 
-        uint256 protocolFeeBatch = bullaFactoring.protocolFeeBalance() - protocolFeeBefore_B;
-        uint256 insuranceBatch = bullaFactoring.insuranceBalance() - insuranceBefore_B;
+        uint256 protocolFeeBatch = _protocolFeeBalance() - protocolFeeBefore_B;
+        uint256 insuranceBatch = _insuranceBalance() - insuranceBefore_B;
 
         // --- Assertions ---
         // Net funded amounts must match
@@ -453,38 +453,38 @@ contract TestBatchOperations is CommonSetup {
         // Deposit only 50000 but try to fund 3 invoices of 100000 each (needs ~300000)
         uint256 depositAmount = 50000;
         vm.prank(alice);
-        bullaFactoring.deposit(depositAmount, alice);
+        _deposit(depositAmount, alice);
 
         uint256 invoiceAmount = 100000;
         (uint256 id1, uint256 id2, uint256 id3) = _create3Invoices(invoiceAmount);
         _batchApprove3(id1, id2, id3);
 
-        IBullaFactoringV2_2.FundInvoiceParams[] memory params = new IBullaFactoringV2_2.FundInvoiceParams[](3);
+        PoolTypes.FundInvoiceParams[] memory params = new PoolTypes.FundInvoiceParams[](3);
         address[] memory receivers = new address[](1);
         receivers[0] = address(0);
 
-        params[0] = IBullaFactoringV2_2.FundInvoiceParams({
+        params[0] = PoolTypes.FundInvoiceParams({
             invoiceId: id1,
             factorerUpfrontBps: upfrontBps,
             receiverAddressIndex: 0
         });
-        params[1] = IBullaFactoringV2_2.FundInvoiceParams({
+        params[1] = PoolTypes.FundInvoiceParams({
             invoiceId: id2,
             factorerUpfrontBps: upfrontBps,
             receiverAddressIndex: 0
         });
-        params[2] = IBullaFactoringV2_2.FundInvoiceParams({
+        params[2] = PoolTypes.FundInvoiceParams({
             invoiceId: id3,
             factorerUpfrontBps: upfrontBps,
             receiverAddressIndex: 0
         });
 
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), id1);
-        bullaClaim.approve(address(bullaFactoring), id2);
-        bullaClaim.approve(address(bullaFactoring), id3);
+        bullaClaim.approve(_creditModuleAddress(), id1);
+        bullaClaim.approve(_creditModuleAddress(), id2);
+        bullaClaim.approve(_creditModuleAddress(), id3);
         vm.expectRevert(); // InsufficientFunds(available, required)
-        bullaFactoring.fundInvoices(params, receivers);
+        _fundInvoices(params, receivers);
         vm.stopPrank();
     }
 }

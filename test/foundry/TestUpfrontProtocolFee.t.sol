@@ -18,7 +18,7 @@ contract TestUpfrontProtocolFee is CommonSetup {
     function test_ProtocolFeeRealizedAtFunding() public {
         uint256 initialDeposit = 1 ether;
         vm.startPrank(alice);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         // Create and approve invoice
@@ -31,20 +31,20 @@ contract TestUpfrontProtocolFee is CommonSetup {
         _approveInvoice(invoiceId, interestApr, spreadBps, upfrontBps, 0);
         vm.stopPrank();
 
-        uint256 protocolFeeBalanceBefore = bullaFactoring.protocolFeeBalance();
+        uint256 protocolFeeBalanceBefore = _protocolFeeBalance();
         assertEq(protocolFeeBalanceBefore, 0, "Protocol fee balance should be 0 before funding");
 
         // Fund invoice
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId);
         _fundInvoice(invoiceId, upfrontBps, address(0));
         vm.stopPrank();
 
-        uint256 protocolFeeBalanceAfter = bullaFactoring.protocolFeeBalance();
+        uint256 protocolFeeBalanceAfter = _protocolFeeBalance();
         assertTrue(protocolFeeBalanceAfter > 0, "Protocol fee balance should be > 0 after funding");
 
         // Verify the protocol fee amount is correct
-        (, , , , uint256 expectedProtocolFee, , ) = bullaFactoring.calculateTargetFees(invoiceId, upfrontBps);
+        (, , , , uint256 expectedProtocolFee, , ) = _calculateTargetFees(invoiceId, upfrontBps);
         assertEq(protocolFeeBalanceAfter, expectedProtocolFee, "Protocol fee balance should match calculated protocol fee");
     }
 
@@ -52,7 +52,7 @@ contract TestUpfrontProtocolFee is CommonSetup {
     function test_ProtocolCanWithdrawImmediatelyAfterFunding() public {
         uint256 initialDeposit = 1 ether;
         vm.startPrank(alice);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         // Create, approve, and fund invoice
@@ -66,30 +66,30 @@ contract TestUpfrontProtocolFee is CommonSetup {
         vm.stopPrank();
 
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId);
         _fundInvoice(invoiceId, upfrontBps, address(0));
         vm.stopPrank();
 
-        uint256 protocolFeeBalance = bullaFactoring.protocolFeeBalance();
+        uint256 protocolFeeBalance = _protocolFeeBalance();
         assertTrue(protocolFeeBalance > 0, "Should have protocol fees to withdraw");
 
         uint256 bullaDaoBalanceBefore = asset.balanceOf(bullaDao);
 
         // Protocol withdraws fees before invoice is paid
         vm.startPrank(bullaDao);
-        bullaFactoring.withdrawProtocolFees();
+        _withdrawProtocolFees();
         vm.stopPrank();
 
         uint256 bullaDaoBalanceAfter = asset.balanceOf(bullaDao);
         assertEq(bullaDaoBalanceAfter - bullaDaoBalanceBefore, protocolFeeBalance, "BullaDao should receive the protocol fee");
-        assertEq(bullaFactoring.protocolFeeBalance(), 0, "Protocol fee balance should be 0 after withdrawal");
+        assertEq(_protocolFeeBalance(), 0, "Protocol fee balance should be 0 after withdrawal");
     }
 
     /// @notice Verify reconciliation doesn't double-count protocol fee
     function test_ReconciliationDoesNotDoubleCountProtocolFee() public {
         uint256 initialDeposit = 1 ether;
         vm.startPrank(alice);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         // Create, approve, and fund invoice
@@ -103,11 +103,11 @@ contract TestUpfrontProtocolFee is CommonSetup {
         vm.stopPrank();
 
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId);
         _fundInvoice(invoiceId, upfrontBps, address(0));
         vm.stopPrank();
 
-        uint256 protocolFeeAfterFunding = bullaFactoring.protocolFeeBalance();
+        uint256 protocolFeeAfterFunding = _protocolFeeBalance();
 
         // Pay invoice
         vm.warp(block.timestamp + 30 days);
@@ -116,7 +116,7 @@ contract TestUpfrontProtocolFee is CommonSetup {
         bullaClaim.payClaim(invoiceId, invoiceAmount);
         vm.stopPrank();
 
-        uint256 protocolFeeAfterReconciliation = bullaFactoring.protocolFeeBalance();
+        uint256 protocolFeeAfterReconciliation = _protocolFeeBalance();
 
         // Protocol fee should NOT increase at reconciliation since it was already realized at funding
         assertEq(protocolFeeAfterReconciliation, protocolFeeAfterFunding, "Protocol fee should not increase at reconciliation");
@@ -126,7 +126,7 @@ contract TestUpfrontProtocolFee is CommonSetup {
     function test_UnfactoringDoesNotDoubleCountProtocolFee() public {
         uint256 initialDeposit = 1 ether;
         vm.startPrank(alice);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         // Create, approve, and fund invoice
@@ -140,19 +140,19 @@ contract TestUpfrontProtocolFee is CommonSetup {
         vm.stopPrank();
 
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId);
         _fundInvoice(invoiceId, upfrontBps, address(0));
         vm.stopPrank();
 
-        uint256 protocolFeeAfterFunding = bullaFactoring.protocolFeeBalance();
+        uint256 protocolFeeAfterFunding = _protocolFeeBalance();
 
         // Unfactor invoice (original creditor unfactors)
         vm.startPrank(bob);
-        asset.approve(address(bullaFactoring), 1 ether);
-        bullaFactoring.unfactorInvoice(invoiceId);
+        _approveAssetToPool(1 ether);
+        _unfactor(invoiceId);
         vm.stopPrank();
 
-        uint256 protocolFeeAfterUnfactor = bullaFactoring.protocolFeeBalance();
+        uint256 protocolFeeAfterUnfactor = _protocolFeeBalance();
 
         // Protocol fee should NOT increase at unfactoring since it was already realized at funding
         assertEq(protocolFeeAfterUnfactor, protocolFeeAfterFunding, "Protocol fee should not increase at unfactoring");
@@ -162,10 +162,10 @@ contract TestUpfrontProtocolFee is CommonSetup {
     function test_CapitalAccountUnchangedAfterFunding() public {
         uint256 initialDeposit = 1 ether;
         vm.startPrank(alice);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
-        uint256 capitalAccountBefore = bullaFactoring.calculateCapitalAccount();
+        uint256 capitalAccountBefore = _capitalAccount();
 
         // Create, approve, and fund invoice
         vm.startPrank(bob);
@@ -178,11 +178,11 @@ contract TestUpfrontProtocolFee is CommonSetup {
         vm.stopPrank();
 
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId);
         _fundInvoice(invoiceId, upfrontBps, address(0));
         vm.stopPrank();
 
-        uint256 capitalAccountAfter = bullaFactoring.calculateCapitalAccount();
+        uint256 capitalAccountAfter = _capitalAccount();
         assertEq(capitalAccountAfter, capitalAccountBefore, "Capital account should not change after funding");
     }
 
@@ -190,7 +190,7 @@ contract TestUpfrontProtocolFee is CommonSetup {
     function test_ProtocolWithdrawThenUnfactor() public {
         uint256 initialDeposit = 1 ether;
         vm.startPrank(alice);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         // Create, approve, and fund invoice
@@ -204,38 +204,38 @@ contract TestUpfrontProtocolFee is CommonSetup {
         vm.stopPrank();
 
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId);
         _fundInvoice(invoiceId, upfrontBps, address(0));
         vm.stopPrank();
 
         // Protocol withdraws fees immediately
         vm.startPrank(bullaDao);
-        bullaFactoring.withdrawProtocolFees();
+        _withdrawProtocolFees();
         vm.stopPrank();
 
-        assertEq(bullaFactoring.protocolFeeBalance(), 0, "Protocol fee balance should be 0 after withdrawal");
+        assertEq(_protocolFeeBalance(), 0, "Protocol fee balance should be 0 after withdrawal");
 
         // Wait a few days so interest accrues on the active invoice
         vm.warp(block.timestamp + 7 days);
 
-        uint256 capitalAccountBeforeUnfactor = bullaFactoring.calculateCapitalAccount();
-        uint256 adminFeeBalanceBeforeUnfactor = bullaFactoring.adminFeeBalance();
+        uint256 capitalAccountBeforeUnfactor = _capitalAccount();
+        uint256 adminFeeBalanceBeforeUnfactor = _adminFeeBalance();
 
         // Now unfactor — this should work fine, protocol fee should NOT be re-added
         vm.startPrank(bob);
-        asset.approve(address(bullaFactoring), 1 ether);
-        bullaFactoring.unfactorInvoice(invoiceId);
+        _approveAssetToPool(1 ether);
+        _unfactor(invoiceId);
         vm.stopPrank();
 
         // Protocol fee balance should still be 0 (not re-added during unfactor)
-        assertEq(bullaFactoring.protocolFeeBalance(), 0, "Protocol fee should not be re-added during unfactoring");
+        assertEq(_protocolFeeBalance(), 0, "Protocol fee should not be re-added during unfactoring");
 
         // Verify capital account went up from realized interest
-        uint256 capitalAccountAfterUnfactor = bullaFactoring.calculateCapitalAccount();
+        uint256 capitalAccountAfterUnfactor = _capitalAccount();
         assertTrue(capitalAccountAfterUnfactor > capitalAccountBeforeUnfactor, "Capital account should increase after unfactoring (realized interest)");
 
         // Verify admin fee balance went up from realized admin fee + spread
-        uint256 adminFeeBalanceAfterUnfactor = bullaFactoring.adminFeeBalance();
+        uint256 adminFeeBalanceAfterUnfactor = _adminFeeBalance();
         assertTrue(adminFeeBalanceAfterUnfactor > adminFeeBalanceBeforeUnfactor, "Admin fee balance should increase after unfactoring");
     }
 
@@ -243,7 +243,7 @@ contract TestUpfrontProtocolFee is CommonSetup {
     function test_ProtocolWithdrawThenReconcile() public {
         uint256 initialDeposit = 1 ether;
         vm.startPrank(alice);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         // Create, approve, and fund invoice
@@ -257,13 +257,13 @@ contract TestUpfrontProtocolFee is CommonSetup {
         vm.stopPrank();
 
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId);
         _fundInvoice(invoiceId, upfrontBps, address(0));
         vm.stopPrank();
 
         // Protocol withdraws fees immediately
         vm.startPrank(bullaDao);
-        bullaFactoring.withdrawProtocolFees();
+        _withdrawProtocolFees();
         vm.stopPrank();
 
         // Pay invoice and reconcile
@@ -274,14 +274,14 @@ contract TestUpfrontProtocolFee is CommonSetup {
         vm.stopPrank();
 
         // Protocol fee balance should still be 0 (not re-added during reconciliation)
-        assertEq(bullaFactoring.protocolFeeBalance(), 0, "Protocol fee should not be re-added during reconciliation");
+        assertEq(_protocolFeeBalance(), 0, "Protocol fee should not be re-added during reconciliation");
     }
 
     /// @notice Verify multiple invoices accumulate protocol fees at funding
     function test_MultipleInvoicesAccumulateProtocolFeesAtFunding() public {
         uint256 initialDeposit = 10 ether;
         vm.startPrank(alice);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         uint256 totalProtocolFees = 0;
@@ -296,18 +296,18 @@ contract TestUpfrontProtocolFee is CommonSetup {
             _approveInvoice(invoiceId, interestApr, spreadBps, upfrontBps, 0);
             vm.stopPrank();
 
-            uint256 feeBefore = bullaFactoring.protocolFeeBalance();
+            uint256 feeBefore = _protocolFeeBalance();
 
             vm.startPrank(bob);
-            bullaClaim.approve(address(bullaFactoring), invoiceId);
+            bullaClaim.approve(_creditModuleAddress(), invoiceId);
             _fundInvoice(invoiceId, upfrontBps, address(0));
             vm.stopPrank();
 
-            uint256 feeAfter = bullaFactoring.protocolFeeBalance();
+            uint256 feeAfter = _protocolFeeBalance();
             totalProtocolFees += feeAfter - feeBefore;
         }
 
-        assertEq(bullaFactoring.protocolFeeBalance(), totalProtocolFees, "Total protocol fee should be sum of all individual fees");
+        assertEq(_protocolFeeBalance(), totalProtocolFees, "Total protocol fee should be sum of all individual fees");
         assertTrue(totalProtocolFees > 0, "Should have accumulated protocol fees");
     }
 }

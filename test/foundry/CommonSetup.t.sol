@@ -2,7 +2,6 @@
 pragma solidity ^0.8.20;
 
 import 'forge-std/Test.sol';
-import { BullaFactoringV2_2 } from 'contracts/BullaFactoring.sol';
 import { PermissionsWithAragon } from 'contracts/PermissionsWithAragon.sol';
 import { PermissionsWithSafe } from 'contracts/PermissionsWithSafe.sol';
 import { BullaClaimV2InvoiceProviderAdapterV2 } from 'contracts/BullaClaimV2InvoiceProviderAdapterV2.sol';
@@ -15,7 +14,8 @@ import "../../contracts/interfaces/IInvoiceProviderAdapter.sol";
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 import "@openzeppelin/contracts/token/ERC721/IERC721.sol";
 import "contracts/interfaces/IBullaFactoring.sol";
-import './helpers/TestHelpers.sol';
+// The pool under test. This import is the one place that picks the fixture the whole suite runs against.
+import {V2Fixture as ActivePoolFixture} from './helpers/V2Fixture.sol';
 import {IBullaClaimV2, LockState} from "bulla-contracts-v2/src/interfaces/IBullaClaimV2.sol";
 import {IBullaFrendLendV2} from "bulla-contracts-v2/src/interfaces/IBullaFrendLendV2.sol";
 import {BullaFrendLendV2} from "bulla-contracts-v2/src/BullaFrendLendV2.sol";
@@ -27,8 +27,7 @@ import {BullaApprovalRegistry} from "bulla-contracts-v2/src/BullaApprovalRegistr
 import {CreateClaimParams, ClaimBinding} from "bulla-contracts-v2/src/types/Types.sol";
 import {CreateInvoiceParams, InterestConfig} from "bulla-contracts-v2/src/interfaces/IBullaInvoice.sol";
 
-contract CommonSetup is Test, BatchTestHelpers {
-    BullaFactoringV2_2 public bullaFactoring;
+contract CommonSetup is Test, ActivePoolFixture {
     BullaClaimV2InvoiceProviderAdapterV2 public invoiceAdapterBulla;
     MockUSDC public asset;
     MockPermissions public depositPermissions;
@@ -99,9 +98,9 @@ contract CommonSetup is Test, BatchTestHelpers {
         factoringPermissions.allow(bob);
         factoringPermissions.allow(address(this));
 
-        bullaFactoring = new BullaFactoringV2_2(asset, invoiceAdapterBulla, underwriter, depositPermissions, redeemPermissions, factoringPermissions, bullaDao ,protocolFeeBps, adminFeeBps, poolName, targetYield, poolTokenName, poolTokenSymbol, address(0x1999), uint16(100), uint16(500), uint16(5000));
+        _deployPool(_defaultPoolParams());
 
-        bullaClaim.addToPaidCallbackWhitelist(address(bullaFactoring), bullaFactoring.reconcileSingleInvoice.selector);
+        bullaClaim.addToPaidCallbackWhitelist(_creditModuleAddress(), _paidCallbackSelector());
 
         asset.mint(address(this), 10000 ether);
         asset.mint(alice, 1000 ether);
@@ -109,20 +108,39 @@ contract CommonSetup is Test, BatchTestHelpers {
         asset.mint(charlie, 1000 ether);
 
         vm.startPrank(alice);
-        asset.approve(address(bullaFactoring), 1000 ether);
+        _approveAssetToPool(1000 ether);
         vm.stopPrank();
 
         vm.startPrank(bob);
-        asset.approve(address(bullaFactoring), 1000 ether);
+        _approveAssetToPool(1000 ether);
         vm.stopPrank();
 
         vm.startPrank(charlie);
-        asset.approve(address(bullaFactoring), 1000 ether);
+        _approveAssetToPool(1000 ether);
         vm.stopPrank();
     }
 
-    function _factoringContract() internal view override returns (IBullaFactoringV2_2) {
-        return bullaFactoring;
+    /// @dev The pool every test starts with. Copy, change a field and pass to `_deployPool` for a variant.
+    function _defaultPoolParams() internal view returns (PoolParams memory) {
+        return PoolParams({
+            asset: asset,
+            invoiceProviderAdapter: invoiceAdapterBulla,
+            underwriter: underwriter,
+            depositPermissions: depositPermissions,
+            redeemPermissions: redeemPermissions,
+            factoringPermissions: factoringPermissions,
+            bullaDao: bullaDao,
+            protocolFeeBps: protocolFeeBps,
+            adminFeeBps: adminFeeBps,
+            poolName: poolName,
+            targetYieldBps: targetYield,
+            tokenName: poolTokenName,
+            tokenSymbol: poolTokenSymbol,
+            insurer: address(0x1999),
+            insuranceFeeBps: 100,
+            impairmentGrossGainBps: 500,
+            recoveryProfitRatioBps: 5000
+        });
     }
 
     function permitUser(address user, bool canFactor, uint256 fundingAmount) internal {
@@ -134,7 +152,7 @@ contract CommonSetup is Test, BatchTestHelpers {
         if (fundingAmount > 0) {
             asset.mint(user, fundingAmount);
             vm.startPrank(user);
-            asset.approve(address(bullaFactoring), fundingAmount);
+            _approveAssetToPool(fundingAmount);
             vm.stopPrank();
         }
     }

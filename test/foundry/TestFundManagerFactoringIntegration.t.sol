@@ -2,11 +2,11 @@
 pragma solidity ^0.8.20;
 
 import 'forge-std/Test.sol';
-import { BullaFactoringV2_2 } from 'contracts/BullaFactoring.sol';
 import { BullaFactoringFundManager, IBullaFactoringFundManager } from 'contracts/FactoringFundManager.sol';
 import { CommonSetup } from './CommonSetup.t.sol';
 import { IERC4626 } from "@openzeppelin/contracts/interfaces/IERC4626.sol";
 import "contracts/interfaces/IBullaFactoring.sol";
+import {PoolTypes} from "./helpers/PoolTypes.sol";
 
 /**
  * @title TestFundManagerFactoringIntegration
@@ -41,7 +41,7 @@ contract TestFundManagerFactoringIntegration is CommonSetup {
         // Deploy fund manager
         vm.startPrank(fundOwner);
         fundManager = new BullaFactoringFundManager({
-            _factoringPool: IERC4626(address(bullaFactoring)),
+            _factoringPool: IERC4626(_vaultAddress()),
             _minInvestment: MIN_INVESTMENT,
             _capitalCaller: capitalCaller
         });
@@ -98,8 +98,8 @@ contract TestFundManagerFactoringIntegration is CommonSetup {
         assertEq(insolventCount, 0);
         
         // Verify fund manager deposited into factoring pool
-        assertEq(bullaFactoring.balanceOf(investor1), 50_000 * 1e6); // 50k of 100k commitment (50% call)
-        assertEq(bullaFactoring.balanceOf(investor2), 100_000 * 1e6); // 100k of 200k commitment (50% call)
+        assertEq(_shareToken().balanceOf(investor1), 50_000 * 1e6); // 50k of 100k commitment (50% call)
+        assertEq(_shareToken().balanceOf(investor2), 100_000 * 1e6); // 100k of 200k commitment (50% call)
         
         // Step 3: Use factoring pool for invoice factoring
         uint256 invoiceAmount = 80_000 * 1e6;
@@ -111,13 +111,13 @@ contract TestFundManagerFactoringIntegration is CommonSetup {
         _approveInvoice(invoiceId, 1000, 100, 8000, 0);
         
         vm.prank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId);
         vm.prank(bob);
         uint256 fundedAmount = _fundInvoice(invoiceId, 8000, address(0));
         
         // Verify factoring operation succeeded
         assertGt(fundedAmount, 0);
-        assertEq(bullaFactoring.originalCreditors(invoiceId), bob);
+        assertEq(_originalCreditor(invoiceId), bob);
     }
 
     // ============================================
@@ -126,7 +126,7 @@ contract TestFundManagerFactoringIntegration is CommonSetup {
 
     function testCapitalCall_TriggersFactoringCapability() public {
         // Initial state: no funds in factoring pool
-        assertEq(bullaFactoring.totalAssets(), 0);
+        assertEq(_totalAssets(), 0);
         
         // Setup investor commitments
         vm.prank(investor1);
@@ -142,11 +142,11 @@ contract TestFundManagerFactoringIntegration is CommonSetup {
         _approveInvoice(invoiceId, 1000, 100, 8000, 0);
         
         vm.prank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId);
         
         vm.prank(bob);
         // fundedAmountGross now includes protocol fee: 80000 * 1e6 * 8000 / 10000 = 64000 * 1e6
-        vm.expectRevert(abi.encodeWithSelector(BullaFactoringV2_2.InsufficientFunds.selector, 0, 64000000000));
+        vm.expectRevert(abi.encodeWithSelector(PoolTypes.InsufficientFunds.selector, 0, 64000000000));
         _fundInvoiceExpectRevert(invoiceId, 8000, address(0));
         
         // Capital call to fund the pool
@@ -172,21 +172,21 @@ contract TestFundManagerFactoringIntegration is CommonSetup {
         vm.prank(capitalCaller);
         fundManager.capitalCall(50_000 * 1e6);
         
-        uint256 poolBalance1 = bullaFactoring.totalAssets();
+        uint256 poolBalance1 = _totalAssets();
         assertApproxEqRel(poolBalance1, 50_000 * 1e6, 0.001e18); // 0.1% tolerance
         
         // Second capital call: 100k more
         vm.prank(capitalCaller);
         fundManager.capitalCall(100_000 * 1e6);
         
-        uint256 poolBalance2 = bullaFactoring.totalAssets();
+        uint256 poolBalance2 = _totalAssets();
         assertApproxEqRel(poolBalance2, 150_000 * 1e6, 0.001e18); // 0.1% tolerance
         
         // Third capital call: remaining 150k
         vm.prank(capitalCaller);
         fundManager.capitalCall(150_000 * 1e6);
         
-        uint256 poolBalance3 = bullaFactoring.totalAssets();
+        uint256 poolBalance3 = _totalAssets();
         assertApproxEqRel(poolBalance3, 300_000 * 1e6, 0.001e18); // 0.1% tolerance
         
         // Verify all commitments are now exhausted (allow for small rounding remainder)
@@ -205,7 +205,7 @@ contract TestFundManagerFactoringIntegration is CommonSetup {
         vm.prank(capitalCaller);
         fundManager.capitalCall(INVESTOR1_COMMITMENT);
         
-        uint256 initialPoolAssets = bullaFactoring.totalAssets();
+        uint256 initialPoolAssets = _totalAssets();
         
         // Create and fund invoice
         uint256 invoiceAmount = 80_000 * 1e6;
@@ -217,7 +217,7 @@ contract TestFundManagerFactoringIntegration is CommonSetup {
         _approveInvoice(invoiceId, 1000, 100, 8000, 0);
         
         vm.prank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId);
         vm.prank(bob);
         uint256 fundedAmount = _fundInvoice(invoiceId, 8000, address(0));
         
@@ -230,11 +230,11 @@ contract TestFundManagerFactoringIntegration is CommonSetup {
         bullaClaim.payClaim(invoiceId, invoiceAmount);
         
         // Pool should have more assets due to interest earned
-        assertGt(bullaFactoring.totalAssets(), initialPoolAssets);
+        assertGt(_totalAssets(), initialPoolAssets);
         
         // Investor's shares should be worth more
-        uint256 investor1Shares = bullaFactoring.balanceOf(investor1);
-        uint256 investor1Assets = bullaFactoring.convertToAssets(investor1Shares);
+        uint256 investor1Shares = _shareToken().balanceOf(investor1);
+        uint256 investor1Assets = _convertToAssets(investor1Shares);
         assertGt(investor1Assets, INVESTOR1_COMMITMENT);
     }
 
@@ -264,7 +264,7 @@ contract TestFundManagerFactoringIntegration is CommonSetup {
             _approveInvoice(invoiceIds[i], 1000, 100, 8000, 0);
             
             vm.prank(bob);
-            bullaClaim.approve(address(bullaFactoring), invoiceIds[i]);
+            bullaClaim.approve(_creditModuleAddress(), invoiceIds[i]);
             vm.prank(bob);
             _fundInvoice(invoiceIds[i], 8000, address(0));
         }
@@ -288,8 +288,8 @@ contract TestFundManagerFactoringIntegration is CommonSetup {
         
         
         // Both investors should benefit from diversified portfolio returns
-        uint256 investor1Value = bullaFactoring.convertToAssets(bullaFactoring.balanceOf(investor1));
-        uint256 investor2Value = bullaFactoring.convertToAssets(bullaFactoring.balanceOf(investor2));
+        uint256 investor1Value = _convertToAssets(_shareToken().balanceOf(investor1));
+        uint256 investor2Value = _convertToAssets(_shareToken().balanceOf(investor2));
         
         assertGt(investor1Value, INVESTOR1_COMMITMENT);
         assertGt(investor2Value, INVESTOR2_COMMITMENT);
@@ -323,8 +323,8 @@ contract TestFundManagerFactoringIntegration is CommonSetup {
         assertEq(insolventCount, 1);
         
         // Verify only investor1 received shares (investor2 was insolvent)
-        assertEq(bullaFactoring.balanceOf(investor1), 50_000 * 1e6);
-        assertEq(bullaFactoring.balanceOf(investor2), 0);
+        assertEq(_shareToken().balanceOf(investor1), 50_000 * 1e6);
+        assertEq(_shareToken().balanceOf(investor2), 0);
         
         // Verify investor2's commitment was reduced to 0 due to insolvency
         (, uint144 commitment2) = fundManager.capitalCommitments(investor2);
@@ -348,7 +348,7 @@ contract TestFundManagerFactoringIntegration is CommonSetup {
         
         assertEq(totalCalled, 0);
         assertEq(insolventCount, 1);
-        assertEq(bullaFactoring.balanceOf(investor1), 0);
+        assertEq(_shareToken().balanceOf(investor1), 0);
     }
 
     // ============================================
@@ -364,7 +364,7 @@ contract TestFundManagerFactoringIntegration is CommonSetup {
         
         // Capital call should fail due to lack of permissions
         vm.prank(capitalCaller);
-        vm.expectRevert(abi.encodeWithSelector(BullaFactoringV2_2.UnauthorizedDeposit.selector, address(fundManager))); // Should revert due to unauthorized deposit
+        vm.expectRevert(abi.encodeWithSelector(PoolTypes.UnauthorizedDeposit.selector, address(fundManager))); // Should revert due to unauthorized deposit
         fundManager.capitalCall(INVESTOR1_COMMITMENT);
         
         // Re-enable permissions
@@ -393,14 +393,14 @@ contract TestFundManagerFactoringIntegration is CommonSetup {
         redeemPermissions.allow(investor1);
         
         // Verify investor can redeem their shares directly
-        uint256 investorShares = bullaFactoring.balanceOf(investor1);
+        uint256 investorShares = _shareToken().balanceOf(investor1);
         assertEq(investorShares, INVESTOR1_COMMITMENT);
         
         vm.prank(investor1);
-        uint256 redeemedAssets = bullaFactoring.redeem(investorShares, investor1, investor1);
+        uint256 redeemedAssets = _redeem(investorShares, investor1, investor1);
         
         assertEq(redeemedAssets, INVESTOR1_COMMITMENT);
-        assertEq(bullaFactoring.balanceOf(investor1), 0);
+        assertEq(_shareToken().balanceOf(investor1), 0);
     }
 
     // ============================================

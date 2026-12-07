@@ -3,7 +3,7 @@ pragma solidity ^0.8.20;
 
 import "./CommonSetup.t.sol";
 import {IRedemptionQueue} from "../../contracts/interfaces/IRedemptionQueue.sol";
-import {IBullaFactoringV2_2} from "../../contracts/interfaces/IBullaFactoring.sol";
+import {PoolTypes} from "./helpers/PoolTypes.sol";
 
 /**
  * @title TestMissingCoverage
@@ -18,13 +18,13 @@ contract TestMissingCoverage is CommonSetup {
 
     function testDecimals() public view {
         uint8 expectedDecimals = 6; // MockUSDC has 6 decimals
-        assertEq(bullaFactoring.decimals(), expectedDecimals, "Should return 6 decimals matching underlying asset");
+        assertEq(_shareToken().decimals(), expectedDecimals, "Should return 6 decimals matching underlying asset");
     }
 
     function testDecimalsMatchesAsset() public view {
         // Verify decimals matches the underlying asset
         assertEq(
-            bullaFactoring.decimals(),
+            _shareToken().decimals(),
             asset.decimals(),
             "Factoring decimals should match asset decimals"
         );
@@ -37,19 +37,19 @@ contract TestMissingCoverage is CommonSetup {
     function testMintReverts() public {
         vm.prank(alice);
         vm.expectRevert();
-        bullaFactoring.mint(100000, alice);
+        _mintShares(100000, alice);
     }
 
     function testMintRevertsForAnyAmount() public {
         // Test with zero
         vm.prank(alice);
         vm.expectRevert();
-        bullaFactoring.mint(0, alice);
+        _mintShares(0, alice);
         
         // Test with large amount
         vm.prank(bob);
         vm.expectRevert();
-        bullaFactoring.mint(type(uint256).max, bob);
+        _mintShares(type(uint256).max, bob);
     }
 
     function testMintRevertsForAnyUser() public {
@@ -62,7 +62,7 @@ contract TestMissingCoverage is CommonSetup {
         for (uint256 i = 0; i < users.length; i++) {
             vm.prank(users[i]);
             vm.expectRevert();
-            bullaFactoring.mint(100, users[i]);
+            _mintShares(100, users[i]);
         }
     }
 
@@ -71,7 +71,7 @@ contract TestMissingCoverage is CommonSetup {
     // ============================================
 
     function testGetFundInfoInitialState() public view {
-        IBullaFactoringV2_2.FundInfo memory info = bullaFactoring.getFundInfo();
+        PoolTypes.FundInfo memory info = _getFundInfo();
         
         // Check initial values
         assertGt(bytes(info.name).length, 0, "Fund should have a name");
@@ -88,9 +88,9 @@ contract TestMissingCoverage is CommonSetup {
         uint256 depositAmount = 100000;
         
         vm.prank(alice);
-        bullaFactoring.deposit(depositAmount, alice);
+        _deposit(depositAmount, alice);
         
-        IBullaFactoringV2_2.FundInfo memory info = bullaFactoring.getFundInfo();
+        PoolTypes.FundInfo memory info = _getFundInfo();
         
         assertEq(info.capitalAccount, depositAmount, "capitalAccount should equal deposit");
         assertEq(info.fundBalance, depositAmount, "fundBalance should equal deposit (no deployed capital)");
@@ -103,7 +103,7 @@ contract TestMissingCoverage is CommonSetup {
         // Setup: Deposit and fund an invoice
         uint256 depositAmount = 100000;
         vm.prank(alice);
-        bullaFactoring.deposit(depositAmount, alice);
+        _deposit(depositAmount, alice);
         
         vm.prank(bob);
         uint256 invoiceId = createClaim(bob, alice, 50000, dueBy);
@@ -112,11 +112,11 @@ contract TestMissingCoverage is CommonSetup {
         _approveInvoice(invoiceId, interestApr, spreadBps, upfrontBps, 0);
         
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId);
         uint256 fundedAmountNet = _fundInvoice(invoiceId, upfrontBps, address(0));
         vm.stopPrank();
         
-        IBullaFactoringV2_2.FundInfo memory info = bullaFactoring.getFundInfo();
+        PoolTypes.FundInfo memory info = _getFundInfo();
         
         assertEq(info.deployedCapital, fundedAmountNet, "deployedCapital should equal funded amount net");
         assertLt(info.fundBalance, depositAmount, "fundBalance should be less than initial deposit");
@@ -128,7 +128,7 @@ contract TestMissingCoverage is CommonSetup {
         // Setup: Deposit, fund, and pay an invoice
         uint256 depositAmount = 100000;
         vm.prank(alice);
-        bullaFactoring.deposit(depositAmount, alice);
+        _deposit(depositAmount, alice);
         
         vm.prank(bob);
         uint256 invoiceId = createClaim(bob, alice, 50000, dueBy);
@@ -137,7 +137,7 @@ contract TestMissingCoverage is CommonSetup {
         _approveInvoice(invoiceId, interestApr, spreadBps, upfrontBps, 0);
         
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId);
         _fundInvoice(invoiceId, upfrontBps, address(0));
         vm.stopPrank();
         
@@ -148,7 +148,7 @@ contract TestMissingCoverage is CommonSetup {
         bullaClaim.payClaim(invoiceId, 50000);
         vm.stopPrank();
         
-        IBullaFactoringV2_2.FundInfo memory info = bullaFactoring.getFundInfo();
+        PoolTypes.FundInfo memory info = _getFundInfo();
         
         assertEq(info.deployedCapital, 0, "deployedCapital should be 0 after invoice is paid");
         assertGt(info.capitalAccount, depositAmount, "capitalAccount should increase due to interest");
@@ -159,13 +159,13 @@ contract TestMissingCoverage is CommonSetup {
         uint256 withdrawAmount = 30000;
         
         vm.prank(alice);
-        bullaFactoring.deposit(depositAmount, alice);
+        _deposit(depositAmount, alice);
         
         vm.startPrank(alice);
-        bullaFactoring.withdraw(withdrawAmount, alice, alice);
+        _withdraw(withdrawAmount, alice, alice);
         vm.stopPrank();
         
-        IBullaFactoringV2_2.FundInfo memory info = bullaFactoring.getFundInfo();
+        PoolTypes.FundInfo memory info = _getFundInfo();
         
         assertEq(info.capitalAccount, depositAmount - withdrawAmount, "capitalAccount should reflect withdrawal");
         assertEq(info.fundBalance, depositAmount - withdrawAmount, "fundBalance should reflect withdrawal");
@@ -176,7 +176,7 @@ contract TestMissingCoverage is CommonSetup {
         // Setup: Deposit
         uint256 depositAmount = 200000;
         vm.prank(alice);
-        bullaFactoring.deposit(depositAmount, alice);
+        _deposit(depositAmount, alice);
         
         uint256 totalFunded = 0;
         
@@ -189,13 +189,13 @@ contract TestMissingCoverage is CommonSetup {
             _approveInvoice(invoiceId, interestApr, spreadBps, upfrontBps, 0);
             
             vm.startPrank(bob);
-            bullaClaim.approve(address(bullaFactoring), invoiceId);
+            bullaClaim.approve(_creditModuleAddress(), invoiceId);
             uint256 fundedAmount = _fundInvoice(invoiceId, upfrontBps, address(0));
             totalFunded += fundedAmount;
             vm.stopPrank();
         }
         
-        IBullaFactoringV2_2.FundInfo memory info = bullaFactoring.getFundInfo();
+        PoolTypes.FundInfo memory info = _getFundInfo();
         
         assertGt(info.deployedCapital, 0, "Should have deployed capital");
         assertLt(info.fundBalance, depositAmount, "Fund balance should be reduced by deployed capital");
@@ -206,7 +206,7 @@ contract TestMissingCoverage is CommonSetup {
         // Comprehensive test setting up various states
         uint256 depositAmount = 200000;
         vm.prank(alice);
-        bullaFactoring.deposit(depositAmount, alice);
+        _deposit(depositAmount, alice);
         
         // Fund an invoice
         vm.prank(bob);
@@ -216,11 +216,11 @@ contract TestMissingCoverage is CommonSetup {
         _approveInvoice(invoiceId, interestApr, spreadBps, upfrontBps, 0);
         
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId);
         _fundInvoice(invoiceId, upfrontBps, address(0));
         vm.stopPrank();
         
-        IBullaFactoringV2_2.FundInfo memory info = bullaFactoring.getFundInfo();
+        PoolTypes.FundInfo memory info = _getFundInfo();
         
         // Verify all fields are set correctly
         assertGt(bytes(info.name).length, 0, "name should be set");
@@ -237,7 +237,7 @@ contract TestMissingCoverage is CommonSetup {
         // Note: fundBalance + deployedCapital might not exactly equal capitalAccount due to withheld fees
         // and the insurance premium held in insuranceBalance
         assertApproxEqAbs(
-            info.fundBalance + info.deployedCapital + bullaFactoring.insuranceBalance(),
+            info.fundBalance + info.deployedCapital + _insuranceBalance(),
             info.capitalAccount,
             1000, // Allow 1000 wei difference for fees
             "fundBalance + deployedCapital + insuranceBalance should approximately equal capitalAccount"
@@ -250,30 +250,30 @@ contract TestMissingCoverage is CommonSetup {
 
     function testSetRedemptionQueueOnlyOwner() public {
         // Deploy a new RedemptionQueue for testing
-        IRedemptionQueue newQueue = bullaFactoring.getRedemptionQueue(); // Use existing as placeholder
+        IRedemptionQueue newQueue = _redemptionQueue(); // Use existing as placeholder
         address newQueueAddress = address(newQueue);
         
         // Should fail for non-owner
         vm.prank(alice);
         vm.expectRevert();
-        bullaFactoring.setRedemptionQueue(newQueueAddress);
+        _setRedemptionQueue(newQueueAddress);
     }
 
     function testSetRedemptionQueueSuccess() public {
         // Get current queue
-        IRedemptionQueue oldQueue = bullaFactoring.getRedemptionQueue();
+        IRedemptionQueue oldQueue = _redemptionQueue();
         address oldQueueAddress = address(oldQueue);
         
         // For testing, we'll use the same address (in production you'd deploy a new contract)
         address newQueueAddress = oldQueueAddress;
         
         // Should succeed for owner
-        vm.prank(bullaFactoring.owner());
-        bullaFactoring.setRedemptionQueue(newQueueAddress);
+        vm.prank(_poolOwner());
+        _setRedemptionQueue(newQueueAddress);
         
         // Verify the change
         assertEq(
-            address(bullaFactoring.getRedemptionQueue()),
+            address(_redemptionQueue()),
             newQueueAddress,
             "RedemptionQueue address should be updated"
         );
@@ -281,47 +281,47 @@ contract TestMissingCoverage is CommonSetup {
 
     function testSetRedemptionQueueWithZeroAddressReverts() public {
         // Setting to zero address should revert
-        vm.prank(bullaFactoring.owner());
+        vm.prank(_poolOwner());
         vm.expectRevert();
-        bullaFactoring.setRedemptionQueue(address(0));
+        _setRedemptionQueue(address(0));
     }
 
     function testSetRedemptionQueueEmitsEvent() public {
-        IRedemptionQueue currentQueue = bullaFactoring.getRedemptionQueue();
+        IRedemptionQueue currentQueue = _redemptionQueue();
         address oldAddress = address(currentQueue);
         address newAddress = address(0x123);
         
-        vm.prank(bullaFactoring.owner());
+        vm.prank(_poolOwner());
         
         // Expect RedemptionQueueChanged event
         vm.expectEmit(true, true, false, false);
         emit RedemptionQueueChanged(oldAddress, newAddress);
         
-        bullaFactoring.setRedemptionQueue(newAddress);
+        _setRedemptionQueue(newAddress);
         
         // Verify it worked
-        assertEq(address(bullaFactoring.getRedemptionQueue()), newAddress);
+        assertEq(address(_redemptionQueue()), newAddress);
     }
     
     event RedemptionQueueChanged(address indexed oldQueue, address indexed newQueue);
 
     function testSetRedemptionQueueMultipleTimes() public {
-        IRedemptionQueue queue = bullaFactoring.getRedemptionQueue();
+        IRedemptionQueue queue = _redemptionQueue();
         address addr1 = address(queue);
         address addr2 = address(0x123);
         address addr3 = address(0x456);
         
         // Set multiple times
-        vm.startPrank(bullaFactoring.owner());
+        vm.startPrank(_poolOwner());
         
-        bullaFactoring.setRedemptionQueue(addr1);
-        assertEq(address(bullaFactoring.getRedemptionQueue()), addr1);
+        _setRedemptionQueue(addr1);
+        assertEq(address(_redemptionQueue()), addr1);
         
-        bullaFactoring.setRedemptionQueue(addr2);
-        assertEq(address(bullaFactoring.getRedemptionQueue()), addr2);
+        _setRedemptionQueue(addr2);
+        assertEq(address(_redemptionQueue()), addr2);
         
-        bullaFactoring.setRedemptionQueue(addr3);
-        assertEq(address(bullaFactoring.getRedemptionQueue()), addr3);
+        _setRedemptionQueue(addr3);
+        assertEq(address(_redemptionQueue()), addr3);
         
         vm.stopPrank();
     }
@@ -332,7 +332,7 @@ contract TestMissingCoverage is CommonSetup {
 
     function testGetFundInfoNoDeployedCapital() public view {
         // Test with no activity
-        IBullaFactoringV2_2.FundInfo memory info = bullaFactoring.getFundInfo();
+        PoolTypes.FundInfo memory info = _getFundInfo();
         
         assertEq(info.deployedCapital, 0, "No deployed capital initially");
         assertEq(info.fundBalance, 0, "No fund balance initially");
@@ -341,10 +341,10 @@ contract TestMissingCoverage is CommonSetup {
     function testGetFundInfoConsistency() public {
         // Test that calling getFundInfo multiple times returns consistent data
         vm.prank(alice);
-        bullaFactoring.deposit(100000, alice);
+        _deposit(100000, alice);
         
-        IBullaFactoringV2_2.FundInfo memory info1 = bullaFactoring.getFundInfo();
-        IBullaFactoringV2_2.FundInfo memory info2 = bullaFactoring.getFundInfo();
+        PoolTypes.FundInfo memory info1 = _getFundInfo();
+        PoolTypes.FundInfo memory info2 = _getFundInfo();
         
         assertEq(info1.fundBalance, info2.fundBalance, "Consistent fundBalance");
         assertEq(info1.capitalAccount, info2.capitalAccount, "Consistent capitalAccount");

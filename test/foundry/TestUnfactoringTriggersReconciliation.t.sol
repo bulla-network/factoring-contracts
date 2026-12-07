@@ -30,7 +30,7 @@ contract TestUnfactoringTriggersReconciliation is CommonSetup {
     function setUp() public override {
         super.setUp();
         // Add factoring pool to feeExemption whitelist
-        feeExemptionWhitelist.allow(address(bullaFactoring));
+        feeExemptionWhitelist.allow(_creditModuleAddress());
     }
 
     function test_UnfactoringTriggersReconciliationOfPaidInvoices() public {
@@ -41,7 +41,7 @@ contract TestUnfactoringTriggersReconciliation is CommonSetup {
         // Alice deposits funds to the pool
         uint256 initialDeposit = 400000;
         vm.startPrank(alice);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         // Bob creates two invoices
@@ -58,8 +58,8 @@ contract TestUnfactoringTriggersReconciliation is CommonSetup {
 
         // Bob funds both invoices
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId1);
-        bullaClaim.approve(address(bullaFactoring), invoiceId2);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId1);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId2);
         _fundInvoice(invoiceId1, upfrontBps, address(0));
         _fundInvoice(invoiceId2, upfrontBps, address(0));
         vm.stopPrank();
@@ -77,19 +77,19 @@ contract TestUnfactoringTriggersReconciliation is CommonSetup {
         // Once paid, invoices are automatically reconciled and removed from active invoices.
 
         // Verify gain state before reconciliation (paidInvoicesGain is now cumulative)
-        uint256 gainBefore = bullaFactoring.paidInvoicesGain();
+        uint256 gainBefore = _paidInvoicesGain();
         // Store the current total gain before unfactoring triggers reconciliation
 
         // Record price per share before unfactoring
-        uint256 pricePerShareBefore = bullaFactoring.pricePerShare();
+        uint256 pricePerShareBefore = _pricePerShare();
 
         // Bob decides to unfactor the second invoice
         uint256 bobBalanceBefore = asset.balanceOf(bob);
         
         vm.startPrank(bob);
-        asset.approve(address(bullaFactoring), type(uint256).max); // Approve max for unfactoring cost
+        _approveAssetToPool(type(uint256).max); // Approve max for unfactoring cost
         
-        bullaFactoring.unfactorInvoice(invoiceId2);
+        _unfactor(invoiceId2);
         vm.stopPrank();
 
         // Verify the second invoice was unfactored (ownership returned to Bob)
@@ -102,11 +102,11 @@ contract TestUnfactoringTriggersReconciliation is CommonSetup {
         // CRITICAL TEST: Invoices are automatically reconciled when paid in the new model
 
         // Verify gain was recorded (indicating reconciliation occurred)
-        uint256 gainAfter = bullaFactoring.paidInvoicesGain();
+        uint256 gainAfter = _paidInvoicesGain();
         assertGt(gainAfter, gainBefore, "Should have recorded gain after reconciliation");
 
         // Verify price per share increased due to reconciliation
-        uint256 pricePerShareAfter = bullaFactoring.pricePerShare();
+        uint256 pricePerShareAfter = _pricePerShare();
         assertGt(pricePerShareAfter, pricePerShareBefore, "Price per share should increase due to reconciliation");
 
         console.log("Test Results:");

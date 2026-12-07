@@ -183,7 +183,7 @@ contract FactoringFundManagerInvariantTest is CommonSetup {
         super.setUp();
 
         fundManager = new BullaFactoringFundManager({
-            _factoringPool: IERC4626(bullaFactoring),
+            _factoringPool: IERC4626(_vaultAddress()),
             _minInvestment: 1e6,
             _capitalCaller: address(this)
         });
@@ -211,14 +211,14 @@ contract FactoringFundManagerInvariantTest is CommonSetup {
     // function invariant_I2() public {
     //     // I2: BullaFactoringFundManager.totalCommitted amount of tokens can always be sent to the pool
     //     uint256 totalCommitted = fundManager.totalCommitted();
-    //     uint256 poolBalanceBefore = asset.balanceOf(address(bullaFactoring));
+    //     uint256 poolBalanceBefore = _poolAssetBalance();
     //     // snapshot evm state
     //     uint256 snapid = vm.snapshotState();
 
     //     vm.prank(fundManager.owner());
     //     fundManager.capitalCall({targetCallAmount: totalCommitted});
 
-    //     uint256 poolBalanceAfter = asset.balanceOf(address(bullaFactoring));
+    //     uint256 poolBalanceAfter = _poolAssetBalance();
     //     assertEq(poolBalanceAfter, totalCommitted, "Pool balance invariant failed");
 
     //     // revert the state

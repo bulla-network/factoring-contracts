@@ -15,10 +15,11 @@ import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 import "@openzeppelin/contracts/token/ERC721/IERC721.sol";
 import "contracts/interfaces/IBullaFactoring.sol";
 import { CommonSetup } from './CommonSetup.t.sol';
+import {PoolTypes} from "./helpers/PoolTypes.sol";
 
 
 contract TestErrorHandlingAndEdgeCases is CommonSetup {
-    event InvoiceApproved(uint256 indexed invoiceId, uint256 validUntil, IBullaFactoringV2_2.FeeParams feeParams);
+    event InvoiceApproved(uint256 indexed invoiceId, uint256 validUntil, PoolTypes.FeeParams feeParams);
     event InvoiceFunded(uint256 indexed invoiceId, uint256 fundedAmount, address indexed originalCreditor, uint256 dueDate, uint16 upfrontBps, uint256 protocolFee, address fundsReceiver);
     event ActivePaidInvoicesReconciled(uint256[] paidInvoiceIds);
     event InvoicePaid(uint256 indexed invoiceId, uint256 trueInterest, uint256 trueSpreadAmount, uint256 trueAdminFee, uint256 fundedAmountNet, uint256 kickbackAmount, address indexed originalCreditor);
@@ -40,14 +41,14 @@ contract TestErrorHandlingAndEdgeCases is CommonSetup {
    function testFundInvoiceWithoutUnderwriterApproval() public {
         uint256 initialDeposit = 900;
         vm.startPrank(alice);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         vm.startPrank(bob);
         uint invoiceId01Amount = 100;
         uint256 invoiceId01 = createClaim(bob, alice, invoiceId01Amount, dueBy);
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId01);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId01);
         vm.expectRevert(abi.encodeWithSignature("InvoiceNotApproved()"));
         _fundInvoiceExpectRevert(invoiceId01, upfrontBps, address(0));
         vm.stopPrank();
@@ -56,14 +57,14 @@ contract TestErrorHandlingAndEdgeCases is CommonSetup {
     function testFundInvoiceExpiredApproval() public {
         uint256 initialDeposit = 900;
         vm.startPrank(alice);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         vm.startPrank(bob);
         uint invoiceIdAmount = 100;
         uint256 invoiceId = createClaim(bob, alice, invoiceIdAmount, dueBy);
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId);
         vm.startPrank(underwriter);
         _approveInvoice(invoiceId, interestApr, spreadBps, upfrontBps, 0);
         vm.stopPrank();
@@ -77,14 +78,14 @@ contract TestErrorHandlingAndEdgeCases is CommonSetup {
     function testInvoiceCancelled() public {
         uint256 initialDeposit = 900;
         vm.startPrank(alice);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         vm.startPrank(bob);
         uint invoiceIdAmount = 100;
         uint256 invoiceId = createClaim(bob, alice, invoiceIdAmount, dueBy);
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId);
         vm.startPrank(underwriter);
         _approveInvoice(invoiceId, interestApr, spreadBps, upfrontBps, 0);
         vm.stopPrank();
@@ -97,7 +98,7 @@ contract TestErrorHandlingAndEdgeCases is CommonSetup {
         vm.startPrank(bob);
         uint256 invoiceId02 = createClaim(bob, alice, invoiceIdAmount, dueBy);
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId02);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId02);
         vm.startPrank(underwriter);
         _approveInvoice(invoiceId02, interestApr, spreadBps, upfrontBps, 0);
         vm.stopPrank();
@@ -115,14 +116,14 @@ contract TestErrorHandlingAndEdgeCases is CommonSetup {
    function testInvoicePaid() public {
         uint256 initialDeposit = 900;
         vm.startPrank(alice);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         vm.startPrank(bob);
         uint invoiceIdAmount = 100;
         uint256 invoiceId = createClaim(bob, alice, invoiceIdAmount, dueBy);
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId);
         vm.startPrank(underwriter);
         _approveInvoice(invoiceId, interestApr, spreadBps, upfrontBps, 0);
         vm.stopPrank();
@@ -141,14 +142,14 @@ contract TestErrorHandlingAndEdgeCases is CommonSetup {
     function testCreditorChanged() public {
         uint256 initialDeposit = 900;
         vm.startPrank(alice);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         vm.startPrank(bob);
         uint invoiceIdAmount = 100;
         uint256 invoiceId = createClaim(bob, alice, invoiceIdAmount, dueBy);
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId);
         vm.startPrank(underwriter);
         _approveInvoice(invoiceId, interestApr, spreadBps, upfrontBps, 0);
         vm.stopPrank();
@@ -169,7 +170,7 @@ contract TestErrorHandlingAndEdgeCases is CommonSetup {
 
         uint256 initialDeposit = 2000;
         vm.startPrank(alice);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         vm.startPrank(bob);
@@ -179,7 +180,7 @@ contract TestErrorHandlingAndEdgeCases is CommonSetup {
         _approveInvoice(invoiceId01, interestApr, spreadBps, upfrontBps, 0);
         vm.stopPrank();
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId01);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId01);
         _fundInvoice(invoiceId01, upfrontBps, address(0));
         vm.stopPrank();
 
@@ -204,7 +205,7 @@ contract TestErrorHandlingAndEdgeCases is CommonSetup {
         _approveInvoice(invoiceId03, interestApr, spreadBps, upfrontBps, 0);
         vm.stopPrank();
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId03);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId03);
         _fundInvoice(invoiceId03, upfrontBps, address(0));
         vm.stopPrank();
 
@@ -232,7 +233,7 @@ contract TestErrorHandlingAndEdgeCases is CommonSetup {
 
         uint256 initialDeposit = 1000000000000000;
         vm.startPrank(alice);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         vm.startPrank(bob);
@@ -245,12 +246,12 @@ contract TestErrorHandlingAndEdgeCases is CommonSetup {
         vm.stopPrank();
 
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId);
-        (, uint256 adminFee, uint256 targetInterest, uint256 targetSpread, uint256 targetProtocolFee, uint256 targetInsurancePremium, ) = bullaFactoring.calculateTargetFees(invoiceId, upfrontBps);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId);
+        (, uint256 adminFee, uint256 targetInterest, uint256 targetSpread, uint256 targetProtocolFee, uint256 targetInsurancePremium, ) = _calculateTargetFees(invoiceId, upfrontBps);
         _fundInvoice(invoiceId, upfrontBps, address(0));
         vm.stopPrank();
 
-        uint capitalAccountBefore = bullaFactoring.calculateCapitalAccount();
+        uint capitalAccountBefore = _capitalAccount();
 
         // Simulate invoice is paid exactly on time
         vm.warp(dueBy);
@@ -260,15 +261,15 @@ contract TestErrorHandlingAndEdgeCases is CommonSetup {
         bullaClaim.payClaim(invoiceId, invoiceAmount);
         vm.stopPrank();
 
-        uint availableAssetsAfter = bullaFactoring.totalAssets();
-        uint totalAssetsAfter = asset.balanceOf(address(bullaFactoring));
+        uint availableAssetsAfter = _totalAssets();
+        uint totalAssetsAfter = _poolAssetBalance();
 
         // Protocol fees and the insurance premium are both collected upfront at funding and held
         // in protocolFeeBalance / insuranceBalance respectively, so they sit in pool cash but
         // outside totalAssets() — include both in the expected fee total.
         uint targetFees = adminFee + targetInterest + targetSpread + targetProtocolFee + targetInsurancePremium;
         uint realizedFees = totalAssetsAfter - availableAssetsAfter;
-        uint gainLoss = bullaFactoring.calculateCapitalAccount() - capitalAccountBefore;
+        uint gainLoss = _capitalAccount() - capitalAccountBefore;
 
         assertEq(realizedFees + gainLoss, targetFees, "Realized fees + realised gains should match target fees when invoice is paid on time");
     }
@@ -280,10 +281,10 @@ contract TestErrorHandlingAndEdgeCases is CommonSetup {
         uint256 initialDeposit = 3000000; // deposit 3 USDC
         vm.startPrank(alice);
         asset.approve(address(bullaClaim), 1000 ether);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
-        uint initialPps = bullaFactoring.pricePerShare();
+        uint initialPps = _pricePerShare();
 
         vm.startPrank(bob);
         uint invoiceId01Amount = 500000; // 0.5 USDC
@@ -292,7 +293,7 @@ contract TestErrorHandlingAndEdgeCases is CommonSetup {
         _approveInvoice(invoiceId01, interestApr, spreadBps, upfrontBps, 0);
         vm.stopPrank();
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId01);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId01);
         _fundInvoice(invoiceId01, upfrontBps, address(0));
         vm.stopPrank();
 
@@ -304,7 +305,7 @@ contract TestErrorHandlingAndEdgeCases is CommonSetup {
         bullaClaim.payClaim(invoiceId01, invoiceId01Amount);
         vm.stopPrank();
 
-        uint ppsAfterFirstRepayment = bullaFactoring.pricePerShare();
+        uint ppsAfterFirstRepayment = _pricePerShare();
 
         assertGt(ppsAfterFirstRepayment, initialPps, "Price per share should increase after first repayment");
 
@@ -315,20 +316,20 @@ contract TestErrorHandlingAndEdgeCases is CommonSetup {
         _approveInvoice(invoiceId02, interestApr, spreadBps, upfrontBps, 0);
         vm.stopPrank();
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId02);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId02);
         _fundInvoice(invoiceId02, upfrontBps, address(0));
         vm.stopPrank();
 
-        uint priceBeforeRedeem = bullaFactoring.pricePerShare();
+        uint priceBeforeRedeem = _pricePerShare();
 
         // alice maxRedeems
-        uint amountToRedeem = bullaFactoring.maxRedeem();
+        uint amountToRedeem = _maxRedeem();
         vm.prank(alice);
-        bullaFactoring.redeem(amountToRedeem, alice, alice);
-        assertGt(bullaFactoring.balanceOf(alice), 0, "Alice should have some balance left");
+        _redeem(amountToRedeem, alice, alice);
+        assertGt(_shareToken().balanceOf(alice), 0, "Alice should have some balance left");
         vm.stopPrank();
 
-        uint priceAfterRedeem = bullaFactoring.pricePerShare();
+        uint priceAfterRedeem = _pricePerShare();
         assertApproxEqAbs(priceBeforeRedeem, priceAfterRedeem, 1, "Price per share should remain the same after redemption");
 
         // Fast forward time by 30 days
@@ -339,25 +340,25 @@ contract TestErrorHandlingAndEdgeCases is CommonSetup {
         bullaClaim.payClaim(invoiceId02, invoiceId02Amount);
         vm.stopPrank();
 
-        uint ppsAfterSecondRepayment = bullaFactoring.pricePerShare();
+        uint ppsAfterSecondRepayment = _pricePerShare();
         assertGt(ppsAfterSecondRepayment, ppsAfterFirstRepayment, "Price per share should increase after second repayment");
 
         // alice maxRedeems
-        amountToRedeem = bullaFactoring.maxRedeem();
+        amountToRedeem = _maxRedeem();
         vm.prank(alice);
-        bullaFactoring.redeem(amountToRedeem, alice, alice);
-        assertEq(bullaFactoring.balanceOf(alice), 0, "Alice should have no balance left");
+        _redeem(amountToRedeem, alice, alice);
+        assertEq(_shareToken().balanceOf(alice), 0, "Alice should have no balance left");
         vm.stopPrank();
 
-        uint ppsAfterFullRedemption = bullaFactoring.pricePerShare();
+        uint ppsAfterFullRedemption = _pricePerShare();
         assertEq(initialPps, ppsAfterFullRedemption, "Price per share should be equal to initial price per share");
     }
 
     function testConvertToSharesWithZeroSupply() public view {
         // Ensure no deposits have been made
-        assertEq(bullaFactoring.totalSupply(), 0, "Total supply should be zero");
+        assertEq(_shareToken().totalSupply(), 0, "Total supply should be zero");
         uint256 assetsToConvert = 120922222;
-        uint256 sharesConverted = bullaFactoring.convertToShares(assetsToConvert);
+        uint256 sharesConverted = _convertToShares(assetsToConvert);
 
         assertEq(sharesConverted, assetsToConvert, "Converted shares should equal assets when supply is zero");
     }
@@ -365,7 +366,7 @@ contract TestErrorHandlingAndEdgeCases is CommonSetup {
     function testUpfrontBpsFailsIf0or1000() public {
         uint256 initialDeposit = 900;
         vm.startPrank(alice);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         vm.startPrank(bob);
@@ -386,7 +387,7 @@ contract TestErrorHandlingAndEdgeCases is CommonSetup {
     function testOnlyUnderwriterCanApprove() public {
         uint256 initialDeposit = 900;
         vm.startPrank(alice);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         vm.startPrank(bob);
@@ -399,7 +400,7 @@ contract TestErrorHandlingAndEdgeCases is CommonSetup {
         vm.stopPrank();
 
         vm.startPrank(address(this));
-        bullaFactoring.setUnderwriter(alice);
+        _setUnderwriter(alice);
         vm.stopPrank();
 
         vm.startPrank(alice);
@@ -410,7 +411,7 @@ contract TestErrorHandlingAndEdgeCases is CommonSetup {
     function testUnderwriterCantBeAddressZero() public {
         vm.startPrank(address(this));
         vm.expectRevert(abi.encodeWithSignature("InvalidAddress()"));
-        bullaFactoring.setUnderwriter(address(0));
+        _setUnderwriter(address(0));
         vm.stopPrank();
     }
 
@@ -418,19 +419,19 @@ contract TestErrorHandlingAndEdgeCases is CommonSetup {
         uint256 initialDeposit = 900;
 
         vm.startPrank(alice);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         vm.startPrank(address(this));
         MockPermissions newPermissions = new MockPermissions();
         vm.expectEmit(true, true, true, true);
         emit DepositPermissionsChanged(address(newPermissions));
-        bullaFactoring.setDepositPermissions(address(newPermissions));
+        _setDepositPermissions(address(newPermissions));
         vm.stopPrank();
 
         vm.startPrank(alice);
         vm.expectRevert(abi.encodeWithSignature("UnauthorizedDeposit(address)", alice));
-        bullaFactoring.deposit(initialDeposit, alice);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
     }
 
@@ -439,7 +440,7 @@ contract TestErrorHandlingAndEdgeCases is CommonSetup {
 
         uint256 initialDeposit = 2000000;
         vm.startPrank(alice);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         // Creditor creates the invoice
@@ -454,7 +455,7 @@ contract TestErrorHandlingAndEdgeCases is CommonSetup {
 
         // creditor funds the invoice
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId1);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId1);
         _fundInvoice(invoiceId1, upfrontBps, address(0));
         vm.stopPrank();
 
@@ -462,7 +463,7 @@ contract TestErrorHandlingAndEdgeCases is CommonSetup {
         MockPermissions newFactoringPermissions = new MockPermissions();
         vm.expectEmit(true, true, true, true);
         emit FactoringPermissionsChanged(address(newFactoringPermissions));
-        bullaFactoring.setFactoringPermissions(address(newFactoringPermissions));
+        _setFactoringPermissions(address(newFactoringPermissions));
         vm.stopPrank();
 
         // Creditor creates the invoice
@@ -477,7 +478,7 @@ contract TestErrorHandlingAndEdgeCases is CommonSetup {
 
         // creditor funds the invoice
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId2);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId2);
         vm.expectRevert(abi.encodeWithSignature("UnauthorizedFactoring(address)", bob));
         _fundInvoiceExpectRevert(invoiceId2, upfrontBps, address(0));
         vm.stopPrank();
@@ -486,7 +487,7 @@ contract TestErrorHandlingAndEdgeCases is CommonSetup {
     function testChangingFeesDoesNotAffectActiveInvoices() public {
         uint256 initialDeposit = 5000000; // 5 USDC
         vm.startPrank(alice);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         vm.startPrank(bob);
@@ -499,15 +500,15 @@ contract TestErrorHandlingAndEdgeCases is CommonSetup {
         vm.stopPrank();
 
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId01);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId01);
         _fundInvoice(invoiceId01, upfrontBps, address(0));
         vm.stopPrank();
 
         // set new fees higher than initial fees
-        bullaFactoring.setProtocolFeeBps(50);
-        bullaFactoring.setAdminFeeBps(100);
+        _setProtocolFeeBps(50);
+        _setAdminFeeBps(100);
         uint16 newTargetYield = 1400;
-        bullaFactoring.setTargetYield(newTargetYield);
+        _setTargetYield(newTargetYield);
 
         // create another identical claim
         vm.startPrank(bob);
@@ -519,9 +520,9 @@ contract TestErrorHandlingAndEdgeCases is CommonSetup {
         vm.stopPrank();
 
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId02);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId02);
         _fundInvoice(invoiceId02, upfrontBps, address(0));
-        (, uint targetAdminFeeAfterFeeChange, , uint targetSpreadAfterFeeChange, uint targetProtocolFeeAfterFeeChange, , ) = bullaFactoring.calculateTargetFees(invoiceId02, upfrontBps);
+        (, uint targetAdminFeeAfterFeeChange, , uint targetSpreadAfterFeeChange, uint targetProtocolFeeAfterFeeChange, , ) = _calculateTargetFees(invoiceId02, upfrontBps);
         vm.stopPrank();
 
         vm.warp(dueBy - 1);
@@ -536,11 +537,11 @@ contract TestErrorHandlingAndEdgeCases is CommonSetup {
         // Protocol fees are now collected upfront during funding, so we expect the sum of both invoices' protocol fees
         // First invoice: 2500 (old 25 bps rate), Second invoice: 5000 (new 50 bps rate)
         uint256 expectedProtocolFeeBalance = 2500 + targetProtocolFeeAfterFeeChange; // 2500 + 5000 = 7500
-        assertEq(bullaFactoring.protocolFeeBalance(), expectedProtocolFeeBalance, "Protocol fee balance should equal sum of both invoices' upfront protocol fees");
+        assertEq(_protocolFeeBalance(), expectedProtocolFeeBalance, "Protocol fee balance should equal sum of both invoices' upfront protocol fees");
         
         // Admin fees are still collected during reconciliation, so only the paid invoice should contribute
         uint256 targetCombinedAdminFeeAfterFeeChange = targetAdminFeeAfterFeeChange + targetSpreadAfterFeeChange;
         // second invoice already paid, we want to check that the first invoice admin fee is cheaper
-        assertLt(bullaFactoring.adminFeeBalance() - targetCombinedAdminFeeAfterFeeChange, targetCombinedAdminFeeAfterFeeChange, "Admin fee balance should be less than new combined admin+spread fee");
+        assertLt(_adminFeeBalance() - targetCombinedAdminFeeAfterFeeChange, targetCombinedAdminFeeAfterFeeChange, "Admin fee balance should be less than new combined admin+spread fee");
     }
 }

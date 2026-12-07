@@ -10,13 +10,14 @@ import {ClaimBinding, CreateClaimApprovalType} from "bulla-contracts-v2/src/type
 import {EIP712Helper} from './utils/EIP712Helper.sol';
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 import "contracts/interfaces/IBullaFactoring.sol";
+import {PoolTypes} from "./helpers/PoolTypes.sol";
 
 contract TestBullaInvoiceFactoring is CommonSetup {
     
     EIP712Helper public sigHelper;
     
     // Events to test
-    event InvoiceApproved(uint256 indexed invoiceId, uint256 validUntil, IBullaFactoringV2_2.FeeParams feeParams);
+    event InvoiceApproved(uint256 indexed invoiceId, uint256 validUntil, PoolTypes.FeeParams feeParams);
     event InvoiceFunded(uint256 indexed invoiceId, uint256 fundedAmount, address indexed factorer, uint256 invoiceDueDate, uint16 upfrontBps, uint256 protocolFee, address fundsReceiver);
     event InvoicePaid(uint256 indexed invoiceId, uint256 targetInterest, uint256 spreadAmount, uint256 adminFee, uint256 fundedAmount, uint256 kickbackAmount, address indexed originalCreditor);
     event InvoiceKickbackAmountSent(uint256 indexed invoiceId, uint256 kickbackAmount, address indexed originalCreditor);
@@ -68,7 +69,7 @@ contract TestBullaInvoiceFactoring is CommonSetup {
         // Approve invoice for factoring
         vm.startPrank(underwriter);
         vm.expectEmit(true, false, false, true);
-        emit InvoiceApproved(invoiceId, block.timestamp + bullaFactoring.approvalDuration(), IBullaFactoringV2_2.FeeParams({
+        emit InvoiceApproved(invoiceId, block.timestamp + _approvalDuration(), PoolTypes.FeeParams({
             targetYieldBps: interestApr,
             spreadBps: spreadBps,
             upfrontBps: upfrontBps,
@@ -81,14 +82,14 @@ contract TestBullaInvoiceFactoring is CommonSetup {
         vm.stopPrank();
 
         // Verify approval
-        (bool approved, , , , , , , , , , , , , ) = bullaFactoring.approvedInvoices(invoiceId);
+        (bool approved, , , , , , , , , , , , , ) = _approvedInvoices(invoiceId);
         assertTrue(approved);
     }
 
     function testFundBullaInvoiceWithInterestCalculation() public {
         uint256 initialDeposit = 200000;
         vm.startPrank(alice);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         uint256 invoiceAmount = 100000;
@@ -106,11 +107,11 @@ contract TestBullaInvoiceFactoring is CommonSetup {
         vm.stopPrank();
 
         // Calculate expected fees (now includes insurance premium)
-        (, , uint256 targetInterest, uint256 targetSpreadAmount, uint256 protocolFee, , uint256 netFundedAmount) = bullaFactoring.calculateTargetFees(invoiceId, upfrontBps);
+        (, , uint256 targetInterest, uint256 targetSpreadAmount, uint256 protocolFee, , uint256 netFundedAmount) = _calculateTargetFees(invoiceId, upfrontBps);
 
         // Fund the invoice
         vm.startPrank(bob);
-        IERC721(address(bullaInvoice)).approve(address(bullaFactoring), invoiceId);
+        IERC721(address(bullaInvoice)).approve(_creditModuleAddress(), invoiceId);
 
         vm.expectEmit(true, false, false, true);
         emit InvoiceFunded(invoiceId, netFundedAmount, bob, _dueBy, upfrontBps, protocolFee, address(bob));
@@ -124,13 +125,13 @@ contract TestBullaInvoiceFactoring is CommonSetup {
         assertGt(targetSpreadAmount, 0);
 
         // Verify invoice ownership transferred
-        assertEq(IERC721(address(bullaInvoice)).ownerOf(invoiceId), address(bullaFactoring));
+        assertEq(IERC721(address(bullaInvoice)).ownerOf(invoiceId), _creditModuleAddress());
     }
 
     function testBullaInvoicePaymentWithInterestAccrual() public {
         uint256 initialDeposit = 200000;
         vm.startPrank(alice);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         uint256 invoiceAmount = 100000;
@@ -148,7 +149,7 @@ contract TestBullaInvoiceFactoring is CommonSetup {
         vm.stopPrank();
 
         vm.startPrank(bob);
-        IERC721(address(bullaInvoice)).approve(address(bullaFactoring), invoiceId);
+        IERC721(address(bullaInvoice)).approve(_creditModuleAddress(), invoiceId);
         _fundInvoice(invoiceId, upfrontBps, address(0));
         vm.stopPrank();
 
@@ -159,7 +160,7 @@ contract TestBullaInvoiceFactoring is CommonSetup {
         IInvoiceProviderAdapterV2.Invoice memory invoice = invoiceAdapterBulla.getInvoiceDetails(invoiceId);
         uint256 totalAmountDue = invoice.invoiceAmount;
 
-        uint256 pricePerShareBefore = bullaFactoring.pricePerShare();
+        uint256 pricePerShareBefore = _pricePerShare();
 
         // Debtor pays the full amount including accrued interest
         vm.startPrank(alice);
@@ -167,7 +168,7 @@ contract TestBullaInvoiceFactoring is CommonSetup {
         bullaInvoice.payInvoice(invoiceId, totalAmountDue);
         vm.stopPrank();
 
-        uint256 pricePerShareAfter = bullaFactoring.pricePerShare();
+        uint256 pricePerShareAfter = _pricePerShare();
         assertGt(pricePerShareAfter, pricePerShareBefore, "Price per share should increase after profitable invoice payment");
 
         // Verify invoice is marked as paid
@@ -178,7 +179,7 @@ contract TestBullaInvoiceFactoring is CommonSetup {
     function testBullaInvoiceEarlyPaymentKickback() public {
         uint256 initialDeposit = 200000;
         vm.startPrank(alice);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         uint256 invoiceAmount = 100000;
@@ -196,7 +197,7 @@ contract TestBullaInvoiceFactoring is CommonSetup {
         vm.stopPrank();
 
         vm.startPrank(bob);
-        IERC721(address(bullaInvoice)).approve(address(bullaFactoring), invoiceId);
+        IERC721(address(bullaInvoice)).approve(_creditModuleAddress(), invoiceId);
         _fundInvoice(invoiceId, upfrontBps, address(0));
         vm.stopPrank();
 
@@ -212,7 +213,7 @@ contract TestBullaInvoiceFactoring is CommonSetup {
         asset.approve(address(bullaInvoice), totalAmountDue);
 
         // Calculate expected kickback
-        (uint256 kickbackAmount, , , ) = bullaFactoring.calculateKickbackAmount(invoiceId);
+        (uint256 kickbackAmount, , , ) = _calculateKickbackAmount(invoiceId);
 
         // check for kickback payment
         if (kickbackAmount > 0) {
@@ -232,7 +233,7 @@ contract TestBullaInvoiceFactoring is CommonSetup {
     function testBullaInvoicePartialPayment() public {
         uint256 initialDeposit = 200000;
         vm.startPrank(alice);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         uint256 invoiceAmount = 100000;
@@ -250,7 +251,7 @@ contract TestBullaInvoiceFactoring is CommonSetup {
         vm.stopPrank();
 
         vm.startPrank(bob);
-        IERC721(address(bullaInvoice)).approve(address(bullaFactoring), invoiceId);
+        IERC721(address(bullaInvoice)).approve(_creditModuleAddress(), invoiceId);
         _fundInvoice(invoiceId, upfrontBps, address(0));
         vm.stopPrank();
 
@@ -272,7 +273,7 @@ contract TestBullaInvoiceFactoring is CommonSetup {
         invoice = invoiceAdapterBulla.getInvoiceDetails(invoiceId);
         uint256 remainingAmount = invoice.invoiceAmount - invoice.paidAmount;
         
-        uint256 pricePerShareBefore = bullaFactoring.pricePerShare();
+        uint256 pricePerShareBefore = _pricePerShare();
 
         vm.startPrank(alice);
         asset.approve(address(bullaInvoice), remainingAmount);
@@ -283,14 +284,14 @@ contract TestBullaInvoiceFactoring is CommonSetup {
         invoice = invoiceAdapterBulla.getInvoiceDetails(invoiceId);
         assertTrue(invoice.isPaid);
 
-        uint256 pricePerShareAfter = bullaFactoring.pricePerShare();
+        uint256 pricePerShareAfter = _pricePerShare();
         assertGt(pricePerShareAfter, pricePerShareBefore, "Price per share should increase after full payment");
     }
 
     function testBullaInvoiceUnfactoring() public {
         uint256 initialDeposit = 200000;
         vm.startPrank(alice);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         uint256 invoiceAmount = 100000;
@@ -308,7 +309,7 @@ contract TestBullaInvoiceFactoring is CommonSetup {
         vm.stopPrank();
 
         vm.startPrank(bob);
-        IERC721(address(bullaInvoice)).approve(address(bullaFactoring), invoiceId);
+        IERC721(address(bullaInvoice)).approve(_creditModuleAddress(), invoiceId);
         _fundInvoice(invoiceId, upfrontBps, address(0));
         vm.stopPrank();
 
@@ -319,8 +320,8 @@ contract TestBullaInvoiceFactoring is CommonSetup {
 
         // Bob decides to unfactor the invoice
         vm.startPrank(bob);
-        asset.approve(address(bullaFactoring), type(uint256).max); // Approve max for unfactoring cost
-        bullaFactoring.unfactorInvoice(invoiceId);
+        _approveAssetToPool(type(uint256).max); // Approve max for unfactoring cost
+        _unfactor(invoiceId);
         vm.stopPrank();
 
         // Verify invoice ownership returned to Bob
@@ -334,7 +335,7 @@ contract TestBullaInvoiceFactoring is CommonSetup {
     function testBullaInvoiceFactoringWithDifferentUpfrontBps() public {
         uint256 initialDeposit = 300000;
         vm.startPrank(alice);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         uint256 invoiceAmount = 100000;
@@ -357,11 +358,11 @@ contract TestBullaInvoiceFactoring is CommonSetup {
 
         // Fund first invoice with approved upfront bps
         vm.startPrank(bob);
-        IERC721(address(bullaInvoice)).approve(address(bullaFactoring), invoiceId1);
+        IERC721(address(bullaInvoice)).approve(_creditModuleAddress(), invoiceId1);
         uint256 fundedAmount1 = _fundInvoice(invoiceId1, approvedUpfrontBps, address(0));
         
         // Fund second invoice with lower upfront bps
-        IERC721(address(bullaInvoice)).approve(address(bullaFactoring), invoiceId2);
+        IERC721(address(bullaInvoice)).approve(_creditModuleAddress(), invoiceId2);
         uint256 fundedAmount2 = _fundInvoice(invoiceId2, factorerChosenUpfrontBps, address(0));
         vm.stopPrank();
 
@@ -369,8 +370,8 @@ contract TestBullaInvoiceFactoring is CommonSetup {
         assertGt(fundedAmount1, fundedAmount2, "Higher upfront bps should result in higher funded amount");
 
         // Verify fee calculations reflect the chosen upfront percentage
-        (uint256 fundedAmountGross1, , , , , , uint256 netFundedAmount1) = bullaFactoring.calculateTargetFees(invoiceId1, approvedUpfrontBps);
-        (uint256 fundedAmountGross2, , , , , , uint256 netFundedAmount2) = bullaFactoring.calculateTargetFees(invoiceId2, factorerChosenUpfrontBps);
+        (uint256 fundedAmountGross1, , , , , , uint256 netFundedAmount1) = _calculateTargetFees(invoiceId1, approvedUpfrontBps);
+        (uint256 fundedAmountGross2, , , , , , uint256 netFundedAmount2) = _calculateTargetFees(invoiceId2, factorerChosenUpfrontBps);
 
         // calculateTargetFees now includes insurance premium in total fees
         assertEq(fundedAmount1, netFundedAmount1);
@@ -421,7 +422,7 @@ contract TestBullaInvoiceFactoring is CommonSetup {
     function testBullaInvoiceRevertOnAlreadyFunded() public {
         uint256 initialDeposit = 200000;
         vm.startPrank(alice);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         vm.startPrank(bob);
@@ -433,7 +434,7 @@ contract TestBullaInvoiceFactoring is CommonSetup {
         vm.stopPrank();
 
         vm.startPrank(bob);
-        IERC721(address(bullaInvoice)).approve(address(bullaFactoring), invoiceId);
+        IERC721(address(bullaInvoice)).approve(_creditModuleAddress(), invoiceId);
         _fundInvoice(invoiceId, upfrontBps, address(0));
         vm.stopPrank();
 
@@ -447,7 +448,7 @@ contract TestBullaInvoiceFactoring is CommonSetup {
     function testBullaInvoiceComplexInterestCalculation() public {
         uint256 initialDeposit = 500000;
         vm.startPrank(alice);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         uint256 invoiceAmount = 250000;
@@ -465,7 +466,7 @@ contract TestBullaInvoiceFactoring is CommonSetup {
         vm.stopPrank();
 
         vm.startPrank(bob);
-        IERC721(address(bullaInvoice)).approve(address(bullaFactoring), invoiceId);
+        IERC721(address(bullaInvoice)).approve(_creditModuleAddress(), invoiceId);
         _fundInvoice(invoiceId, upfrontBps, address(0));
         vm.stopPrank();
 
@@ -478,7 +479,7 @@ contract TestBullaInvoiceFactoring is CommonSetup {
         for (uint256 i = 0; i < paymentTimes.length; i++) {
             vm.warp(block.timestamp + paymentTimes[i]);
             
-            (, uint256 trueInterest, , ) = bullaFactoring.calculateKickbackAmount(invoiceId);
+            (, uint256 trueInterest, , ) = _calculateKickbackAmount(invoiceId);
             
             // Earlier payments should have lower true interest and higher kickback
             assertGt(trueInterest, 0, "True interest should be positive");
@@ -493,7 +494,7 @@ contract TestBullaInvoiceFactoring is CommonSetup {
     function testBullaInvoicePoolGainOnlyFromPrincipalNotPenalties() public {
         uint256 initialDeposit = 400000;
         vm.startPrank(alice);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         uint256 principalAmount = 100000;
@@ -516,10 +517,10 @@ contract TestBullaInvoiceFactoring is CommonSetup {
 
         // Fund both invoices with same terms
         vm.startPrank(bob);
-        IERC721(address(bullaInvoice)).approve(address(bullaFactoring), invoiceId1);
+        IERC721(address(bullaInvoice)).approve(_creditModuleAddress(), invoiceId1);
         uint256 fundedAmount1 = _fundInvoice(invoiceId1, upfrontBps, address(0));
         
-        IERC721(address(bullaInvoice)).approve(address(bullaFactoring), invoiceId2);
+        IERC721(address(bullaInvoice)).approve(_creditModuleAddress(), invoiceId2);
         uint256 fundedAmount2 = _fundInvoice(invoiceId2, upfrontBps, address(0));
         vm.stopPrank();
 
@@ -537,8 +538,8 @@ contract TestBullaInvoiceFactoring is CommonSetup {
         assertGt(invoice1.invoiceAmount, principalAmount, "Invoice 1 should have accrued penalty interest");
         assertEq(invoice2.invoiceAmount, principalAmount, "Invoice 2 should not have accrued any interest");
 
-        uint256 pricePerShareBefore = bullaFactoring.pricePerShare();
-        uint256 gainBeforePayments = bullaFactoring.paidInvoicesGain();
+        uint256 pricePerShareBefore = _pricePerShare();
+        uint256 gainBeforePayments = _paidInvoicesGain();
 
         // Pay first invoice (invoice 1 pays more due to penalties)
         vm.startPrank(alice);
@@ -546,7 +547,7 @@ contract TestBullaInvoiceFactoring is CommonSetup {
         bullaInvoice.payInvoice(invoiceId1, invoice1.invoiceAmount);
         vm.stopPrank();
         
-        uint256 gainAfterInvoice1 = bullaFactoring.paidInvoicesGain();
+        uint256 gainAfterInvoice1 = _paidInvoicesGain();
         
         // Pay second invoice
         vm.startPrank(alice);
@@ -554,9 +555,9 @@ contract TestBullaInvoiceFactoring is CommonSetup {
         bullaInvoice.payInvoice(invoiceId2, invoice2.invoiceAmount);
         vm.stopPrank();
         
-        uint256 gainAfterInvoice2 = bullaFactoring.paidInvoicesGain();
+        uint256 gainAfterInvoice2 = _paidInvoicesGain();
 
-        uint256 pricePerShareAfter = bullaFactoring.pricePerShare();
+        uint256 pricePerShareAfter = _pricePerShare();
         assertGt(pricePerShareAfter, pricePerShareBefore, "Price per share should increase from both payments");
 
         // Check that pool gained the same amount from both invoices
@@ -575,7 +576,7 @@ contract TestBullaInvoiceFactoring is CommonSetup {
     function testInterestAccrualTimingPrecision() public {
         uint256 initialDeposit = 2000000;
         vm.startPrank(alice);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         uint256 invoiceAmount = 1000000;
@@ -591,35 +592,35 @@ contract TestBullaInvoiceFactoring is CommonSetup {
         vm.stopPrank();
 
         vm.startPrank(bob);
-        IERC721(address(bullaInvoice)).approve(address(bullaFactoring), invoiceId);
+        IERC721(address(bullaInvoice)).approve(_creditModuleAddress(), invoiceId);
         _fundInvoice(invoiceId, upfrontBps, address(0));
         vm.stopPrank();
 
         // Test 1: Interest at funding time (0 seconds) should be 0
-        (, uint256 trueInterest0s, , ) = bullaFactoring.calculateKickbackAmount(invoiceId);
+        (, uint256 trueInterest0s, , ) = _calculateKickbackAmount(invoiceId);
         assertEq(trueInterest0s, 0, "Interest should be 0 at funding time (0 seconds)");
 
         // Test 2: Interest after 1 hour should be > 0 (per-second accrual)
         vm.warp(block.timestamp + 1 hours);
-        (, uint256 trueInterest1h, , ) = bullaFactoring.calculateKickbackAmount(invoiceId);
+        (, uint256 trueInterest1h, , ) = _calculateKickbackAmount(invoiceId);
         assertGt(trueInterest1h, 0, "Interest should be non-zero after 1 hour (per-second accrual)");
 
         vm.warp(block.timestamp + 22 hours + 59 minutes);
-        (, uint256 trueInterest23h59m, , ) = bullaFactoring.calculateKickbackAmount(invoiceId);
+        (, uint256 trueInterest23h59m, , ) = _calculateKickbackAmount(invoiceId);
 
         // With per-second interest tracking, interest accumulates continuously
         assertGt(trueInterest23h59m, trueInterest1h, "Interest should increase after 23h59m (per-second accrual)");
 
         // Verify that interest increases with more time
         vm.warp(block.timestamp + 24 hours);
-        (, uint256 trueInterest48h, , ) = bullaFactoring.calculateKickbackAmount(invoiceId);
+        (, uint256 trueInterest48h, , ) = _calculateKickbackAmount(invoiceId);
         assertGt(trueInterest48h, trueInterest23h59m, "Interest should increase after 48 hours");
     }
 
     function testTargetFeesVsActualFeesAtDueDate() public {
         uint256 initialDeposit = 20000000;
         vm.startPrank(alice);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         uint256 invoiceAmount = 10000000;
@@ -638,11 +639,11 @@ contract TestBullaInvoiceFactoring is CommonSetup {
 
         // Calculate target fees at funding time (t=0)
         (, uint256 targetAdminFee, uint256 targetInterest, uint256 targetSpreadAmount, uint256 targetProtocolFee, , ) = 
-            bullaFactoring.calculateTargetFees(invoiceId, upfrontBps);
+            _calculateTargetFees(invoiceId, upfrontBps);
 
         // Fund the invoice
         vm.startPrank(bob);
-        IERC721(address(bullaInvoice)).approve(address(bullaFactoring), invoiceId);
+        IERC721(address(bullaInvoice)).approve(_creditModuleAddress(), invoiceId);
         _fundInvoice(invoiceId, upfrontBps, address(0));
         vm.stopPrank();
 
@@ -651,7 +652,7 @@ contract TestBullaInvoiceFactoring is CommonSetup {
 
         // Calculate actual fees at due date + 1 second
         (, uint256 actualInterest, uint256 actualSpreadAmount, uint256 actualAdminFee) = 
-            bullaFactoring.calculateKickbackAmount(invoiceId);
+            _calculateKickbackAmount(invoiceId);
 
         // These should be equal since we're comparing fees for the same time period
         // Target fees are calculated based on days until due date at funding time
@@ -758,8 +759,8 @@ contract TestBullaInvoiceFactoring is CommonSetup {
         asset.mint(alice, totalNeeded * 2);
         
         vm.startPrank(alice);
-        asset.approve(address(bullaFactoring), totalNeeded);
-        bullaFactoring.deposit(totalNeeded, alice);
+        _approveAssetToPool(totalNeeded);
+        _deposit(totalNeeded, alice);
         vm.stopPrank();
         
         // Create, fund, and pay invoices
@@ -792,7 +793,7 @@ contract TestBullaInvoiceFactoring is CommonSetup {
             vm.stopPrank();
             
             vm.startPrank(bob);
-            IERC721(address(bullaInvoice)).approve(address(bullaFactoring), invoiceId);
+            IERC721(address(bullaInvoice)).approve(_creditModuleAddress(), invoiceId);
             _fundInvoice(invoiceId, upfrontBps, address(0));
             vm.stopPrank();
             

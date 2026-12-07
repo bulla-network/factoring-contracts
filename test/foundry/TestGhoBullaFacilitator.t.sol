@@ -4,13 +4,13 @@ pragma solidity ^0.8.20;
 import 'forge-std/Test.sol';
 import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import "@openzeppelin/contracts/interfaces/IERC4626.sol";
-import { BullaFactoringV2_2 } from 'contracts/BullaFactoring.sol';
 import { GhoBullaFacilitator } from 'contracts/GhoBullaFacilitator.sol';
 import { MockGhoToken } from 'contracts/mocks/MockGhoToken.sol';
 import { IGhoToken } from 'contracts/interfaces/IGhoToken.sol';
 import "contracts/interfaces/IBullaFactoring.sol";
 import { CreateClaimParams, ClaimBinding } from "bulla-contracts-v2/src/types/Types.sol";
 import { CommonSetup } from './CommonSetup.t.sol';
+import {PoolTypes} from "./helpers/PoolTypes.sol";
 
 contract TestGhoBullaFacilitator is CommonSetup {
     event Deposited(uint256 ghoDeposited, uint256 ghoMinted, uint256 sharesReceived);
@@ -19,7 +19,8 @@ contract TestGhoBullaFacilitator is CommonSetup {
     event GhoTreasuryUpdated(address indexed oldGhoTreasury, address indexed newGhoTreasury);
 
     MockGhoToken public gho;
-    BullaFactoringV2_2 public ghoPool;
+    /// @dev Vault of the default pool from `CommonSetup`, whose asset is not GHO
+    address nonGhoVault;
     GhoBullaFacilitator public facilitator;
 
     address ghoTreasury = address(0x7e4517);
@@ -32,29 +33,19 @@ contract TestGhoBullaFacilitator is CommonSetup {
         super.setUp();
 
         gho = new MockGhoToken();
-        ghoPool = new BullaFactoringV2_2(
-            IERC20(address(gho)),
-            invoiceAdapterBulla,
-            underwriter,
-            depositPermissions,
-            redeemPermissions,
-            factoringPermissions,
-            bullaDao,
-            protocolFeeBps,
-            adminFeeBps,
-            'GHO Factoring Pool',
-            targetYield,
-            'Bulla GHO Factoring Pool Token',
-            'BFT-GHO',
-            address(0x1999),
-            uint16(100),
-            uint16(500),
-            uint16(5000)
-        );
-        bullaClaim.addToPaidCallbackWhitelist(address(ghoPool), ghoPool.reconcileSingleInvoice.selector);
+        nonGhoVault = _vaultAddress();
+
+        // Replace the pool under test with a GHO pool
+        PoolParams memory params = _defaultPoolParams();
+        params.asset = IERC20(address(gho));
+        params.poolName = 'GHO Factoring Pool';
+        params.tokenName = 'Bulla GHO Factoring Pool Token';
+        params.tokenSymbol = 'BFT-GHO';
+        _deployPool(params);
+        bullaClaim.addToPaidCallbackWhitelist(_creditModuleAddress(), _paidCallbackSelector());
 
         // this test contract deploys the facilitator and is therefore its owner
-        facilitator = new GhoBullaFacilitator(IGhoToken(address(gho)), IERC4626(address(ghoPool)), ghoTreasury, ghoTreasuryAdmin);
+        facilitator = new GhoBullaFacilitator(IGhoToken(address(gho)), IERC4626(_vaultAddress()), ghoTreasury, ghoTreasuryAdmin);
 
         // governance approves the facilitator with a bucket capacity
         gho.addFacilitator(address(facilitator), BUCKET_CAPACITY);
@@ -82,8 +73,8 @@ contract TestGhoBullaFacilitator is CommonSetup {
     }
 
     function _approveGhoInvoice(uint256 invoiceId) internal {
-        IBullaFactoringV2_2.ApproveInvoiceParams[] memory params = new IBullaFactoringV2_2.ApproveInvoiceParams[](1);
-        params[0] = IBullaFactoringV2_2.ApproveInvoiceParams({
+        PoolTypes.ApproveInvoiceParams[] memory params = new PoolTypes.ApproveInvoiceParams[](1);
+        params[0] = PoolTypes.ApproveInvoiceParams({
             invoiceId: invoiceId,
             targetYieldBps: interestApr,
             spreadBps: spreadBps,
@@ -91,21 +82,21 @@ contract TestGhoBullaFacilitator is CommonSetup {
             initialInvoiceValueOverride: 0
         });
         vm.prank(underwriter);
-        ghoPool.approveInvoices(params);
+        _approveInvoices(params);
     }
 
     function _fundGhoInvoice(uint256 invoiceId) internal {
-        IBullaFactoringV2_2.FundInvoiceParams[] memory params = new IBullaFactoringV2_2.FundInvoiceParams[](1);
+        PoolTypes.FundInvoiceParams[] memory params = new PoolTypes.FundInvoiceParams[](1);
         address[] memory receivers = new address[](1);
         receivers[0] = address(0);
-        params[0] = IBullaFactoringV2_2.FundInvoiceParams({
+        params[0] = PoolTypes.FundInvoiceParams({
             invoiceId: invoiceId,
             factorerUpfrontBps: upfrontBps,
             receiverAddressIndex: 0
         });
         vm.startPrank(bob);
-        bullaClaim.approve(address(ghoPool), invoiceId);
-        ghoPool.fundInvoices(params, receivers);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId);
+        _fundInvoices(params, receivers);
         vm.stopPrank();
     }
 
@@ -127,16 +118,16 @@ contract TestGhoBullaFacilitator is CommonSetup {
 
     function testConstructorRevertsIfPoolAssetNotGho() public {
         vm.expectRevert(GhoBullaFacilitator.PoolAssetNotGho.selector);
-        new GhoBullaFacilitator(IGhoToken(address(gho)), IERC4626(address(bullaFactoring)), ghoTreasury, ghoTreasuryAdmin);
+        new GhoBullaFacilitator(IGhoToken(address(gho)), IERC4626(nonGhoVault), ghoTreasury, ghoTreasuryAdmin);
     }
 
     function testDepositMintsGhoAndFacilitatorHoldsShares() public {
         uint256 shares = facilitator.deposit(DEPOSIT_AMOUNT);
 
         assertGt(shares, 0, "Deposit should issue shares");
-        assertEq(ghoPool.balanceOf(address(facilitator)), shares, "Facilitator contract must hold the pool shares");
-        assertEq(ghoPool.balanceOf(address(this)), 0, "Owner must not hold any shares");
-        assertEq(gho.balanceOf(address(ghoPool)), DEPOSIT_AMOUNT, "Pool should hold the minted GHO");
+        assertEq(_shareToken().balanceOf(address(facilitator)), shares, "Facilitator contract must hold the pool shares");
+        assertEq(_shareToken().balanceOf(address(this)), 0, "Owner must not hold any shares");
+        assertEq(_poolAssetBalance(), DEPOSIT_AMOUNT, "Pool should hold the minted GHO");
         assertEq(gho.balanceOf(address(facilitator)), 0, "No GHO should be left in the facilitator");
 
         (, uint256 level) = gho.getFacilitatorBucket(address(facilitator));
@@ -168,7 +159,7 @@ contract TestGhoBullaFacilitator is CommonSetup {
 
         assertEq(assets, DEPOSIT_AMOUNT, "Full redemption at par should return the deposit");
         assertEq(gho.totalSupply(), 0, "All minted GHO should be burned");
-        assertEq(ghoPool.balanceOf(address(facilitator)), 0, "All shares should be redeemed");
+        assertEq(_shareToken().balanceOf(address(facilitator)), 0, "All shares should be redeemed");
 
         (, uint256 level) = gho.getFacilitatorBucket(address(facilitator));
         assertEq(level, 0, "Bucket level should return to zero");
@@ -204,7 +195,7 @@ contract TestGhoBullaFacilitator is CommonSetup {
         uint256 immediateAssets = facilitator.redeem(shares);
 
         assertLt(immediateAssets, DEPOSIT_AMOUNT, "Only part of the redemption should fill immediately");
-        assertFalse(ghoPool.getRedemptionQueue().isQueueEmpty(), "Remainder should be queued");
+        assertFalse(_redemptionQueue().isQueueEmpty(), "Remainder should be queued");
 
         (, uint256 levelAfterPartial) = gho.getFacilitatorBucket(address(facilitator));
         assertEq(levelAfterPartial, DEPOSIT_AMOUNT - immediateAssets, "Immediate proceeds should already be burned");
@@ -222,7 +213,7 @@ contract TestGhoBullaFacilitator is CommonSetup {
 
         (, uint256 level) = gho.getFacilitatorBucket(address(facilitator));
         assertEq(level, 0, "All minted GHO should be burned after settlement");
-        assertEq(ghoPool.balanceOf(address(facilitator)), 0, "All shares should be gone");
+        assertEq(_shareToken().balanceOf(address(facilitator)), 0, "All shares should be gone");
         assertEq(gho.balanceOf(address(facilitator)), 0, "No GHO should be left in the facilitator");
         assertGt(gho.balanceOf(ghoTreasury), 0, "Yield should have been forwarded to the treasury");
     }
@@ -236,7 +227,7 @@ contract TestGhoBullaFacilitator is CommonSetup {
         vm.warp(block.timestamp + 30 days);
         _payGhoInvoice(invoiceId, invoiceAmount);
 
-        uint256 backing = ghoPool.previewRedeem(ghoPool.balanceOf(address(facilitator)));
+        uint256 backing = _previewRedeem(_shareToken().balanceOf(address(facilitator)));
         assertGt(backing, DEPOSIT_AMOUNT, "Pool position should have appreciated");
 
         uint256 supplyBefore = gho.totalSupply();
@@ -250,7 +241,7 @@ contract TestGhoBullaFacilitator is CommonSetup {
         (, uint256 level) = gho.getFacilitatorBucket(address(facilitator));
         assertEq(level, DEPOSIT_AMOUNT, "Bucket level must be untouched by harvesting");
         assertApproxEqAbs(
-            ghoPool.previewRedeem(ghoPool.balanceOf(address(facilitator))),
+            _previewRedeem(_shareToken().balanceOf(address(facilitator))),
             level,
             1,
             "Remaining backing should match the bucket level"
@@ -275,8 +266,8 @@ contract TestGhoBullaFacilitator is CommonSetup {
         uint256 aliceDeposit = 100_000e18;
         gho.mint(alice, aliceDeposit);
         vm.startPrank(alice);
-        gho.approve(address(ghoPool), aliceDeposit);
-        ghoPool.deposit(aliceDeposit, alice);
+        _approveAssetToPool(aliceDeposit);
+        _deposit(aliceDeposit, alice);
         vm.stopPrank();
 
         // realize some yield so the facilitator has a harvestable surplus
@@ -287,11 +278,11 @@ contract TestGhoBullaFacilitator is CommonSetup {
         // drain liquidity and queue a redemption from alice
         _setupFundedGhoInvoice(200_000e18);
         vm.startPrank(alice);
-        ghoPool.redeem(ghoPool.balanceOf(alice), alice, alice);
+        _redeem(_shareToken().balanceOf(alice), alice, alice);
         vm.stopPrank();
-        assertFalse(ghoPool.getRedemptionQueue().isQueueEmpty(), "Alice's redemption should be queued");
+        assertFalse(_redemptionQueue().isQueueEmpty(), "Alice's redemption should be queued");
 
-        uint256 backing = ghoPool.previewRedeem(ghoPool.balanceOf(address(facilitator)));
+        uint256 backing = _previewRedeem(_shareToken().balanceOf(address(facilitator)));
         assertGt(backing, DEPOSIT_AMOUNT, "Facilitator should have a surplus to harvest");
 
         (uint256 burned, uint256 yieldToTreasury) = facilitator.settleGho();
@@ -347,8 +338,8 @@ contract TestGhoBullaFacilitator is CommonSetup {
         vm.expectRevert(abi.encodeWithSelector(GhoBullaFacilitator.CannotRescueBackingToken.selector, address(gho)));
         facilitator.rescueTokens(address(gho), address(this), 1);
 
-        vm.expectRevert(abi.encodeWithSelector(GhoBullaFacilitator.CannotRescueBackingToken.selector, address(ghoPool)));
-        facilitator.rescueTokens(address(ghoPool), address(this), 1);
+        vm.expectRevert(abi.encodeWithSelector(GhoBullaFacilitator.CannotRescueBackingToken.selector, _vaultAddress()));
+        facilitator.rescueTokens(_vaultAddress(), address(this), 1);
 
         asset.mint(address(facilitator), 100);
         facilitator.rescueTokens(address(asset), address(this), 100);
@@ -356,16 +347,16 @@ contract TestGhoBullaFacilitator is CommonSetup {
 
     function testConstructorRevertsOnZeroAddresses() public {
         vm.expectRevert(GhoBullaFacilitator.InvalidAddress.selector);
-        new GhoBullaFacilitator(IGhoToken(address(0)), IERC4626(address(ghoPool)), ghoTreasury, ghoTreasuryAdmin);
+        new GhoBullaFacilitator(IGhoToken(address(0)), IERC4626(_vaultAddress()), ghoTreasury, ghoTreasuryAdmin);
 
         vm.expectRevert(GhoBullaFacilitator.InvalidAddress.selector);
         new GhoBullaFacilitator(IGhoToken(address(gho)), IERC4626(address(0)), ghoTreasury, ghoTreasuryAdmin);
 
         vm.expectRevert(GhoBullaFacilitator.InvalidAddress.selector);
-        new GhoBullaFacilitator(IGhoToken(address(gho)), IERC4626(address(ghoPool)), address(0), ghoTreasuryAdmin);
+        new GhoBullaFacilitator(IGhoToken(address(gho)), IERC4626(_vaultAddress()), address(0), ghoTreasuryAdmin);
 
         vm.expectRevert(GhoBullaFacilitator.InvalidAddress.selector);
-        new GhoBullaFacilitator(IGhoToken(address(gho)), IERC4626(address(ghoPool)), ghoTreasury, address(0));
+        new GhoBullaFacilitator(IGhoToken(address(gho)), IERC4626(_vaultAddress()), ghoTreasury, address(0));
     }
 
     function testUpdateGhoTreasuryOnlyByTreasuryAdmin() public {
@@ -412,7 +403,7 @@ contract TestGhoBullaFacilitator is CommonSetup {
     }
 
     function testDepositAndRedeemEmitEvents() public {
-        uint256 expectedShares = ghoPool.previewDeposit(DEPOSIT_AMOUNT);
+        uint256 expectedShares = _previewDeposit(DEPOSIT_AMOUNT);
 
         vm.expectEmit();
         emit Deposited(DEPOSIT_AMOUNT, DEPOSIT_AMOUNT, expectedShares);
@@ -432,8 +423,8 @@ contract TestGhoBullaFacilitator is CommonSetup {
         vm.warp(block.timestamp + 30 days);
         _payGhoInvoice(invoiceId, 50_000e18);
 
-        uint256 shares = ghoPool.balanceOf(address(facilitator));
-        uint256 backing = ghoPool.previewRedeem(shares);
+        uint256 shares = _shareToken().balanceOf(address(facilitator));
+        uint256 backing = _previewRedeem(shares);
         uint256 surplus = backing - DEPOSIT_AMOUNT;
         assertGt(surplus, 0, "Pool position should have appreciated");
 
@@ -445,7 +436,7 @@ contract TestGhoBullaFacilitator is CommonSetup {
         assertEq(level, DEPOSIT_AMOUNT - assets, "Redemption proceeds should be burned in full");
         assertApproxEqAbs(gho.balanceOf(ghoTreasury), surplus, 2, "Owner redemption should also harvest the surplus");
         assertApproxEqAbs(
-            ghoPool.previewRedeem(ghoPool.balanceOf(address(facilitator))),
+            _previewRedeem(_shareToken().balanceOf(address(facilitator))),
             level,
             2,
             "Remaining position should stay exactly 1:1 backed"
@@ -468,7 +459,7 @@ contract TestGhoBullaFacilitator is CommonSetup {
         assertGt(held, 0, "Queued payout should be sitting in the facilitator");
         (, uint256 levelBefore) = gho.getFacilitatorBucket(address(facilitator));
         uint256 supplyBefore = gho.totalSupply();
-        uint256 poolBalanceBefore = gho.balanceOf(address(ghoPool));
+        uint256 poolBalanceBefore = _poolAssetBalance();
 
         // redeposit: the held GHO is recycled and only the shortfall is minted
         facilitator.deposit(DEPOSIT_AMOUNT);
@@ -477,7 +468,7 @@ contract TestGhoBullaFacilitator is CommonSetup {
         assertEq(levelAfter, levelBefore + DEPOSIT_AMOUNT - held, "Only the shortfall should be minted");
         assertEq(gho.totalSupply(), supplyBefore + DEPOSIT_AMOUNT - held, "Supply should grow only by the minted part");
         assertEq(gho.balanceOf(address(facilitator)), 0, "Held GHO should be fully redeployed");
-        assertEq(gho.balanceOf(address(ghoPool)), poolBalanceBefore + DEPOSIT_AMOUNT, "Pool should receive the full deposit");
+        assertEq(_poolAssetBalance(), poolBalanceBefore + DEPOSIT_AMOUNT, "Pool should receive the full deposit");
     }
 
     function testDepositLargerHeldBalanceMintsNothing() public {
@@ -489,7 +480,7 @@ contract TestGhoBullaFacilitator is CommonSetup {
         (, uint256 level) = gho.getFacilitatorBucket(address(facilitator));
         assertEq(level, 0, "Nothing should have been minted against the bucket");
         assertEq(gho.balanceOf(address(facilitator)), 4_000e18, "Unused balance should remain for settleGho");
-        assertEq(gho.balanceOf(address(ghoPool)), 1_000e18, "Pool should hold the deposit");
+        assertEq(_poolAssetBalance(), 1_000e18, "Pool should hold the deposit");
     }
 
     function testSettleGhoHarvestCappedByPoolLiquidity() public {
@@ -501,15 +492,15 @@ contract TestGhoBullaFacilitator is CommonSetup {
         vm.warp(block.timestamp + 30 days);
         _payGhoInvoice(invoiceId, 50_000e18);
 
-        uint256 backing = ghoPool.previewRedeem(ghoPool.balanceOf(address(facilitator)));
+        uint256 backing = _previewRedeem(_shareToken().balanceOf(address(facilitator)));
         uint256 surplus = backing - DEPOSIT_AMOUNT;
 
         // deploy most of the pool's liquidity into a second invoice, leaving less cash
         // than the harvestable surplus
-        uint256 face = (ghoPool.totalAssets() - surplus / 2) * 10000 / upfrontBps;
+        uint256 face = (_totalAssets() - surplus / 2) * 10000 / upfrontBps;
         _setupFundedGhoInvoice(face);
 
-        uint256 withdrawable = ghoPool.maxWithdraw(address(facilitator));
+        uint256 withdrawable = _maxWithdraw(address(facilitator));
         assertGt(withdrawable, 0, "Some liquidity should remain");
         assertLt(withdrawable, surplus, "Setup must leave less liquidity than the surplus");
 
@@ -521,7 +512,7 @@ contract TestGhoBullaFacilitator is CommonSetup {
         (, uint256 level) = gho.getFacilitatorBucket(address(facilitator));
         assertEq(level, DEPOSIT_AMOUNT, "Bucket level must be untouched");
         assertApproxEqAbs(
-            ghoPool.previewRedeem(ghoPool.balanceOf(address(facilitator))),
+            _previewRedeem(_shareToken().balanceOf(address(facilitator))),
             DEPOSIT_AMOUNT + surplus - withdrawable,
             1,
             "Unharvested surplus should remain in the pool as extra backing"

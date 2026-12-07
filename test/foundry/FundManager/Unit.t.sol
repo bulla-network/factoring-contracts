@@ -17,7 +17,7 @@ contract FactoringFundManagerUnitTest is CommonSetup {
 
         vm.startPrank(owner);
         fundManager = new BullaFactoringFundManager({
-            _factoringPool: IERC4626(bullaFactoring),
+            _factoringPool: IERC4626(_vaultAddress()),
             _minInvestment: 10e6,
             _capitalCaller: address(this)
         });
@@ -98,7 +98,7 @@ contract FactoringFundManagerUnitTest is CommonSetup {
         assertEq(
             asset.balanceOf(address(fundManager.factoringPool())), 2 ether, "The factoring pool should now have 2 ether"
         );
-        assertEq(bullaFactoring.totalSupply(), 2 ether, "The factoring pool should have minted 2 ether of shares");
+        assertEq(_shareToken().totalSupply(), 2 ether, "The factoring pool should have minted 2 ether of shares");
 
         assertEq(
             fundManager.totalCommitted(),

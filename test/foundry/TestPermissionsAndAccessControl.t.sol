@@ -2,7 +2,7 @@
 pragma solidity ^0.8.20;
 
 import 'forge-std/Test.sol';
-import { BullaFactoringV2_2 } from 'contracts/BullaFactoring.sol';
+import { Permissions } from 'contracts/Permissions.sol';
 import { PermissionsWithAragon } from 'contracts/PermissionsWithAragon.sol';
 import { PermissionsWithSafe } from 'contracts/PermissionsWithSafe.sol';
 import { BullaClaimV2InvoiceProviderAdapterV2 } from 'contracts/BullaClaimV2InvoiceProviderAdapterV2.sol';
@@ -20,6 +20,15 @@ import { CommonSetup } from './CommonSetup.t.sol';
 
 
 contract TestPermissionsAndAccessControl is CommonSetup {
+    /// @dev Replaces the pool under test with one that uses `permissions` for deposits, redemptions and factoring.
+    function _deployPoolWithPermissions(Permissions permissions) internal {
+        PoolParams memory params = _defaultPoolParams();
+        params.depositPermissions = permissions;
+        params.redeemPermissions = permissions;
+        params.factoringPermissions = permissions;
+        _deployPool(params);
+    }
+
     function testWhitelistFactoring() public {
         uint invoiceId01Amount = 100;
         vm.startPrank(userWithoutPermissions);
@@ -29,7 +38,7 @@ contract TestPermissionsAndAccessControl is CommonSetup {
         _approveInvoice(InvoiceId, interestApr, spreadBps, upfrontBps, 0);
         vm.stopPrank();
         vm.startPrank(userWithoutPermissions);
-        bullaClaim.approve(address(bullaFactoring), InvoiceId);
+        bullaClaim.approve(_creditModuleAddress(), InvoiceId);
         vm.expectRevert(abi.encodeWithSignature("UnauthorizedFactoring(address)", userWithoutPermissions));
         _fundInvoiceExpectRevert(InvoiceId, upfrontBps, address(0));
         vm.stopPrank();
@@ -38,50 +47,50 @@ contract TestPermissionsAndAccessControl is CommonSetup {
     function testAragonDaoInteractionHappyPath() public {
         daoMock.setHasPermissionReturnValueMock(true);
         
-        BullaFactoringV2_2 bullaFactoringAragon = new BullaFactoringV2_2(asset, invoiceAdapterBulla, underwriter, permissionsWithAragon, permissionsWithAragon, permissionsWithAragon, bullaDao ,protocolFeeBps, adminFeeBps, poolName, targetYield, poolTokenName, poolTokenSymbol, address(0x1999), uint16(100), uint16(500), uint16(5000));
+        _deployPoolWithPermissions(permissionsWithAragon);
 
         uint256 initialDeposit = 200000;
         vm.startPrank(alice);
-        asset.approve(address(bullaFactoringAragon), 1000 ether);
-        bullaFactoringAragon.deposit(initialDeposit, alice);
+        _approveAssetToPool(1000 ether);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
     }
 
         function testAragonDaoInteractionUnHappyPath() public {
         daoMock.setHasPermissionReturnValueMock(false);
         
-        BullaFactoringV2_2 bullaFactoringAragon = new BullaFactoringV2_2(asset, invoiceAdapterBulla, underwriter, permissionsWithAragon, permissionsWithAragon, permissionsWithAragon, bullaDao ,protocolFeeBps, adminFeeBps, poolName, targetYield, poolTokenName, poolTokenSymbol, address(0x1999), uint16(100), uint16(500), uint16(5000));
+        _deployPoolWithPermissions(permissionsWithAragon);
 
         uint256 initialDeposit = 200000;
         vm.startPrank(alice);
-        asset.approve(address(bullaFactoringAragon), 1000 ether);
+        _approveAssetToPool(1000 ether);
         vm.expectRevert(abi.encodeWithSignature("UnauthorizedDeposit(address)", alice));
-        bullaFactoringAragon.deposit(initialDeposit, alice);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
     }
 
     function testGnosisPermissionsHappyPath() public {
         daoMock.setHasPermissionReturnValueMock(true);
         
-        BullaFactoringV2_2 bullaFactoringSafe = new BullaFactoringV2_2(asset, invoiceAdapterBulla, underwriter, permissionsWithSafe, permissionsWithSafe, permissionsWithSafe, bullaDao ,protocolFeeBps, adminFeeBps, poolName, targetYield, poolTokenName, poolTokenSymbol, address(0x1999), uint16(100), uint16(500), uint16(5000));
+        _deployPoolWithPermissions(permissionsWithSafe);
 
         uint256 initialDeposit = 200000;
         vm.startPrank(alice);
-        asset.approve(address(bullaFactoringSafe), 1000 ether);
-        bullaFactoringSafe.deposit(initialDeposit, alice);
+        _approveAssetToPool(1000 ether);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
     }
 
     function testGnosisPermissionsUnHappyPath() public {
         daoMock.setHasPermissionReturnValueMock(true);
         
-        BullaFactoringV2_2 bullaFactoringSafe = new BullaFactoringV2_2(asset, invoiceAdapterBulla, underwriter, permissionsWithSafe, permissionsWithSafe, permissionsWithSafe, bullaDao ,protocolFeeBps, adminFeeBps, poolName, targetYield, poolTokenName, poolTokenSymbol, address(0x1999), uint16(100), uint16(500), uint16(5000));
+        _deployPoolWithPermissions(permissionsWithSafe);
 
         uint256 initialDeposit = 200000;
         vm.startPrank(bob);
-        asset.approve(address(bullaFactoringSafe), 1000 ether);
+        _approveAssetToPool(1000 ether);
         vm.expectRevert(abi.encodeWithSignature("UnauthorizedDeposit(address)", bob));
-        bullaFactoringSafe.deposit(initialDeposit, bob);
+        _deposit(initialDeposit, bob);
         vm.stopPrank();
     }
 
@@ -89,7 +98,7 @@ contract TestPermissionsAndAccessControl is CommonSetup {
         // Setup: deposit liquidity
         uint256 initialDeposit = 100000000000;
         vm.startPrank(alice);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         // bob creates an invoice (bob is allowed in factoringPermissions)
@@ -106,7 +115,7 @@ contract TestPermissionsAndAccessControl is CommonSetup {
 
         // bob tries to fund invoice with charlie as receiver (charlie is NOT in factoringPermissions)
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId);
         vm.expectRevert(abi.encodeWithSignature("UnauthorizedReceiverAddress(address)", charlie));
         _fundInvoiceExpectRevert(invoiceId, upfrontBps, charlie);
         vm.stopPrank();
@@ -116,7 +125,7 @@ contract TestPermissionsAndAccessControl is CommonSetup {
         // Setup: deposit liquidity
         uint256 initialDeposit = 100000000000;
         vm.startPrank(alice);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         // Allow alice in factoring permissions so she can be a receiver
@@ -136,7 +145,7 @@ contract TestPermissionsAndAccessControl is CommonSetup {
 
         // bob funds invoice with alice as receiver (alice IS in factoringPermissions)
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId);
         uint256 fundedAmount = _fundInvoice(invoiceId, upfrontBps, alice);
         vm.stopPrank();
 
@@ -147,7 +156,7 @@ contract TestPermissionsAndAccessControl is CommonSetup {
         // Setup: deposit liquidity
         uint256 initialDeposit = 100000000000;
         vm.startPrank(alice);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         // bob creates an invoice (bob is allowed in factoringPermissions)
@@ -164,7 +173,7 @@ contract TestPermissionsAndAccessControl is CommonSetup {
 
         // bob funds invoice with address(0) as receiver (should default to msg.sender = bob, skip permission check)
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId);
         uint256 fundedAmount = _fundInvoice(invoiceId, upfrontBps, address(0));
         vm.stopPrank();
 
@@ -179,7 +188,7 @@ contract TestPermissionsAndAccessControl is CommonSetup {
 
         uint256 initialDeposit = 100000000000;
         vm.startPrank(alice);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         // Creditor creates the invoice
@@ -194,7 +203,7 @@ contract TestPermissionsAndAccessControl is CommonSetup {
 
         // creditor funds the invoice
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId);
         _fundInvoice(invoiceId, upfrontBps, address(0));
         vm.stopPrank();
 

@@ -5,7 +5,6 @@ import 'forge-std/Test.sol';
 import { ManualBullaKycIssuer } from 'contracts/ManualBullaKycIssuer.sol';
 import { BullaKycGate } from 'contracts/BullaKycGate.sol';
 import { IBullaKycIssuer } from 'contracts/interfaces/IBullaKycIssuer.sol';
-import { BullaFactoringV2_2 } from 'contracts/BullaFactoring.sol';
 import { CommonSetup } from './CommonSetup.t.sol';
 
 // ============ Unit Tests: ManualBullaKycIssuer ============
@@ -153,7 +152,6 @@ contract TestBullaKycGate is Test {
 contract TestKycGateIntegration is CommonSetup {
     BullaKycGate public kycGate;
     ManualBullaKycIssuer public kycIssuer;
-    BullaFactoringV2_2 public kycFactoring;
 
     function setUp() public override {
         super.setUp();
@@ -163,35 +161,19 @@ contract TestKycGateIntegration is CommonSetup {
         kycIssuer = new ManualBullaKycIssuer();
         kycGate.addIssuer(IBullaKycIssuer(address(kycIssuer)));
 
-        // Deploy a new factoring contract with the KYC gate as depositPermissions
-        kycFactoring = new BullaFactoringV2_2(
-            asset,
-            invoiceAdapterBulla,
-            underwriter,
-            kycGate,            // KYC gate as deposit permissions
-            redeemPermissions,
-            factoringPermissions,
-            bullaDao,
-            protocolFeeBps,
-            adminFeeBps,
-            poolName,
-            targetYield,
-            poolTokenName,
-            poolTokenSymbol,
-            address(0x1999),
-            uint16(100),
-            uint16(500),
-            uint16(5000)
-        );
+        // Replace the pool under test with one that has the KYC gate as depositPermissions
+        PoolParams memory params = _defaultPoolParams();
+        params.depositPermissions = kycGate;
+        _deployPool(params);
     }
 
     function testNonKycUserCannotDeposit() public {
         uint256 depositAmount = 100 ether;
 
         vm.startPrank(alice);
-        asset.approve(address(kycFactoring), depositAmount);
+        _approveAssetToPool(depositAmount);
         vm.expectRevert(abi.encodeWithSignature("UnauthorizedDeposit(address)", alice));
-        kycFactoring.deposit(depositAmount, alice);
+        _deposit(depositAmount, alice);
         vm.stopPrank();
     }
 
@@ -202,8 +184,8 @@ contract TestKycGateIntegration is CommonSetup {
         kycIssuer.approve(alice);
 
         vm.startPrank(alice);
-        asset.approve(address(kycFactoring), depositAmount);
-        uint256 shares = kycFactoring.deposit(depositAmount, alice);
+        _approveAssetToPool(depositAmount);
+        uint256 shares = _deposit(depositAmount, alice);
         vm.stopPrank();
 
         assertGt(shares, 0);
