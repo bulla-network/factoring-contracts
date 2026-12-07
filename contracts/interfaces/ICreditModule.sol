@@ -21,7 +21,8 @@ interface ICreditModule {
     function poolCore() external view returns (address);
 
     /// @notice Interest accrued on the module's active positions and not yet realized, in units of
-    ///         the pool asset. PoolCore adds it to the deposit price in ACCUMULATING mode only.
+    ///         the pool asset. PoolCore adds it to the deposit price only when the pool has no reward
+    ///         distributor.
     /// @dev Must be O(1): `previewDeposit` reads it on every deposit.
     function accruedProfits() external view returns (uint256);
 

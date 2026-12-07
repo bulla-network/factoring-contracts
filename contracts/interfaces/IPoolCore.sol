@@ -2,12 +2,12 @@
 pragma solidity ^0.8.20;
 
 import {IV3Errors} from "./IV3Errors.sol";
-import {YieldMode, Tranche, CreditModuleStatus, CapitalChangeReason} from "./V3Types.sol";
+import {Tranche} from "./V3Types.sol";
 
 /// @title IPoolCore
 /// @notice Custody and accounting core of a V3 pool: holds the underlying asset, the idle-vault
 ///         position, the tranche capital accounts, the deployed-principal ledger and the ring-fenced
-///         redemption claims. Runs the Senior / Junior waterfall. Spec: docs/v3/README.md.
+///         redemption claims. Runs the Senior / Junior waterfall. Invariants: docs/v3/invariants.md.
 /// @dev One PoolCore per pool, deployed as an EIP-1167 clone. Outside callers reach it only through
 ///      a TrancheVault, the redemption queue or a credit module, apart from the views, the keeper
 ///      entrypoints and the owner / DAO setters.
@@ -15,9 +15,13 @@ import {YieldMode, Tranche, CreditModuleStatus, CapitalChangeReason} from "./V3T
 ///      Accounting never reads a token balance: tranche capital changes only through the functions
 ///      below, so a direct token transfer to PoolCore cannot move a share price (invariant SOL-4).
 ///
-///      `PROVISIONAL(Dn)` marks behaviour that depends on a decision that is Ben's to make
-///      (docs/v3/decisions.md). `PROVISIONAL(Gn)` marks a point where the plan is silent or two
-///      sections disagree and this interface picked one reading (docs/v3/plan-gaps.md).
+///      A pool either accumulates realized interest into tranche capital (`rewardDistributor ==
+///      address(0)`) or sends it to its reward distributor. There is no mode flag: the wiring is the
+///      mode, so a different payout scheme is a different distributor behind the same call.
+///
+///      `PROVISIONAL(Gn)` marks a point where the plan is silent or two sections disagree and this
+///      interface picked one reading. The reading and its reason are stated at the tag. CI lists
+///      every open tag on each pull request (docs/v3/tools/provisional.ts).
 interface IPoolCore is IV3Errors {
     // ------------------------------------------------------------------
     // Types
@@ -28,11 +32,13 @@ interface IPoolCore is IV3Errors {
     /// @param seniorVault Senior TrancheVault. Never zero.
     /// @param juniorVault Junior TrancheVault, or zero for a single-tranche pool.
     /// @param queue Redemption queue. Never zero.
-    /// @param rewardDistributor Reward distributor, or zero in ACCUMULATING mode.
+    /// @param rewardDistributor Reward distributor, or zero when realized interest accumulates into
+    ///        tranche capital.
     /// @param idleVault ERC-4626 idle strategy, or zero when idle capital stays as cash.
     /// @param creditModules Every credit module ever registered, in registration order, whatever its status.
     /// @param rateModel Borrow-rate model, or zero when credit modules price without one.
-    ///        PROVISIONAL(G27): stored on PoolCore, read by credit modules.
+    ///        PROVISIONAL(G27): the plan lists `rateModel` in the topology yet clamps its output
+    ///        "inside credit module"; the pointer is stored on PoolCore and read by credit modules.
     struct Topology {
         address asset;
         address seniorVault;
@@ -49,8 +55,9 @@ interface IPoolCore is IV3Errors {
     /// @param maxFeeBps Upper bound of every bps fee of this pool (entry, exit, idle performance).
     /// @param minJuniorRatioFloor Lower bound of `minJuniorRatioBps`.
     /// @param riskTransferBps The plan's `k`: share of the Senior tranche's credit interest paid to
-    ///        Junior for first-loss cover. 0 for a single-tranche pool. PROVISIONAL(G5): the plan does
-    ///        not say whether `k` can change; it is immutable here.
+    ///        Junior for first-loss cover. 0 for a single-tranche pool. Fixed for the life of the
+    ///        pool: Junior's yield already rises as Junior shrinks relative to Senior, so capital
+    ///        moving between the tranches sets the price, and a different `k` is a new pool.
     struct ImmutableBounds {
         uint64 maxNoticePeriod;
         uint16 maxFeeBps;
@@ -58,9 +65,42 @@ interface IPoolCore is IV3Errors {
         uint16 riskTransferBps;
     }
 
+    /// @notice Lifecycle of a credit module on this PoolCore (plan section 10).
+    /// @dev NONE -> PENDING (proposed, timelocked) -> ACTIVE <-> PAUSED. A PAUSED module cannot draw
+    ///      but can still return capital, realize losses and recover losses. A module is never removed.
+    enum CreditModuleStatus {
+        NONE,
+        PENDING,
+        ACTIVE,
+        PAUSED
+    }
+
+    /// @notice Why capital of a tranche changed; carried by `TrancheCapitalChanged`.
+    enum CapitalChangeReason {
+        DEPOSIT,
+        REDEMPTION_SETTLED,
+        INTEREST,
+        IDLE_YIELD,
+        LOSS,
+        RECOVERY
+    }
+
     // ------------------------------------------------------------------
-    // Errors (shared errors: IV3Errors)
+    // Errors (generic errors: IV3Errors)
     // ------------------------------------------------------------------
+
+    /// @notice The pool cannot commit `requested` assets to a draw now.
+    /// @param requested Assets the draw needed.
+    /// @param available Liquid assets minus the amount reserved for redemption requests maturing on
+    ///        or before the draw's expected maturity.
+    /// @param nextMaturityDay Earliest day (unix timestamp / 1 days) holding an unsettled redemption
+    ///        request, or 0 if the queue is empty.
+    error InsufficientLiquidity(uint256 requested, uint256 available, uint256 nextMaturityDay);
+
+    /// @notice The draw would leave Junior first-loss cover below the pool minimum.
+    /// @param currentBps `juniorCapital * 10_000 / deployedPrincipal` as it would be after the draw.
+    /// @param minBps The pool's `minJuniorRatioBps`.
+    error SubordinationBreached(uint256 currentBps, uint256 minBps);
 
     /// @notice The credit module is not in a status that allows the call.
     error CreditModuleNotActive(address module, CreditModuleStatus status);
@@ -75,8 +115,8 @@ interface IPoolCore is IV3Errors {
     /// @notice A credit module tried to return or write off more principal than it has deployed.
     error ExceedsDeployedPrincipal(address module, uint256 amount, uint256 deployed);
 
-    /// @notice ACCUMULATING pools take interest only in the pool asset; DISTRIBUTING pools only in
-    ///         the distributor's interest token.
+    /// @notice Interest must be paid in `interestToken()`: the pool asset when the pool has no reward
+    ///         distributor, otherwise the distributor's interest token.
     error InterestTokenMismatch(address expected, address actual);
 
     /// @notice The idle vault still holds a position, so it cannot be replaced.
@@ -92,7 +132,7 @@ interface IPoolCore is IV3Errors {
     error TrancheNotConfigured(Tranche tranche);
 
     // ------------------------------------------------------------------
-    // Events (indexed by the subgraph; catalog: docs/v3/errors-and-events.md)
+    // Events (indexed by the subgraph)
     // ------------------------------------------------------------------
 
     /// @notice Emitted once, at clone initialization.
@@ -102,7 +142,6 @@ interface IPoolCore is IV3Errors {
         address indexed juniorVault,
         address queue,
         address rewardDistributor,
-        YieldMode yieldMode,
         ImmutableBounds bounds
     );
 
@@ -182,11 +221,8 @@ interface IPoolCore is IV3Errors {
     /// @notice The underlying principal token. Immutable.
     function asset() external view returns (address);
 
-    /// @notice ACCUMULATING or DISTRIBUTING. Immutable.
-    function yieldMode() external view returns (YieldMode);
-
-    /// @notice Token realized interest is paid in: `asset()` in ACCUMULATING mode, the distributor's
-    ///         `interestToken()` in DISTRIBUTING mode. Immutable.
+    /// @notice Token realized interest is paid in: `asset()` when the pool has no reward distributor,
+    ///         otherwise the distributor's `interestToken()`. Immutable.
     function interestToken() external view returns (address);
 
     /// @notice The vault of `tranche`, or zero if the pool has no such tranche. Immutable.
@@ -198,7 +234,7 @@ interface IPoolCore is IV3Errors {
     /// @notice Pool owner. Every V3 module of the pool authorizes "owner" calls against this address.
     /// @dev Same semantics as OpenZeppelin `Ownable` in V2.2, including `transferOwnership` and
     ///      `renounceOwnership`, which the implementation exposes. PROVISIONAL(G20): the plan does
-    ///      not say where roles are stored; they are stored once, here.
+    ///      not say where roles are stored; owner and DAO are stored once, on PoolCore.
     function owner() external view returns (address);
 
     /// @notice Bulla DAO multisig. Every V3 module of the pool authorizes "DAO" calls against this address.
@@ -212,8 +248,8 @@ interface IPoolCore is IV3Errors {
     function protocolFeeRecipient() external view returns (address);
 
     /// @notice Contract holding the DAO allowlists that `proposeCreditModule` and `setIdleVault`
-    ///         check. Immutable. Its interface is defined with the PoolFactory (DEV-3257).
-    ///         PROVISIONAL(G21).
+    ///         check. Immutable. Its interface is defined with the PoolFactory (DEV-3257); see
+    ///         PROVISIONAL(G21) on `proposeCreditModule`.
     function registry() external view returns (address);
 
     /// @notice Display name of the pool, set at initialization.
@@ -231,7 +267,7 @@ interface IPoolCore is IV3Errors {
     function trancheCapital(Tranche tranche) external view returns (uint256);
 
     /// @notice The tranche's share of interest accrued but not yet realized across all credit
-    ///         modules, in assets. Always 0 in DISTRIBUTING mode. `previewDeposit` and `previewMint`
+    ///         modules, in assets. Always 0 in a pool with a reward distributor. `previewDeposit` and `previewMint`
     ///         price against `trancheCapital + trancheAccruedProfits`.
     function trancheAccruedProfits(Tranche tranche) external view returns (uint256);
 
@@ -292,12 +328,14 @@ interface IPoolCore is IV3Errors {
     ///      Reverts `InsufficientLiquidity(principal, available, nextMaturityDay)` when `principal`
     ///      exceeds `availableLiquidity()` minus the current value of every redemption request
     ///      maturing on or before `expectedMaturity`. PROVISIONAL(G3): the plan names a
-    ///      "maturity-aware funding guardrail" without a formula; this is the conservative reading.
+    ///      "maturity-aware funding guardrail" without a formula; reserving for every request that
+    ///      matures by the draw's maturity is the conservative reading.
     ///      A request that matures after `expectedMaturity` does not restrict the draw.
     ///
     ///      Reverts `SubordinationBreached(currentBps, minBps)` when, after the draw,
     ///      `juniorCapital * 10_000 < minJuniorRatioBps * deployedPrincipal`. PROVISIONAL(G4):
-    ///      the ratio is Junior capital over deployed principal, the reading of plan section 7C.
+    ///      plan section 7B says "Junior share" without saying of what; Junior capital over deployed
+    ///      principal is the only reading under which the example of section 7C works.
     ///
     ///      Effects: pulls from the idle vault if cash is short; `deployedPrincipalOf(msg.sender)`
     ///      and `deployedPrincipal` rise by `principal`; transfers `principal` assets to the caller.
@@ -315,15 +353,18 @@ interface IPoolCore is IV3Errors {
     ///      `deployedPrincipalOf(msg.sender)` (`ExceedsDeployedPrincipal`). Either amount may be 0.
     ///
     ///      Interest routing (plan section 5):
-    ///      - ACCUMULATING: the interest is split between the tranches by WaterfallMath and added to
-    ///        tranche capital.
-    ///      - DISTRIBUTING: the same split is computed and the interest is transferred to the reward
-    ///        distributor with `notifyReward(seniorAmount, juniorAmount)`. Tranche capital is unchanged.
+    ///      - No reward distributor: the interest is split between the tranches by WaterfallMath and
+    ///        added to tranche capital.
+    ///      - With a reward distributor: the same split is computed and the interest is transferred
+    ///        to it with `notifyReward(seniorAmount, juniorAmount)`. Tranche capital is unchanged.
+    ///      PROVISIONAL(G5): the split applies `riskTransferBps` to the whole realized interest; the
+    ///      plan's formula applies it to the spread over the idle rate, which this call does not carry.
     ///
     ///      Ends by settling matured redemption requests, as `processRedemptions` does.
-    ///      PROVISIONAL(G28): a failure in that settlement does not revert this call (the same holds
-    ///      for `recoverLoss` and `recordDeposit`), so a repayment made from a payment callback
-    ///      cannot be blocked by the queue, the idle vault or a permissions contract.
+    ///      PROVISIONAL(G28): a failure in the settlement that ends `returnCapital`, `recoverLoss` or
+    ///      `recordDeposit` does not revert the call, so a repayment made from a payment callback
+    ///      cannot be blocked by the queue, the idle vault or a permissions contract; the plan does
+    ///      not say.
     /// @param principal Principal being returned, in assets.
     /// @param interestToken_ Token the interest is paid in.
     /// @param realizedInterest Interest realized on this repayment, in `interestToken_` units.
@@ -334,9 +375,9 @@ interface IPoolCore is IV3Errors {
     ///      `deployedPrincipalOf(msg.sender)` falls by `principalLoss`. The loss is taken from Junior
     ///      capital down to zero, then from Senior capital, and recorded in `unrecoveredLoss`.
     ///
-    ///      PROVISIONAL(D1): PoolCore has no insurer role and no insurance reserve; the Junior
-    ///      tranche is the only first-loss layer. Who may make the credit module call this, and
-    ///      when, is the credit module's rule (docs/v3/decisions.md, decision 1).
+    ///      PoolCore knows nothing of insurance. A credit module with an insurer applies the
+    ///      insurer's payout first and passes only the uncovered loss here; who may trigger that,
+    ///      and when, is the module's rule (`IInvoiceFactoringModule`).
     /// @param principalLoss Principal written off, in assets.
     function realizeLoss(uint256 principalLoss) external;
 
@@ -345,7 +386,7 @@ interface IPoolCore is IV3Errors {
     ///      `recoveredAssets` of `asset()` from the caller. The proceeds restore Senior
     ///      `unrecoveredLoss` first, then Junior. PROVISIONAL(G6): proceeds beyond both recorded
     ///      losses are treated as realized interest paid in `asset()` and split by the waterfall into
-    ///      tranche capital in both yield modes.
+    ///      tranche capital, whether or not the pool has a reward distributor.
     ///
     ///      Ends by settling matured redemption requests, as `processRedemptions` does.
     /// @param recoveredAssets Recovery proceeds, in assets.
@@ -356,11 +397,12 @@ interface IPoolCore is IV3Errors {
     // ------------------------------------------------------------------
 
     /// @notice Books a deposit the calling TrancheVault has just transferred into PoolCore.
-    /// @dev Caller must be one of the pool's TrancheVaults (`Unauthorized(caller, TRANCHE_VAULT)`).
+    /// @dev Caller must be one of the pool's TrancheVaults (`Unauthorized(caller, PoolRoles.TRANCHE_VAULT)`).
     ///      The vault transfers `assets` from the depositor to PoolCore, then calls this. The
     ///      vault's tranche capital rises by `assets`. Reverts `TrancheWipedOut` when the tranche
-    ///      has shares outstanding and zero capital (PROVISIONAL(G19)). Ends by settling matured
-    ///      redemption requests.
+    ///      has shares outstanding and zero capital. PROVISIONAL(G19): the plan is silent on a
+    ///      wiped-out tranche; a deposit cannot be priced there (V2.2 reverts with a division by zero).
+    ///      Ends by settling matured redemption requests.
     /// @param assets Assets deposited.
     function recordDeposit(uint256 assets) external;
 
@@ -379,7 +421,8 @@ interface IPoolCore is IV3Errors {
     ///      - Otherwise PoolCore settles as many of `shares` as `availableLiquidity()` covers, and for
     ///        the Junior tranche as many as keep `juniorCapital * 10_000 >= minJuniorRatioBps *
     ///        deployedPrincipal`. `sharesSettled < shares` tells the queue the request stays partly
-    ///        queued (PROVISIONAL(G14)).
+    ///        queued. PROVISIONAL(G14): the plan is silent on a matured request larger than the
+    ///        available cash; it is settled in part and keeps its place, as V2.2 does.
     ///      - Settlement calls the vault to burn the shares (the vault keeps `exitFeeBps` of them for
     ///        the fee recipient), lowers tranche capital by `assets` and raises
     ///        `pendingClaims[requestId]` and `totalPendingClaims` by `assets`. `assets` leaves the
@@ -393,7 +436,7 @@ interface IPoolCore is IV3Errors {
 
     /// @notice Pays the whole of `pendingClaims[requestId]` to `receiver` and zeroes it.
     /// @dev Caller must be the pool's redemption queue, which has already established that the
-    ///      claimant may claim to `receiver`. Reverts `NothingToClaim` when the claim is zero.
+    ///      claimant may claim to `receiver`. Reverts `ZeroAmount` when the claim is zero.
     ///      A transfer failure (for example a blocklisted receiver) reverts this call only; it
     ///      cannot affect any other request (invariant NTC-9).
     /// @return assets Assets transferred.
@@ -421,12 +464,13 @@ interface IPoolCore is IV3Errors {
 
     /// @notice Books idle-vault yield since the last harvest and takes the performance fee.
     /// @dev A positive yield, net of `idlePerformanceFeeBps`, is split between the tranches pro rata
-    ///      to capital. ACCUMULATING: the net yield raises tranche capital and the fee is paid by
-    ///      minting tranche fee shares to `adminFeeRecipient`. DISTRIBUTING: the fee is withdrawn to
+    ///      to capital. No reward distributor: the net yield raises tranche capital and the fee is
+    ///      paid by minting tranche fee shares to `adminFeeRecipient`. With one: the fee is withdrawn to
     ///      `adminFeeRecipient`; the net yield goes to the reward distributor when `interestToken()
     ///      == asset()` and otherwise raises tranche capital. PROVISIONAL(G7): the plan does not say
-    ///      who receives this fee, nor how a loss in the idle vault is treated; a negative yield
-    ///      here goes through the loss waterfall (Junior first).
+    ///      who receives the idle performance fee, nor how a loss in the idle vault is treated; the
+    ///      fee goes to `adminFeeRecipient` and a negative yield goes through the loss waterfall
+    ///      (Junior first).
     /// @return grossYield Change in the idle position's value since the last harvest.
     function harvestIdleYield() external returns (int256 grossYield);
 
@@ -438,7 +482,10 @@ interface IPoolCore is IV3Errors {
     /// @dev `module` must be a clone of a DAO-allowlisted implementation (`NotAllowlisted`) whose
     ///      `poolCore()` is this contract. The module becomes activatable after a timelock equal to
     ///      the queue's `noticePeriod` at the time of this call, so any LP can give notice and
-    ///      mature before the module can draw (PROVISIONAL(G21)).
+    ///      mature before the module can draw. PROVISIONAL(G21): the plan asks for a DAO allowlist
+    ///      and a "timelock >= `noticePeriod`" without an interface for the first or a value for the
+    ///      second; the allowlist is read from `registry()` and the timelock is the notice period at
+    ///      proposal.
     function proposeCreditModule(address module) external;
 
     /// @notice Activates a PENDING credit module once its timelock has elapsed. Owner only.

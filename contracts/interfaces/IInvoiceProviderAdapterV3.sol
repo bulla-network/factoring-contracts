@@ -84,7 +84,7 @@ interface IInvoiceProviderAdapterV3 {
     function getSetPaidInvoiceTarget(uint256 invoiceId) external view returns (address target, bytes4 selector);
 
     /// @notice Target and selector for marking the invoice impaired on the provider.
-    /// @dev PROVISIONAL(D1): kept so that a write-off still marks the claim impaired, as V2.2
-    ///      `impairInvoice` did.
+    /// @dev Called by both `impairInvoice` (insurer) and `writeOffInvoice` (underwriter or owner), so
+    ///      the claim is marked impaired on the provider either way.
     function getImpairTarget(uint256 invoiceId) external view returns (address target, bytes4 selector);
 }

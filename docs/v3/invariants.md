@@ -1,6 +1,13 @@
-# Invariant spec
+# V3.0 invariant spec
 
-The seven groups of plan section 12, one numbered invariant per line. DEV-3259 turns each line into a Foundry invariant or a Halmos check, DEV-3260 into a CVL rule. An id is never reused or renumbered: a dropped invariant keeps its number with the word "withdrawn".
+The seven groups of plan section 12, plus the V2-equivalence claims, one numbered invariant per line. DEV-3259 turns each line into a Foundry invariant or a Halmos check, DEV-3260 into a CVL rule, DEV-3251 uses group 8. An id is never reused or renumbered: a dropped invariant keeps its number with the word "withdrawn".
+
+This is the only hand-written document of the V3 spec. Everything else is the NatSpec of `contracts/interfaces/` or is generated from the contracts:
+
+```
+node_modules/.bin/ts-node docs/v3/tools/ownership-map.ts   # V2.2 symbol -> V3 module map, checked against the compiler
+node_modules/.bin/ts-node docs/v3/tools/provisional.ts     # open PROVISIONAL(Gn) readings; CI posts this on every PR
+```
 
 Each line ends with its kind:
 
@@ -8,7 +15,7 @@ Each line ends with its kind:
 - `[T]` transition rule: holds across every single call (pre-state to post-state).
 - `[A]` access rule: the call reverts unless the stated condition on the caller holds.
 
-Lines that depend on a decision or a plan gap carry the `PROVISIONAL` tag of `decisions.md` or `plan-gaps.md`.
+A line that rests on a reading the plan does not settle carries the `PROVISIONAL(Gn)` tag of the interface NatSpec where that reading is stated.
 
 ## Symbols
 
@@ -28,7 +35,7 @@ Lines that depend on a decision or a plan gap carry the `PROVISIONAL` tag of `de
 ## 1. Physical solvency (`PoolCore`)
 
 - **SOL-1.** `cash + idle + D >= S + J + C`. `[S]`
-- **SOL-2.** No call to any contract of the pool changes `surplus`; only a token transfer made outside a pool call does. In a pool that never received such a transfer, SOL-1 holds with equality. `[T]` PROVISIONAL(G22)
+- **SOL-2.** No call to any contract of the pool changes `surplus`; only a token transfer made outside a pool call does. In a pool that never received such a transfer, SOL-1 holds with equality. `[T]` PROVISIONAL(G22): the plan writes SOL-1 as an exact equality on `idleVault.convertToAssets`, which fails between harvests, by a wei on idle deposits and after any direct transfer, so it is stated on book values.
 - **SOL-3.** `cash >= C`: settled claims are backed by cash on PoolCore, never by the idle position or by deployed principal. `[S]`
 - **SOL-4.** A direct transfer of any token to any contract of the pool changes no capital figure (`S`, `J`, `D`, `C`, `idle`), no share price and no preview; it can only raise `availableLiquidity()`. `[T]`
 - **SOL-5.** `D == sum of D[m]` over every registered credit module. `[S]`
@@ -55,10 +62,10 @@ Lines that depend on a decision or a plan gap carry the `PROVISIONAL` tag of `de
 - **WTF-8.** The subordination minimum never blocks a Senior deposit, a Senior settlement, a claim, a repayment, a write-off or a recovery. `[T]`
 - **WTF-9.** With `riskTransferBps == 0` the interest split is pro rata to `S` and `J`; for any `riskTransferBps`, `seniorInterest` is at most Senior's pro-rata share and is non-increasing in `riskTransferBps`. `[T]` PROVISIONAL(G5)
 - **WTF-10.** In a single-tranche pool `juniorInterest == 0`, `juniorLoss == 0`, `juniorRestored == 0` and `J == 0` always. `[S]`
-- **WTF-11.** ACCUMULATING: `returnCapital` raises `S + J` by exactly `realizedInterest` and sends nothing to a distributor. `[T]`
-- **WTF-12.** DISTRIBUTING: `returnCapital` leaves `S` and `J` unchanged by interest, raises the distributor's `interestToken` balance by exactly `realizedInterest`, and calls `notifyReward(seniorInterest, juniorInterest)` in the same call. `[T]`
+- **WTF-11.** Pool without a reward distributor: `returnCapital` raises `S + J` by exactly `realizedInterest` and sends nothing to a distributor. `[T]`
+- **WTF-12.** Pool with a reward distributor: `returnCapital` leaves `S` and `J` unchanged by interest, raises the distributor's `interestToken` balance by exactly `realizedInterest`, and calls `notifyReward(seniorInterest, juniorInterest)` in the same call. `[T]`
 - **WTF-13.** Net idle yield is split pro rata to `S` and `J`; a negative idle harvest is taken from `J` down to zero, then from `S`. `[T]` PROVISIONAL(G7)
-- **WTF-14.** `riskTransferBps` never changes; `minJuniorRatioFloor <= minJuniorRatioBps <= 10_000` after every `setMinJuniorRatioBps`. `[S]` PROVISIONAL(G5)
+- **WTF-14.** `riskTransferBps` never changes; `minJuniorRatioFloor <= minJuniorRatioBps <= 10_000` after every `setMinJuniorRatioBps`. `[S]`
 - **WTF-15.** A tranche with shares outstanding and zero capital accepts no deposit (`TrancheWipedOut`). `[T]` PROVISIONAL(G19)
 - **WTF-16.** `WaterfallMath` functions are pure, never revert on inputs within `uint128` and never return more than they were given. `[T]`
 
@@ -98,26 +105,31 @@ Lines that depend on a decision or a plan gap carry the `PROVISIONAL` tag of `de
 - **RWD-6.** `claim` and `claimFor` pay exactly the earned amount and zero it; the same reward is never paid twice. `[T]`
 - **RWD-7.** `notifyReward` is callable only by PoolCore, `seniorAmount + juniorAmount` equals the tokens PoolCore transferred in the same call, and `juniorAmount == 0` in a single-tranche pool. `[A]` PROVISIONAL(G12)
 - **RWD-8.** `rewardPerShare(vault)` never decreases; `rewardRate(vault) * (periodFinish(vault) - now)` never exceeds the vault's unstreamed rewards; `streamDuration` stays inside `streamDurationBounds()`. `[S]`
-- **RWD-9.** An ACCUMULATING pool has no distributor: `rewardHook() == address(0)` on its vaults and no hook call is made. `[S]`
+- **RWD-9.** `rewardHook()` on a vault is the pool's reward distributor, or zero when the pool has none, in which case no hook call is made and realized interest never leaves PoolCore. `[S]`
 - **RWD-10.** Tokens held by the distributor are never counted in `S`, `J`, `cash` or `availableLiquidity()`. `[S]`
 - **RWD-11.** Feeder pass-through (periphery; exercised by `MockComplianceFeederVault` in DEV-3258): the sum of investor entitlements inside a feeder never exceeds the rewards the feeder received, with `1e27` index rounding down per investor. `[S]`
 
-## 5. Invoice accounting and collateral custody (`InvoiceFactoringModule`)
+## 5. Invoice accounting, insurance and collateral custody (`InvoiceFactoringModule`)
 
 - **INV-1.** `module.deployedPrincipal() ==` the sum of `fundedAmountGross` over active invoices `== IPoolCore.deployedPrincipalOf(module)`. `[S]`
-- **INV-2.** `asset.balanceOf(module) >= protocolFeeBalance + adminFeeBalance +` the sum over active invoices of `fundedAmountGross - fundedAmountNet - protocolFee` (the withheld amount not already counted in `protocolFeeBalance`) `+` payments received on active invoices and not yet reconciled. `[S]` PROVISIONAL(D3)
+- **INV-2.** `asset.balanceOf(module) >= protocolFeeBalance + adminFeeBalance + insuranceBalance +` the sum of `kickbackBalance` over accounts `+` the sum over active invoices of `fundedAmountGross - fundedAmountNet - protocolFee - insurancePremium` (the withheld amount not already counted in a balance) `+` payments received on active invoices and not yet reconciled. `[S]`
 - **INV-3.** `accruedProfits()` equals the sum over active invoices of the interest each has accrued, up to the rounding bound fixed in DEV-3249, and the checkpoint never underflows when an invoice is removed. `[S]`
-- **INV-4.** An invoice is funded at most once per approval and leaves the active set exactly once, by exactly one of repayment, unfactoring or write-off. `[T]`
-- **INV-5.** When an invoice leaves the active set, the principal it returned through `returnCapital` plus the principal written off through `realizeLoss` equals its `fundedAmountGross`. `[T]`
-- **INV-6.** Every unit the module receives for an invoice is assigned to exactly one of: principal returned, realized interest, `adminFeeBalance`, `protocolFeeBalance`, kickback to the factorer, recovery. `[T]`
+- **INV-4.** An invoice is funded at most once per approval and leaves the active set exactly once, by exactly one of repayment, unfactoring, impairment by the insurer or write-off. `[T]`
+- **INV-5.** When an invoice leaves the active set, the principal it returned through `returnCapital` (any insurer payout included) plus the loss passed to `realizeLoss` equals its `fundedAmountGross`. `[T]`
+- **INV-6.** Every unit the module receives for an invoice is assigned to exactly one of: principal returned, realized interest, `adminFeeBalance`, `protocolFeeBalance`, `insuranceBalance`, a kickback balance, recovery. `[T]`
 - **INV-7.** `FeeCalculations` rounding favours the pool: amounts paid out round down, amounts charged round up. `[T]`
-- **INV-8.** `writeOffInvoice` succeeds only for an active invoice past its impairment date, for the underwriter or the pool owner; for anyone once `writeOffBackstop` more has passed; at most once per invoice. `[A]` PROVISIONAL(D1)
-- **INV-9.** Every payment received on a written-off invoice is paid into `IPoolCore.recoverLoss` in full. `[T]` PROVISIONAL(D1)
+- **INV-8.** `writeOffInvoice` succeeds only for the underwriter or the pool owner, only on an active invoice past its impairment date, and at most once per invoice; `impairInvoice` succeeds only for the insurer. Neither is ever permissionless. `[A]`
+- **INV-9.** A payment received on an invoice the insurer impaired is shared as V2.2 (insurer repaid its purchase price first, the excess split by `recoveryProfitRatioBps`) and the investors' share is paid into `IPoolCore.recoverLoss`; a payment on an invoice written off without the insurer, and every `payRecovery`, goes to `recoverLoss` in full. `[T]`
 - **INV-10.** A seized collateral NFT leaves the module only through `settleSeizedCollateral` (proceeds of at least `minProceeds` paid into `recoverLoss` in the same call), `transferSeizedCollateral` to a DAO-allowlisted auction house, or `unfactorInvoice` (returned to the original creditor after full repayment). `[T]`
 - **INV-11.** A collateralized invoice is funded only when the adapter reports `collateral.isEscrowed` and `isBinding`. `[T]`
 - **INV-12.** For every invoice the adapter reports, `paidPrincipal <= principalAmount`, and `principalAmount + accruedInterest + paidInterest` and `paidPrincipal + paidInterest` equal the V2.2 adapter's `invoiceAmount` and `paidAmount`. `[S]`
 - **INV-13.** The module calls `drawCapital` only inside `fundInvoices`, with `principal ==` the batch's total `fundedAmountGross`. `[T]`
 - **INV-14.** Approval rules carry from V2.2 unchanged: only the underwriter approves, an approval expires, and an invoice changed since approval cannot be funded. `[A]`
+- **INV-15.** The loss passed to `realizeLoss` for an invoice is its `fundedAmountGross` minus payments since funding, minus its withheld amount net of the admin fee and spread charged, minus the insurer's payout (zero on a write-off), floored at zero; Junior and Senior never bear more than that. `[T]`
+- **INV-16.** A pool whose `insurer` is the zero address charges no premium, holds no `insuranceBalance`, and `impairInvoice` cannot succeed on it. `[S]`
+- **INV-17.** `writeOffInvoice` makes no call to the insurer and needs nothing from it: an insurer that does not pay can never delay the recognition of a loss. `[T]`
+- **INV-18.** `reconcileSingleInvoice`, the debtor's payment callback, transfers tokens to no address other than PoolCore, and returns without effect when nothing is due. `[T]`
+- **INV-19.** `claimKickback(account)` pays exactly `kickbackBalance(account)` to `account` and zeroes it; a kickback balance rises only when an invoice of that account is paid or unfactored. `[T]`
 
 ## 6. Access control and compliance
 
@@ -130,14 +142,14 @@ Lines that depend on a decision or a plan gap carry the `PROVISIONAL` tag of `de
 - **ACL-7.** `ITrancheVault.burnForSettlement`, `releaseLocked` and `mintFeeShares` are callable only by PoolCore. `[A]`
 - **ACL-8.** The queue's `requestRedeem`, `cancelRedeemRequest` and `claim` are callable only by the pool's vaults, each only for requests of its own tranche; `settleMatured` only by PoolCore. `[A]`
 - **ACL-9.** `IRewardDistributor.notifyReward` is callable only by PoolCore, and `onShareBalanceChanged` only by the pool's vaults. `[A]`
-- **ACL-10.** Every setter is callable only by the role `errors-and-events.md` lists for it (pool owner, or Bulla DAO), and both roles are read from PoolCore. `[A]` PROVISIONAL(G20)
-- **ACL-11.** The underwriter role exists only on a credit module and grants nothing on PoolCore, the vaults, the queue or the distributor. `[A]`
+- **ACL-10.** Every setter is callable only by the role its NatSpec names (pool owner, or Bulla DAO), and both roles are read from PoolCore. `[A]` PROVISIONAL(G20)
+- **ACL-11.** The underwriter and insurer roles exist only on a credit module and grant nothing on PoolCore, the vaults, the queue or the distributor. `[A]`
 - **ACL-12.** Every module initializes once; an implementation contract cannot be initialized; `asset`, the vaults, the queue, the distributor, `yieldMode`, `interestToken`, `registry` and the immutable bounds never change afterwards. `[S]`
 - **ACL-13.** After every setter: `noticePeriod <= maxNoticePeriod`, entry, exit and idle performance fees `<= maxFeeBps`, `minJuniorRatioBps >= minJuniorRatioFloor`. `[S]`
 - **ACL-14.** A credit module's status moves only NONE to PENDING (owner, allowlisted implementation), PENDING to ACTIVE (owner, not before `activatableAt`), and between ACTIVE and PAUSED (owner or DAO); `activatableAt >=` proposal time plus the notice period at proposal. `[T]` PROVISIONAL(G21)
 - **ACL-15.** The idle vault is zero or a DAO-allowlisted ERC-4626 vault whose `asset()` is the pool asset. `[S]` PROVISIONAL(G21)
 - **ACL-16.** A module accepts privileged calls only from the modules of its own pool: no contract of pool A can move capital, shares, claims or rewards of pool B. `[A]`
-- **ACL-17.** Every signature a V3 contract verifies goes through `SignatureChecker`; a permit nonce is used once; the EIP-712 domain binds the chain id and the clone's own address. `[A]`
+- **ACL-17.** Every signature a V3 contract verifies goes through `SignatureChecker` against an address named in the message, never a recovered one, at the moment of use; every signature-taking function has a `bytes` form; a nonce is used once; the EIP-712 domain binds the chain id and the clone's own address. `[A]`
 - **ACL-18.** No V3 contract reads `tx.origin`, and none allows or refuses a call because the caller has or lacks code; the only code-length test is the one inside `SignatureChecker` that picks the verification method. `[S]`
 - **ACL-19.** Only an account itself can set its operators and payout sinks; an operator cannot add operators or sinks for its principal. `[A]`
 - **ACL-20.** No state-changing entrypoint of PoolCore, a vault, the queue or the distributor can be re-entered from a token transfer, a reward hook, a permissions check or the idle vault. `[T]`
@@ -153,3 +165,20 @@ These bind V3.1 code. The V3.0 interfaces must not prevent them; DEV-3258 checks
 - **V31-5.** Whatever an `IRateModel` returns, the credit module clamps it to its immutable bounds before use. `[T]` PROVISIONAL(G13)
 - **V31-6.** For every credit module `m` on a pool, `m.deployedPrincipal() == IPoolCore.deployedPrincipalOf(m)`, so SOL-5 holds with any number of modules. `[S]`
 - **V31-7.** A module whose interest token differs from the pool asset never passes interest as principal or principal as interest: `returnCapital` pulls `principal` in `asset()` and `realizedInterest` in `interestToken()` only. `[T]`
+
+## 8. V2-equivalence (differential suite, DEV-3251)
+
+A V3 pool is in the V2-equivalence configuration when it has a Senior vault only (`riskTransferBps == 0`, `minJuniorRatioBps == 0`), no reward distributor, `noticePeriod == 0`, no idle vault, zero entry, exit and idle performance fees, no rate model, one `InvoiceFactoringModule` active from creation, `adminFeeRecipient` the owner and `protocolFeeRecipient` the DAO, and the same insurer, invoice parameters and permissions contracts as the V2.2 pool it is compared with.
+
+For any sequence of deposits, approvals, fundings, debtor payments, reconciliations, unfactorings, insurer impairments, share transfers and exits that both pools accept, after every step:
+
+- **EQV-1.** Every share balance and the total supply are equal. `[S]`
+- **EQV-2.** V2.2 `calculateCapitalAccount()` equals `trancheCapital(SENIOR)`. `[S]`
+- **EQV-3.** V2.2 `capitalAtRiskPlusWithheldFees` equals `deployedPrincipal()`. `[S]`
+- **EQV-4.** V2.2 `calculateAccruedProfits()` equals the module's `accruedProfits()`. `[S]`
+- **EQV-5.** V2.2 `totalAssets()` (liquid assets) equals `availableLiquidity()`. `[S]`
+- **EQV-6.** `previewDeposit`, `previewRedeem`, `convertToShares` and `convertToAssets` return the same value for every amount. `[S]`
+- **EQV-7.** `protocolFeeBalance`, `adminFeeBalance` and `insuranceBalance` are equal. `[S]`
+- **EQV-8.** The asset balance of every investor, factorer, debtor, fee recipient and the insurer is equal, once every settled V3 claim and every V3 kickback balance has been claimed. `[S]`
+- **EQV-9.** Under the same condition, the V2.2 pool's asset balance equals PoolCore's plus the invoice module's. `[S]`
+- **EQV-10.** An exit is compared as an outcome: V2.2 `redeem(shares, receiver, owner)` against V3 `requestRedeem` followed by `claimRedeem` once settled gives the same assets received and shares burned, including when the exit is paid in parts as liquidity arrives. `[T]`

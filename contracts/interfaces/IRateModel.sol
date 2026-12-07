@@ -11,7 +11,7 @@ pragma solidity ^0.8.20;
 ///      `[minRateBps, maxRateBps]` before use (plan section 10), so a faulty model cannot price
 ///      outside that range.
 ///
-///      PROVISIONAL(G13): the plan does not say how the quote binds an invoice approval. Until
+///      PROVISIONAL(G13): the plan does not say how the quote binds an invoice approval; until
 ///      DEV-3256 settles it, `IPoolCore.rateModel == address(0)` means the underwriter sets the rate
 ///      as in V2.2 (required by the V2-equivalence configuration).
 interface IRateModel {

@@ -2,13 +2,13 @@
 pragma solidity ^0.8.20;
 
 import {IV3Errors} from "./IV3Errors.sol";
-import {Tranche, CancelReason} from "./V3Types.sol";
+import {Tranche} from "./V3Types.sol";
 
 /// @title IRedemptionQueueV3
 /// @notice Redemption queue of a V3 pool: records requests, decides when and in what order they
 ///         settle, and tracks which are claimable. Implementation #1 is `NoticeFifoQueue` (notice
 ///         period, daily maturity buckets, FIFO within a day); `EpochQueue` is planned for V3.1.
-///         Spec: docs/v3/README.md, plan section 4.
+///         Plan section 4. Invariants: docs/v3/invariants.md.
 /// @dev Named `IRedemptionQueueV3` because the V2.2 `IRedemptionQueue` in `IRedemptionQueue.sol`
 ///      still compiles on `main` until the carve (DEV-3250) removes the V2.2 queue. The carve then
 ///      renames this file and type to `IRedemptionQueue`, the name the plan uses.
@@ -43,9 +43,25 @@ interface IRedemptionQueueV3 is IV3Errors {
         uint256 settledShares;
     }
 
+    /// @notice Why a redemption request was cancelled; carried by `RedeemRequestCancelled`.
+    enum CancelReason {
+        BY_CONTROLLER, // the controller or its operator called `cancelRedeemRequest`
+        REDEEM_PERMISSION_REVOKED // the owner failed `redeemPermissions` when the request came up for settlement
+    }
+
     // ------------------------------------------------------------------
-    // Errors (shared errors: IV3Errors)
+    // Errors (generic errors: IV3Errors)
     // ------------------------------------------------------------------
+
+    /// @notice The redemption request does not exist, or belongs to the other vault.
+    error RequestNotFound(uint256 requestId);
+
+    /// @notice Nothing is claimable on this request although it has matured: it is not settled yet,
+    ///         or its proceeds were already claimed.
+    error NothingToClaim(uint256 requestId);
+
+    /// @notice Nothing is claimable on this request because it has not matured.
+    error NoticeNotMatured(uint256 requestId, uint64 matureAt, uint64 nowTs);
 
     /// @notice `minUnlockAt` is later than `block.timestamp + maxUnlockHorizon`.
     /// @dev The plan says `minUnlockAt` is "bounded by maxUnlockHorizon"; the queue rejects rather
@@ -88,7 +104,8 @@ interface IRedemptionQueueV3 is IV3Errors {
     /// @dev The vault has already authorized the caller and locked `shares` in `owner`'s balance.
     ///      `matureAt = max(block.timestamp + noticePeriod(), minUnlockAt)`. Reverts
     ///      `UnlockHorizonExceeded` when `minUnlockAt > block.timestamp + maxUnlockHorizon()`
-    ///      (PROVISIONAL(G17): the plan says "clamped"; this reverts instead of shortening a lockup).
+    ///      (PROVISIONAL(G17): the plan says `minUnlockAt` is "clamped" to the horizon; this reverts
+    ///      instead of shortening a lockup the caller asked for).
     ///      Adds the request to `owner`'s active set and to the bucket of day `matureAt / 1 days`.
     /// @return requestId New request id; unique per pool, never zero.
     /// @return matureAt The request's maturity.
@@ -108,7 +125,8 @@ interface IRedemptionQueueV3 is IV3Errors {
     ///         came from.
     /// @dev The vault has already checked the caller, the receiver rule and redeem permissions.
     ///      Calls `IPoolCore.payClaim(requestId, receiver)`, zeroes `settledShares`, and closes the
-    ///      request if nothing is left pending. Reverts `NothingToClaim` when nothing is settled.
+    ///      request if nothing is left pending. When nothing is settled, reverts `NoticeNotMatured`
+    ///      before maturity and `NothingToClaim` after.
     /// @return assets Assets PoolCore transferred to `receiver`.
     function claim(uint256 requestId, address receiver) external returns (uint256 assets);
 
@@ -127,8 +145,9 @@ interface IRedemptionQueueV3 is IV3Errors {
     ///
     ///      Order is the implementation's. `NoticeFifoQueue`: matured day buckets oldest first,
     ///      FIFO within a day, Senior requests before Junior requests. PROVISIONAL(G11): the plan
-    ///      does not say how the two tranches share one queue. PROVISIONAL(G16): maturity is exact
-    ///      to the second; only the bucketing is daily.
+    ///      does not say how the two tranches share one queue; Senior first is this interface's
+    ///      choice. PROVISIONAL(G16): the plan buckets requests by `matureAt / 1 days`; a request
+    ///      still settles only at its exact `matureAt`, the day is only the bucket.
     /// @param maxAssetsAvailable Liquidity PoolCore can commit to this pass.
     /// @param maxRequests Most requests to visit.
     /// @return assetsSettled Assets moved into pull claims.

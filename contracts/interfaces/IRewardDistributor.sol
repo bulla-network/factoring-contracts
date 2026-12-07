@@ -5,23 +5,23 @@ import {IRewardHook} from "./IRewardHook.sol";
 import {IV3Errors} from "./IV3Errors.sol";
 
 /// @title IRewardDistributor
-/// @notice Optional module of a DISTRIBUTING pool: receives realized interest from PoolCore and
+/// @notice Optional module of a pool that pays interest out: receives realized interest from PoolCore and
 ///         streams it to the holders of each tranche's shares, claimable at any time with no notice.
-///         Plan section 5. Spec: docs/v3/README.md.
-/// @dev One distributor per DISTRIBUTING pool, serving both TrancheVaults as their `rewardHook`.
+///         Plan section 5. Invariants: docs/v3/invariants.md.
+/// @dev At most one distributor per pool, serving both TrancheVaults as their `rewardHook`.
 ///      Accounting is a Synthetix-style accumulator per vault in RAY (1e27) precision: a notified
 ///      amount is released linearly over `streamDuration`. Rewards accrue to share owners by
 ///      `balanceOf`, which includes shares locked for redemption.
 ///
 ///      The Senior / Junior split is computed by PoolCore with WaterfallMath and passed in;
 ///      the distributor does not compute it. PROVISIONAL(G12): the plan's module map has the
-///      distributor doing the split, plan section 5 has PoolCore doing it.
+///      distributor doing the split, plan section 5 has PoolCore doing it; PoolCore does it.
 ///
-///      PROVISIONAL(G23): the plan's optional deposit warmup has no interface here. If DEV-3254
+///      PROVISIONAL(G23): the plan's optional deposit warmup has no interface here; if DEV-3254
 ///      builds it, it adds its setter and event through an interface PR.
 interface IRewardDistributor is IRewardHook, IV3Errors {
     // ------------------------------------------------------------------
-    // Errors (shared errors: IV3Errors)
+    // Errors (generic errors: IV3Errors)
     // ------------------------------------------------------------------
 
     /// @notice `claimFor` was called while the pool owner has auto-compounding switched off.
@@ -75,8 +75,8 @@ interface IRewardDistributor is IRewardHook, IV3Errors {
 
     /// @notice Pays what `account` has earned on `vault` to `receiver`, on `account`'s behalf.
     /// @dev Reverts `AutoCompoundDisabled` unless `autoCompoundAllowed()`. The caller must be a
-    ///      compounder the pool owner allowlisted (`Unauthorized(caller, COMPOUNDER)`) and an
-    ///      operator of `account` on `vault` (`Unauthorized(caller, CONTROLLER_OR_OPERATOR)`).
+    ///      compounder the pool owner allowlisted (`Unauthorized(caller, RewardRoles.COMPOUNDER)`) and an
+    ///      operator of `account` on `vault` (`Unauthorized(caller, VaultRoles.CONTROLLER_OR_OPERATOR)`).
     ///      `receiver` must be `account` or one of `account`'s payout sinks on `vault`
     ///      (`ReceiverNotAllowed`), so a compounder can never send an account's rewards elsewhere
     ///      (plan section 11.1).
@@ -136,4 +136,10 @@ interface IRewardDistributor is IRewardHook, IV3Errors {
 
     /// @notice Allowlists or removes a compounder.
     function setCompounder(address compounder, bool allowed) external;
+}
+
+/// @notice Role ids the distributor names in `IV3Errors.Unauthorized`.
+library RewardRoles {
+    /// @dev An auto-compounder the pool owner allowlisted on the distributor.
+    bytes32 internal constant COMPOUNDER = "COMPOUNDER";
 }

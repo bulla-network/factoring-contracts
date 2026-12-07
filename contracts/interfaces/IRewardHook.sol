@@ -4,8 +4,8 @@ pragma solidity ^0.8.20;
 /// @title IRewardHook
 /// @notice Notification a TrancheVault sends on every share balance change, so an external reward
 ///         module can attribute streamed rewards to holders. Plan sections 3 and 5.
-/// @dev The vault calls the hook only when its immutable `rewardHook` is non-zero (DISTRIBUTING
-///      mode); in ACCUMULATING mode no call is made.
+/// @dev The vault calls the hook only when its immutable `rewardHook` is non-zero (the pool
+///      has a reward distributor); otherwise no call is made.
 interface IRewardHook {
     /// @notice Called by a TrancheVault inside `_update`, on mint, transfer and burn, including the
     ///         settlement burn of locked shares.
