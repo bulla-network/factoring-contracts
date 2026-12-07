@@ -6,30 +6,40 @@ import {IV3Errors} from "./IV3Errors.sol";
 /// @title IFeeEscrow
 /// @notice Holds everything a pool owes to a party that is not an investor: protocol fees, admin
 ///         fees and spread gains, the insurer's premiums and recovery share, and factorers'
-///         kickbacks. One per pool, a clone wired by the factory. Invariants: docs/v3/invariants.md,
-///         group ESC.
-/// @dev Why it exists. A contract that earns one of these amounts (a "source": a credit module, or
-///      PoolCore for the idle performance fee) transfers it here in the call that books it and
-///      keeps no balance of its own. Two things follow:
-///      - a source never transfers to a recipient it does not control. In particular not inside
-///        the debtor's payment callback, where a recipient that cannot receive the token would
-///        block the payment;
-///      - a source's own solvency statement has no fee terms, and the statement about fees is
+///         kickbacks. One per pool, a clone wired by the factory to that pool's PoolCore.
+///         Invariants: docs/v3/invariants.md, group ESC.
+/// @dev Why it exists. A contract that earns one of these amounts (a credit module, or PoolCore
+///      for the idle performance fee) hands it to the escrow in the call that books it and keeps
+///      no balance of its own. Two things follow:
+///      - no contract of the pool transfers to a recipient it does not control. In particular not
+///        inside the debtor's payment callback, where a recipient that cannot receive the token
+///        would block the payment;
+///      - a credit module's solvency statement has no fee terms, and the statement about fees is
 ///        made once, here, on a contract with no other job.
 ///
-///      The escrow has no owner, no roles and no parameters, and knows nothing about fee kinds. It
-///      keeps two kinds of balance:
-///      - a role balance, keyed by (source, role id). It is paid to whoever the source names as
-///        the payee of that role at the moment of the claim (`IFeeEscrowSource.payeeOf`). Changing
-///        a recipient therefore carries the unclaimed balance over to the new one, with no
-///        migration step;
-///      - an account balance, keyed by address, paid to that address. Used for kickbacks.
+///      The escrow has no owner and no parameters, and knows nothing about fee kinds. It keeps
+///      three kinds of balance:
+///      - a pool role balance, keyed by role id: one total for the whole pool, whichever contract
+///        credited it. Paid to the address PoolCore names for that role at the moment of the claim
+///        (`IPoolCore.payeeOf`). Protocol fees and admin fees are pool roles;
+///      - a module role balance, keyed by (credit module, role id), for a role that exists only
+///        inside one module. Paid to the address that module names at the moment of the claim.
+///        The insurer is a module role;
+///      - an account balance, keyed by address and paid to that address. Used for kickbacks.
+///      A role balance follows the role: when the fee recipient or the insurer is replaced, the
+///      new holder also receives what the previous one had not claimed, with no migration step.
 ///
-///      Anyone can credit: a credit pulls the tokens from the caller, and a role credit is always
-///      keyed by the caller, so a source cannot add to, or redirect, another source's balance.
-///      Anyone can trigger a claim: the destination is fixed by the balance, never by the caller.
-///      Money only moves one way: in from a source, out to a payee. A source cannot take a credit
-///      back.
+///      Credit is atomic. `credit` pulls the tokens from its caller with `transferFrom` and
+///      raises the balances in the same call; there is no way to send tokens first and assign them
+///      later. Approval: immediately before calling `credit`, the caller approves the escrow on
+///      the asset for exactly the total of that call. `credit` pulls exactly that total, so the
+///      allowance is zero again when it returns. No contract of the pool gives the escrow a
+///      standing allowance, and the escrow never grants one.
+///
+///      Anyone can credit a pool role or an account, with their own tokens. A module role is
+///      credited only by that module. Anyone can trigger a claim: the destination is fixed by the
+///      balance, never by the caller. Money only moves one way: in from a creditor, out to a
+///      payee. A creditor cannot take a credit back.
 ///
 ///      The escrow assumes an asset that transfers exactly the amount asked (no fee on transfer).
 interface IFeeEscrow is IV3Errors {
@@ -37,7 +47,7 @@ interface IFeeEscrow is IV3Errors {
     // Types
     // ------------------------------------------------------------------
 
-    /// @notice An amount credited to a role of the calling source.
+    /// @notice An amount credited to a role.
     struct RoleCredit {
         bytes32 role;
         uint256 amount;
@@ -53,14 +63,20 @@ interface IFeeEscrow is IV3Errors {
     // Events (indexed by the subgraph)
     // ------------------------------------------------------------------
 
-    /// @notice `source` credited `amount` to its role `role`.
-    event RoleCredited(address indexed source, bytes32 indexed role, uint256 amount);
+    /// @notice `creditor` credited `amount` to the pool role `role`.
+    event PoolRoleCredited(address indexed creditor, bytes32 indexed role, uint256 amount);
 
-    /// @notice `source` credited `amount` to `account`.
-    event AccountCredited(address indexed source, address indexed account, uint256 amount);
+    /// @notice `module` credited `amount` to its own role `role`.
+    event ModuleRoleCredited(address indexed module, bytes32 indexed role, uint256 amount);
 
-    /// @notice The whole balance of (`source`, `role`) was paid to `payee`.
-    event RoleClaimed(address indexed source, bytes32 indexed role, address indexed payee, uint256 amount);
+    /// @notice `creditor` credited `amount` to `account`.
+    event AccountCredited(address indexed creditor, address indexed account, uint256 amount);
+
+    /// @notice The whole balance of the pool role `role` was paid to `payee`.
+    event PoolRoleClaimed(bytes32 indexed role, address indexed payee, uint256 amount);
+
+    /// @notice The whole balance of `module`'s role `role` was paid to `payee`.
+    event ModuleRoleClaimed(address indexed module, bytes32 indexed role, address indexed payee, uint256 amount);
 
     /// @notice The whole balance of `account` was paid to it.
     event AccountClaimed(address indexed account, uint256 amount);
@@ -69,47 +85,64 @@ interface IFeeEscrow is IV3Errors {
     // Views
     // ------------------------------------------------------------------
 
+    /// @notice The pool's PoolCore, which names the payee of every pool role. Immutable.
+    function poolCore() external view returns (address);
+
     /// @notice The pool's asset; the only token the escrow accounts for. Immutable.
     function asset() external view returns (address);
 
-    /// @notice Unclaimed balance of `role` for `source`.
-    function roleBalance(address source, bytes32 role) external view returns (uint256);
+    /// @notice Unclaimed balance of the pool role `role`.
+    function poolRoleBalance(bytes32 role) external view returns (uint256);
+
+    /// @notice Unclaimed balance of `module`'s role `role`.
+    function moduleRoleBalance(address module, bytes32 role) external view returns (uint256);
 
     /// @notice Unclaimed balance of `account`.
     function accountBalance(address account) external view returns (uint256);
 
-    /// @notice Sum of every role balance and every account balance.
+    /// @notice Sum of every pool role balance, module role balance and account balance.
     function totalOwed() external view returns (uint256);
-
-    /// @notice Address a claim of (`source`, `role`) would pay now: `IFeeEscrowSource(source).payeeOf(role)`.
-    function payeeOf(address source, bytes32 role) external view returns (address);
 
     // ------------------------------------------------------------------
     // Credit
     // ------------------------------------------------------------------
 
-    /// @notice Credits several balances with one token transfer.
-    /// @dev Callable by anyone. Pulls the sum of all amounts from the caller in a single
-    ///      `transferFrom`, then raises `roleBalance(msg.sender, role)` for each role credit and
+    /// @notice Pulls tokens from the caller and credits them to several balances, in one call.
+    /// @dev Callable by anyone. Pulls the sum of all amounts from the caller with a single
+    ///      `transferFrom`; the caller must have approved the escrow for that sum (see the
+    ///      interface note on approval). Then raises `poolRoleBalance(role)` for each pool role
+    ///      credit, `moduleRoleBalance(msg.sender, role)` for each module role credit, and
     ///      `accountBalance(account)` for each account credit. An entry with a zero amount is
-    ///      skipped and a call whose total is zero transfers nothing, so a source can pass what it
+    ///      skipped and a call whose total is zero pulls nothing, so a caller can pass what it
     ///      computed without branching. Reverts `ZeroAddress` for an account credit to the zero
     ///      address.
+    /// @param poolRoleCredits Credits to pool roles (payee named by PoolCore).
+    /// @param moduleRoleCredits Credits to the caller's own module roles (payee named by the caller).
+    /// @param accountCredits Credits to addresses.
     /// @return total Assets pulled from the caller.
-    function credit(RoleCredit[] calldata roleCredits, AccountCredit[] calldata accountCredits)
-        external
-        returns (uint256 total);
+    function credit(
+        RoleCredit[] calldata poolRoleCredits,
+        RoleCredit[] calldata moduleRoleCredits,
+        AccountCredit[] calldata accountCredits
+    ) external returns (uint256 total);
 
     // ------------------------------------------------------------------
     // Claim
     // ------------------------------------------------------------------
 
-    /// @notice Pays the whole balance of (`source`, `role`) to the payee the source names now.
-    /// @dev Callable by anyone. Zeroes the balance before it calls the source or transfers.
-    ///      Returns 0 without calling the source when the balance is zero. Reverts `ZeroAddress`
-    ///      when the source names no payee; the balance then stays until it names one.
+    /// @notice Pays the whole balance of the pool role `role` to the payee PoolCore names now.
+    /// @dev Callable by anyone. Zeroes the balance before it calls PoolCore or transfers. Returns
+    ///      0 when the balance is zero. Reverts `ZeroAddress` when PoolCore names no payee for
+    ///      the role; the balance then stays until it does.
     /// @return amount Assets transferred.
-    function claimRole(address source, bytes32 role) external returns (uint256 amount);
+    function claimPoolRole(bytes32 role) external returns (uint256 amount);
+
+    /// @notice Pays the whole balance of `module`'s role `role` to the payee `module` names now.
+    /// @dev Callable by anyone. Zeroes the balance before it calls `module` or transfers. Returns
+    ///      0 when the balance is zero. Reverts `ZeroAddress` when `module` names no payee; the
+    ///      balance then stays until it does.
+    /// @return amount Assets transferred.
+    function claimModuleRole(address module, bytes32 role) external returns (uint256 amount);
 
     /// @notice Pays the whole balance of `account` to `account`.
     /// @dev Callable by anyone. Returns 0 without reverting when the balance is zero.
@@ -117,21 +150,23 @@ interface IFeeEscrow is IV3Errors {
     function claimAccount(address account) external returns (uint256 amount);
 }
 
-/// @title IFeeEscrowSource
-/// @notice What a contract that credits role balances in an `IFeeEscrow` must answer.
-interface IFeeEscrowSource {
-    /// @notice Current payee of `role` for this source, or zero if there is none.
-    /// @dev Read by the escrow at every `claimRole`. The answer may change over time (a new fee
+/// @title IPayeeSource
+/// @notice Implemented by PoolCore for pool roles and by a credit module for its own roles.
+interface IPayeeSource {
+    /// @notice Current payee of `role`, or zero if there is none.
+    /// @dev Read by the escrow at every role claim. The answer may change over time (a new fee
     ///      recipient, a new insurer); the unclaimed balance follows it.
     function payeeOf(bytes32 role) external view returns (address);
 }
 
-/// @notice Role ids the V3.0 sources credit. A later source may define its own.
+/// @notice Role ids the V3.0 contracts credit. A later module may define its own.
 library Payees {
-    /// @dev Bulla protocol fee. Payee: `IPoolCore.protocolFeeRecipient()`.
+    /// @dev Pool role. Bulla protocol fee. Payee: `IPoolCore.protocolFeeRecipient()`.
     bytes32 internal constant PROTOCOL_FEE = "PROTOCOL_FEE";
-    /// @dev Admin fee, spread gains and the idle performance fee. Payee: `IPoolCore.adminFeeRecipient()`.
+    /// @dev Pool role. Admin fee, spread gains and the idle performance fee. Payee:
+    ///      `IPoolCore.adminFeeRecipient()`.
     bytes32 internal constant ADMIN_FEE = "ADMIN_FEE";
-    /// @dev Insurance premiums and the insurer's share of recoveries. Payee: the credit module's insurer.
+    /// @dev Module role. Insurance premiums and the insurer's share of recoveries. Payee: the
+    ///      crediting module's insurer.
     bytes32 internal constant INSURER = "INSURER";
 }

@@ -12,7 +12,10 @@ pragma solidity ^0.8.20;
 ///        poolCore.realizeLoss(principalLoss)
 ///        poolCore.recoverLoss(recoveredAssets)
 ///
-///      The module approves PoolCore to pull the tokens for `returnCapital` and `recoverLoss`.
+///      The module approves PoolCore to pull the tokens for `returnCapital` and `recoverLoss`:
+///      PoolCore books exactly what it pulls and does not rely on what a module says it sent.
+///      That is the only standing allowance a module grants on the asset, and PoolCore pulls only
+///      from the module that is calling it.
 ///      PoolCore never calls a credit module to move tokens; it only reads the two views below.
 ///      A module owns its own borrower-side state, fees, underwriter and compliance checks.
 interface ICreditModule {

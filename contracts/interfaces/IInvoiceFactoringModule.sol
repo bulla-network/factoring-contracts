@@ -4,7 +4,7 @@ pragma solidity ^0.8.20;
 import {ICreditModule} from "./ICreditModule.sol";
 import {IV3Errors} from "./IV3Errors.sol";
 import {IInvoiceProviderAdapterV3} from "./IInvoiceProviderAdapterV3.sol";
-import {IFeeEscrowSource} from "./IFeeEscrow.sol";
+import {IPayeeSource} from "./IFeeEscrow.sol";
 
 /// @title IInvoiceFactoringModule
 /// @notice What V3 adds to, or changes in, the invoice logic carved out of `BullaFactoringV2_2`.
@@ -23,18 +23,20 @@ import {IFeeEscrowSource} from "./IFeeEscrow.sol";
 ///      interest with `IPoolCore.returnCapital`.
 ///
 ///      Fees, premiums and kickbacks. The module keeps none of them. In the call that books one,
-///      it transfers it to the pool's `IFeeEscrow` (`IPoolCore.feeEscrow()`), all amounts of that
-///      call in one transfer:
-///      - at funding: the protocol fee to `Payees.PROTOCOL_FEE`, the insurance premium to
-///        `Payees.INSURER`;
+///      it hands it to the pool's `IFeeEscrow` (`IPoolCore.feeEscrow()`) with one `credit` call
+///      for all amounts of that call: it approves the escrow for exactly their sum, and `credit`
+///      pulls that sum and raises the balances together. It gives the escrow no standing allowance.
+///      - at funding: the protocol fee to the pool role `Payees.PROTOCOL_FEE`, the insurance
+///        premium to this module's role `Payees.INSURER`;
 ///      - when an invoice is paid, unfactored, impaired or written off: the admin fee and spread
-///        to `Payees.ADMIN_FEE`, the kickback to the account of the invoice's receiver, and the
-///        refund of an unfactoring to the account of the original creditor;
+///        to the pool role `Payees.ADMIN_FEE`, the kickback to the account of the invoice's
+///        receiver, and the refund of an unfactoring to the account of the original creditor;
 ///      - on a recovery the insurer shares in: the insurer's share to `Payees.INSURER`.
 ///      The V2.2 balances (`protocolFeeBalance`, `adminFeeBalance`, `insuranceBalance`) and their
-///      withdrawal functions do not exist here; payees claim from the escrow. This module answers
-///      `payeeOf` with `IPoolCore.protocolFeeRecipient()`, `IPoolCore.adminFeeRecipient()` and its
-///      `insurer`. At rest the module holds only the withheld part of its active invoices and
+///      withdrawal functions do not exist here; payees claim from the escrow. The two fee roles
+///      are pool-wide and PoolCore names their payees. The insurer exists only in this module, so
+///      this module answers `payeeOf(Payees.INSURER)` with its `insurer`, and a new insurer also
+///      receives what the previous one had not claimed. At rest the module holds only the withheld part of its active invoices and
 ///      payments not yet reconciled (invariant INV-2).
 ///
 ///      Insurance. Optional per pool: a zero `insurer` with a zero premium means no insurance. With
@@ -67,7 +69,7 @@ import {IFeeEscrowSource} from "./IFeeEscrow.sol";
 ///      Errors. PROVISIONAL(G25): the carried members keep their V2.2 errors, unparameterized, so
 ///      the carried tests keep matching; plan section 11.4 asks for parameters everywhere, and
 ///      DEV-3256 adds them together with the tests.
-interface IInvoiceFactoringModule is ICreditModule, IV3Errors, IFeeEscrowSource {
+interface IInvoiceFactoringModule is ICreditModule, IV3Errors, IPayeeSource {
     // ------------------------------------------------------------------
     // Errors (generic errors: IV3Errors)
     // ------------------------------------------------------------------

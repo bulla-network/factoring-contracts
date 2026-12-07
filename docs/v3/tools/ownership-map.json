@@ -33,15 +33,15 @@
         "to": [
           "FeeEscrow"
         ],
-        "v3": "IFeeEscrow.roleBalance(module, Payees.PROTOCOL_FEE)",
-        "note": "The module transfers the protocol fee to the fee escrow at funding and keeps no balance. Paid to IPoolCore.protocolFeeRecipient() at claim."
+        "v3": "IFeeEscrow.poolRoleBalance(Payees.PROTOCOL_FEE)",
+        "note": "The module credits the protocol fee to the fee escrow at funding and keeps no balance. One balance per pool. Paid to IPoolCore.protocolFeeRecipient() at claim."
       },
       "adminFeeBalance": {
         "to": [
           "FeeEscrow"
         ],
-        "v3": "IFeeEscrow.roleBalance(module, Payees.ADMIN_FEE)",
-        "note": "The module transfers admin fee and spread to the fee escrow when it books them and keeps no balance. Paid to IPoolCore.adminFeeRecipient() at claim."
+        "v3": "IFeeEscrow.poolRoleBalance(Payees.ADMIN_FEE)",
+        "note": "The module credits admin fee and spread to the fee escrow when it books them and keeps no balance. One balance per pool. Paid to IPoolCore.adminFeeRecipient() at claim."
       },
       "assetAddress": {
         "to": [
@@ -253,8 +253,8 @@
         "to": [
           "FeeEscrow"
         ],
-        "v3": "IFeeEscrow.roleBalance(module, Payees.INSURER)",
-        "note": "Premiums and the insurer's recovery share are credited to the fee escrow; the insurer claims them at any time. impairInvoice no longer draws on this balance."
+        "v3": "IFeeEscrow.moduleRoleBalance(module, Payees.INSURER)",
+        "note": "Premiums and the insurer's recovery share are credited to the module's insurer role in the fee escrow; the insurer claims them at any time. impairInvoice no longer draws on this balance."
       },
       "impairmentInfo": {
         "to": [
@@ -440,7 +440,7 @@
           "InvoiceFactoringModule"
         ],
         "v3": "reconcileSingleInvoice, returning through IPoolCore.returnCapital",
-        "note": "Stays the BullaClaimV2 paid-callback target, now on the module address. Returns without effect when nothing is due. Admin fee, spread and kickback go to the fee escrow in one transfer; nothing is transferred to a recipient. On an impaired invoice the V2.2 sharing is kept and the investor share is paid into IPoolCore.recoverLoss."
+        "note": "Stays the BullaClaimV2 paid-callback target, now on the module address. Returns without effect when nothing is due. Admin fee, spread and kickback go to the fee escrow in one credit call; nothing is transferred to a recipient. On an impaired invoice the V2.2 sharing is kept and the investor share is paid into IPoolCore.recoverLoss."
       },
       "previewUnfactor(uint256)": {
         "to": [
@@ -509,14 +509,14 @@
         "to": [
           "FeeEscrow"
         ],
-        "v3": "IFeeEscrow.claimRole(module, Payees.PROTOCOL_FEE)",
+        "v3": "IFeeEscrow.claimPoolRole(Payees.PROTOCOL_FEE)",
         "note": "Callable by anyone; pays IPoolCore.protocolFeeRecipient()."
       },
       "withdrawAdminFeesAndSpreadGains()": {
         "to": [
           "FeeEscrow"
         ],
-        "v3": "IFeeEscrow.claimRole(module, Payees.ADMIN_FEE)",
+        "v3": "IFeeEscrow.claimPoolRole(Payees.ADMIN_FEE)",
         "note": "Callable by anyone; pays IPoolCore.adminFeeRecipient() instead of msg.sender."
       },
       "setBullaDaoAddress(address)": {
@@ -593,7 +593,7 @@
         "to": [
           "FeeEscrow"
         ],
-        "v3": "IFeeEscrow.claimRole(module, Payees.INSURER)",
+        "v3": "IFeeEscrow.claimModuleRole(module, Payees.INSURER)",
         "note": "Callable by anyone; pays the module's insurer."
       },
       "previewImpair(uint256)": {
@@ -807,7 +807,7 @@
         "to": [
           "FeeEscrow"
         ],
-        "v3": "IFeeEscrow.RoleClaimed",
+        "v3": "IFeeEscrow.PoolRoleClaimed",
         "note": "Emitted by the escrow, with the role and the payee."
       },
       "Approval": {
@@ -884,8 +884,8 @@
         "to": [
           "FeeEscrow"
         ],
-        "v3": "IFeeEscrow.RoleClaimed",
-        "note": "Emitted by the escrow, with the role and the payee."
+        "v3": "IFeeEscrow.ModuleRoleClaimed",
+        "note": "Emitted by the escrow, with the module, the role and the payee."
       },
       "InsurerChanged": {
         "to": [
@@ -954,7 +954,7 @@
         "to": [
           "FeeEscrow"
         ],
-        "v3": "IFeeEscrow.RoleClaimed",
+        "v3": "IFeeEscrow.PoolRoleClaimed",
         "note": "Emitted by the escrow, with the role and the payee."
       },
       "RedeemPermissionsChanged": {

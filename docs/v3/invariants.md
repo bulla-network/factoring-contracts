@@ -48,7 +48,8 @@ A line that rests on a reading the plan does not settle carries the `PROVISIONAL
 - **SOL-12.** Deposits, requests, cancellations, settlements, claims and share transfers never lower `price(t)` of either tranche; only a loss does. `[T]`
 - **SOL-13.** Every conversion rounds against the caller: shares minted on deposit and assets paid at settlement round down; `previewMint` and `previewWithdraw` round up. `[T]`
 - **SOL-14.** `availableLiquidity() <= cash - C + idleVault.maxWithdraw(PoolCore)`, and a successful draw, settlement or claim never needs more than that. `[S]`
-- **SOL-15.** PoolCore holds no token on behalf of fees or rewards: invoice fees stay in the credit module, tranche fees are shares, and reward tokens go to the distributor in the call that realizes them. `[S]`
+- **SOL-15.** PoolCore holds no token on behalf of fees or rewards: invoice fees, premiums and kickbacks go from the credit module to the fee escrow, the idle performance fee goes to the fee escrow or is paid in shares, tranche fees are shares, and reward tokens go to the distributor in the call that realizes them. `[S]`
+- **SOL-16.** Between calls PoolCore has granted no allowance on any token to any address. Inside a call it approves only the idle vault, for the exact amount it parks, and the fee escrow, for the exact amount it credits, and each allowance is zero again when the call returns. PoolCore calls `transferFrom` only with `from == msg.sender`, and only for a registered credit module in `returnCapital` and `recoverLoss`. `[S]`
 
 ## 2. Waterfall conservation (`WaterfallMath`, `PoolCore`)
 
@@ -119,7 +120,7 @@ A line that rests on a reading the plan does not settle carries the `PROVISIONAL
 - **INV-6.** Every unit the module receives for an invoice is assigned to exactly one of: principal returned, realized interest or recovery, all three paid to PoolCore; or a credit in the fee escrow (protocol fee, admin fee and spread, insurer, kickback). `[T]`
 - **INV-7.** `FeeCalculations` rounding favours the pool: amounts paid out round down, amounts charged round up. `[T]`
 - **INV-8.** `writeOffInvoice` succeeds only for the underwriter or the pool owner, only on an active invoice past its impairment date, and at most once per invoice; `impairInvoice` succeeds only for the insurer. Neither is ever permissionless. `[A]`
-- **INV-9.** A payment received on an invoice the insurer impaired is shared as V2.2 (insurer repaid its purchase price first, the excess split by `recoveryProfitRatioBps`): the insurer's share is credited to `Payees.INSURER` in the fee escrow and the investors' share is paid into `IPoolCore.recoverLoss`. A payment on an invoice written off without the insurer, and every `payRecovery`, goes to `recoverLoss` in full. `[T]`
+- **INV-9.** A payment received on an invoice the insurer impaired is shared as V2.2 (insurer repaid its purchase price first, the excess split by `recoveryProfitRatioBps`): the insurer's share is credited to the module's role `Payees.INSURER` in the fee escrow and the investors' share is paid into `IPoolCore.recoverLoss`. A payment on an invoice written off without the insurer, and every `payRecovery`, goes to `recoverLoss` in full. `[T]`
 - **INV-10.** A seized collateral NFT leaves the module only through `settleSeizedCollateral` (proceeds of at least `minProceeds` paid into `recoverLoss` in the same call), `transferSeizedCollateral` to a DAO-allowlisted auction house, or `unfactorInvoice` (returned to the original creditor after full repayment). `[T]`
 - **INV-11.** A collateralized invoice is funded only when the adapter reports `collateral.isEscrowed` and `isBinding`. `[T]`
 - **INV-12.** For every invoice the adapter reports, `paidPrincipal <= principalAmount`, and `principalAmount + accruedInterest + paidInterest` and `paidPrincipal + paidInterest` equal the V2.2 adapter's `invoiceAmount` and `paidAmount`. `[S]`
@@ -130,6 +131,7 @@ A line that rests on a reading the plan does not settle carries the `PROVISIONAL
 - **INV-17.** `writeOffInvoice` makes no call to the insurer and needs nothing from it: an insurer that does not pay can never delay the recognition of a loss. `[T]`
 - **INV-18.** `reconcileSingleInvoice`, the debtor's payment callback, transfers tokens to no address other than PoolCore and the pool's fee escrow, and returns without effect when nothing is due. `[T]`
 - **INV-19.** The module transfers the asset only to PoolCore, to the fee escrow, and in `fundInvoices` the net funded amount to the invoice's receiver. It never transfers to a fee recipient or to the insurer, and a kickback is always an account credit in the escrow. `impairInvoice` pulls the whole insurer payout from the insurer. `[T]`
+- **INV-20.** The only standing allowance the module grants on the asset is to PoolCore. Inside a call it approves the fee escrow for the exact amount it credits, and that allowance is zero again when the call returns. It calls `transferFrom` only with `from == msg.sender` (a factorer unfactoring, a payer in `payRecovery`), with `from ==` the insurer inside `impairInvoice`, which only the insurer can call, or with `from ==` the buyer the owner names in `settleSeizedCollateral`. `[S]`
 
 ## 6. Access control and compliance
 
@@ -178,16 +180,17 @@ For any sequence of deposits, approvals, fundings, debtor payments, reconciliati
 - **EQV-4.** V2.2 `calculateAccruedProfits()` equals the module's `accruedProfits()`. `[S]`
 - **EQV-5.** V2.2 `totalAssets()` (liquid assets) equals `availableLiquidity()`. `[S]`
 - **EQV-6.** `previewDeposit`, `previewRedeem`, `convertToShares` and `convertToAssets` return the same value for every amount. `[S]`
-- **EQV-7.** The V2.2 `protocolFeeBalance` and `adminFeeBalance`, plus what was withdrawn from each, equal the totals credited to `Payees.PROTOCOL_FEE` and `Payees.ADMIN_FEE` for the module in the fee escrow. `[S]`
+- **EQV-7.** The V2.2 `protocolFeeBalance` and `adminFeeBalance`, plus what was withdrawn from each, equal the totals credited to the pool roles `Payees.PROTOCOL_FEE` and `Payees.ADMIN_FEE` in the fee escrow. `[S]`
 - **EQV-8.** The asset balance of every investor, factorer, debtor, fee recipient and the insurer is equal, once every settled V3 claim and every fee escrow balance has been claimed and every V2.2 fee and insurance balance withdrawn. `[S]`
 - **EQV-9.** Under the same condition, the V2.2 pool's asset balance equals PoolCore's plus the invoice module's. `[S]`
 - **EQV-10.** An exit is compared as an outcome: V2.2 `redeem(shares, receiver, owner)` against V3 `requestRedeem` followed by `claimRedeem` once settled gives the same assets received and shares burned, including when the exit is paid in parts as liquidity arrives. `[T]`
 
 ## 9. Fee escrow (`FeeEscrow`)
 
-- **ESC-1.** `asset.balanceOf(escrow) >= totalOwed()`, and `totalOwed()` equals the sum of every role balance plus the sum of every account balance. `[S]`
-- **ESC-2.** A balance rises only in `credit`, the balances credited in one call rise by exactly what that call pulled from its caller, and a role balance rises only for `source == msg.sender`. `[T]`
-- **ESC-3.** A role balance falls only in `claimRole(source, role)`, to zero, with exactly that amount transferred to the address `source.payeeOf(role)` returns in that call. An account balance falls only in `claimAccount(account)`, to zero, with exactly that amount transferred to `account`. `[T]`
-- **ESC-4.** No call changes a balance other than the ones its arguments and its caller name. A source that reverts, or names no payee, blocks only the claim of its own role balance. `[T]`
-- **ESC-5.** A claim zeroes the balance before it calls the source or transfers, so a source or a token that re-enters is not paid twice. `[T]`
-- **ESC-6.** No function of the escrow is restricted to a caller, and the escrow has no owner and no parameter that can change. `[A]`
+- **ESC-1.** `asset.balanceOf(escrow) >= totalOwed()`, and `totalOwed()` equals the sum of every pool role balance, every module role balance and every account balance. `[S]`
+- **ESC-2.** A balance rises only in `credit`, and the balances credited in one call rise in total by exactly what that call pulled from its caller with `transferFrom`: tokens and balances move together or not at all. A module role balance rises only for `module == msg.sender`. `[T]`
+- **ESC-3.** A pool role balance falls only in `claimPoolRole(role)`, to zero, with exactly that amount transferred to the address `poolCore.payeeOf(role)` returns in that call. A module role balance falls only in `claimModuleRole(module, role)`, to zero, paid to the address `module.payeeOf(role)` returns in that call. An account balance falls only in `claimAccount(account)`, to zero, paid to `account`. `[T]`
+- **ESC-4.** No call changes a balance other than the ones its arguments and its caller name. A module that reverts, or names no payee, blocks only the claim of its own role balances. `[T]`
+- **ESC-5.** A claim zeroes the balance before it calls PoolCore or a module, or transfers, so a contract or a token that re-enters is not paid twice. `[T]`
+- **ESC-6.** No function of the escrow is restricted to a caller, and the escrow has no owner and no parameter that can change; `poolCore()` and `asset()` are fixed at initialization. `[A]`
+- **ESC-7.** The escrow calls `transferFrom` only inside `credit`, with `from == msg.sender`, for exactly the sum that call credits. It never grants an allowance, and no contract of the pool leaves it one between calls. `[S]`

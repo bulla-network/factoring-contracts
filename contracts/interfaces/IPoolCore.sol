@@ -2,7 +2,7 @@
 pragma solidity ^0.8.20;
 
 import {IV3Errors} from "./IV3Errors.sol";
-import {IFeeEscrowSource} from "./IFeeEscrow.sol";
+import {IPayeeSource} from "./IFeeEscrow.sol";
 import {Tranche} from "./V3Types.sol";
 
 /// @title IPoolCore
@@ -23,7 +23,7 @@ import {Tranche} from "./V3Types.sol";
 ///      `PROVISIONAL(Gn)` marks a point where the plan is silent or two sections disagree and this
 ///      interface picked one reading. The reading and its reason are stated at the tag. CI lists
 ///      every open tag on each pull request (docs/v3/tools/provisional.ts).
-interface IPoolCore is IV3Errors, IFeeEscrowSource {
+interface IPoolCore is IV3Errors, IPayeeSource {
     // ------------------------------------------------------------------
     // Types
     // ------------------------------------------------------------------
@@ -246,17 +246,18 @@ interface IPoolCore is IV3Errors, IFeeEscrowSource {
     function bullaDao() external view returns (address);
 
     /// @notice Recipient of admin-side fees. Receives tranche entry / exit fee shares directly, and is
-    ///         the payee of `Payees.ADMIN_FEE` in the fee escrow (idle performance fee credited by
-    ///         PoolCore; admin fees and spread gains credited by credit modules). Owner-editable; a
-    ///         new recipient also receives what the previous one had not claimed.
+    ///         the payee of the pool role `Payees.ADMIN_FEE` in the fee escrow (idle performance
+    ///         fee credited by PoolCore; admin fees and spread gains credited by credit modules).
+    ///         Owner-editable; a new recipient also receives what the previous one had not claimed.
     function adminFeeRecipient() external view returns (address);
 
-    /// @notice Payee of `Payees.PROTOCOL_FEE` in the fee escrow, credited by credit modules.
+    /// @notice Payee of the pool role `Payees.PROTOCOL_FEE` in the fee escrow, credited by credit modules.
     ///         DAO-editable; a new recipient also receives what the previous one had not claimed.
     function protocolFeeRecipient() external view returns (address);
 
-    /// @notice The pool's fee escrow. Immutable. PoolCore answers `payeeOf(Payees.ADMIN_FEE)` with
-    ///         `adminFeeRecipient()` and zero for every other role.
+    /// @notice The pool's fee escrow. Immutable. For it, PoolCore answers `payeeOf` with
+    ///         `protocolFeeRecipient()` for `Payees.PROTOCOL_FEE`, `adminFeeRecipient()` for
+    ///         `Payees.ADMIN_FEE`, and zero for every other role.
     function feeEscrow() external view returns (address);
 
     /// @notice Contract holding the DAO allowlists that `proposeCreditModule` and `setIdleVault`
@@ -477,8 +478,9 @@ interface IPoolCore is IV3Errors, IFeeEscrowSource {
     /// @notice Books idle-vault yield since the last harvest and takes the performance fee.
     /// @dev A positive yield, net of `idlePerformanceFeeBps`, is split between the tranches pro rata
     ///      to capital. No reward distributor: the net yield raises tranche capital and the fee is
-    ///      paid by minting tranche fee shares to `adminFeeRecipient`. With one: the fee is credited to
-    ///      `Payees.ADMIN_FEE` in the fee escrow; the net yield goes to the reward distributor when `interestToken()
+    ///      paid by minting tranche fee shares to `adminFeeRecipient`. With one: the fee is credited
+    ///      to the pool role `Payees.ADMIN_FEE` in the fee escrow, which PoolCore approves for
+    ///      exactly that amount; the net yield goes to the reward distributor when `interestToken()
     ///      == asset()` and otherwise raises tranche capital. PROVISIONAL(G7): the plan does not say
     ///      who receives the idle performance fee, nor how a loss in the idle vault is treated; the
     ///      fee goes to `adminFeeRecipient` and a negative yield goes through the loss waterfall
