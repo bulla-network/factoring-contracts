@@ -146,7 +146,7 @@ A line that rests on a reading the plan does not settle carries the `PROVISIONAL
 - **ACL-9.** `IRewardDistributor.notifyReward` is callable only by PoolCore, and `onShareBalanceChanged` only by the pool's vaults. `[A]`
 - **ACL-10.** Every setter is callable only by the role its NatSpec names (pool owner, or Bulla DAO), and both roles are read from PoolCore. `[A]` PROVISIONAL(G20)
 - **ACL-11.** The underwriter and insurer roles exist only on a credit module and grant nothing on PoolCore, the vaults, the queue or the distributor. `[A]`
-- **ACL-12.** Every module initializes once; an implementation contract cannot be initialized; `asset`, the vaults, the queue, the distributor, `yieldMode`, `interestToken`, `registry` and the immutable bounds never change afterwards. `[S]`
+- **ACL-12.** Every module initializes once; an implementation contract cannot be initialized; `asset`, the vaults, the queue, the distributor, the fee escrow, `interestToken`, `registry` and the immutable bounds never change afterwards. `[S]`
 - **ACL-13.** After every setter: `noticePeriod <= maxNoticePeriod`, entry, exit and idle performance fees `<= maxFeeBps`, `minJuniorRatioBps >= minJuniorRatioFloor`. `[S]`
 - **ACL-14.** A credit module's status moves only NONE to PENDING (owner, allowlisted implementation), PENDING to ACTIVE (owner, not before `activatableAt`), and between ACTIVE and PAUSED (owner or DAO); `activatableAt >=` proposal time plus the notice period at proposal. `[T]` PROVISIONAL(G21)
 - **ACL-15.** The idle vault is zero or a DAO-allowlisted ERC-4626 vault whose `asset()` is the pool asset. `[S]` PROVISIONAL(G21)
