@@ -43,7 +43,7 @@ contract TestGetInvoiceDetailsGasCost is CommonSetup {
         // Setup: deposit funds and create/approve/fund invoices WITH late fees
         uint256 depositAmount = numInvoices * 200000;
         vm.startPrank(alice);
-        bullaFactoring.deposit(depositAmount, alice);
+        _deposit(depositAmount, alice);
         vm.stopPrank();
 
         uint256[] memory invoiceIds = new uint256[](numInvoices);
@@ -57,7 +57,7 @@ contract TestGetInvoiceDetailsGasCost is CommonSetup {
             vm.stopPrank();
             
             vm.startPrank(bob);
-            IERC721(address(bullaInvoice)).approve(address(bullaFactoring), invoiceIds[i]); // Approve BullaInvoice NFT
+            IERC721(address(bullaInvoice)).approve(_creditModuleAddress(), invoiceIds[i]); // Approve BullaInvoice NFT
             _fundInvoice(invoiceIds[i], upfrontBps, address(0));
         }
         vm.stopPrank();
@@ -78,7 +78,7 @@ contract TestGetInvoiceDetailsGasCost is CommonSetup {
 
         // Measure viewPoolStatus (checking for impaired invoices)
         uint256 gasBefore = gasleft();
-        (uint256[] memory impairedInvoices, ) = bullaFactoring.viewPoolStatus(0, 25000);
+        (uint256[] memory impairedInvoices, ) = _viewPoolStatus(0, 25000);
         uint256 gasAfter = gasleft();
         uint256 viewPoolStatusGas = gasBefore - gasAfter;
 
@@ -90,7 +90,7 @@ contract TestGetInvoiceDetailsGasCost is CommonSetup {
         // Setup: Create funded invoices using simple claims (not BullaInvoice)
         uint256 depositAmount = numInvoices > 0 ? numInvoices * 200000 : 1000000;
         vm.startPrank(alice);
-        bullaFactoring.deposit(depositAmount, alice);
+        _deposit(depositAmount, alice);
         vm.stopPrank();
 
         uint256[] memory invoiceIds = new uint256[](numInvoices);
@@ -107,7 +107,7 @@ contract TestGetInvoiceDetailsGasCost is CommonSetup {
                 vm.stopPrank();
                 
                 vm.startPrank(bob);
-                bullaClaim.approve(address(bullaFactoring), invoiceIds[i]);
+                bullaClaim.approve(_creditModuleAddress(), invoiceIds[i]);
                 _fundInvoice(invoiceIds[i], upfrontBps, address(0));
             }
             vm.stopPrank();
@@ -182,7 +182,7 @@ contract TestGetInvoiceDetailsGasCost is CommonSetup {
     function _setupInvoicesOnly(uint256 numInvoices) internal {
         uint256 depositAmount = numInvoices > 0 ? numInvoices * 200000 : 1000000;
         vm.startPrank(alice);
-        bullaFactoring.deposit(depositAmount, alice);
+        _deposit(depositAmount, alice);
         vm.stopPrank();
 
         if (numInvoices > 0) {
@@ -196,7 +196,7 @@ contract TestGetInvoiceDetailsGasCost is CommonSetup {
                 vm.stopPrank();
                 
                 vm.startPrank(bob);
-                bullaClaim.approve(address(bullaFactoring), invoiceId);
+                bullaClaim.approve(_creditModuleAddress(), invoiceId);
                 _fundInvoice(invoiceId, upfrontBps, address(0));
             }
             vm.stopPrank();
@@ -207,7 +207,7 @@ contract TestGetInvoiceDetailsGasCost is CommonSetup {
     function testCalculateCapitalAccountZeroInvoices() public {
         _setupInvoicesOnly(0);
         uint256 gasBefore = gasleft();
-        bullaFactoring.calculateCapitalAccount();
+        _capitalAccount();
         uint256 gasUsed = gasBefore - gasleft();
         console.log("calculateCapitalAccount() with 0 invoices used:", gasUsed, "gas");
     }
@@ -215,7 +215,7 @@ contract TestGetInvoiceDetailsGasCost is CommonSetup {
     function testCalculateCapitalAccountOneInvoice() public {
         _setupInvoicesOnly(1);
         uint256 gasBefore = gasleft();
-        bullaFactoring.calculateCapitalAccount();
+        _capitalAccount();
         uint256 gasUsed = gasBefore - gasleft();
         console.log("calculateCapitalAccount() with 1 invoice used:", gasUsed, "gas");
     }
@@ -223,7 +223,7 @@ contract TestGetInvoiceDetailsGasCost is CommonSetup {
     function testCalculateCapitalAccountFifteenInvoices() public {
         _setupInvoicesOnly(15);
         uint256 gasBefore = gasleft();
-        bullaFactoring.calculateCapitalAccount();
+        _capitalAccount();
         uint256 gasUsed = gasBefore - gasleft();
         console.log("calculateCapitalAccount() with 15 invoices used:", gasUsed, "gas");
     }
@@ -231,7 +231,7 @@ contract TestGetInvoiceDetailsGasCost is CommonSetup {
     function testCalculateCapitalAccountThirtyInvoices() public {
         _setupInvoicesOnly(30);
         uint256 gasBefore = gasleft();
-        bullaFactoring.calculateCapitalAccount();
+        _capitalAccount();
         uint256 gasUsed = gasBefore - gasleft();
         console.log("calculateCapitalAccount() with 30 invoices used:", gasUsed, "gas");
     }
@@ -239,7 +239,7 @@ contract TestGetInvoiceDetailsGasCost is CommonSetup {
     function testCalculateCapitalAccountSixtyInvoices() public {
         _setupInvoicesOnly(60);
         uint256 gasBefore = gasleft();
-        bullaFactoring.calculateCapitalAccount();
+        _capitalAccount();
         uint256 gasUsed = gasBefore - gasleft();
         console.log("calculateCapitalAccount() with 60 invoices used:", gasUsed, "gas");
     }
@@ -247,7 +247,7 @@ contract TestGetInvoiceDetailsGasCost is CommonSetup {
     function testCalculateCapitalAccountNinetyInvoices() public {
         _setupInvoicesOnly(90);
         uint256 gasBefore = gasleft();
-        bullaFactoring.calculateCapitalAccount();
+        _capitalAccount();
         uint256 gasUsed = gasBefore - gasleft();
         console.log("calculateCapitalAccount() with 90 invoices used:", gasUsed, "gas");
     }
@@ -255,39 +255,39 @@ contract TestGetInvoiceDetailsGasCost is CommonSetup {
     // totalAssets() tests
     function testTotalAssetsZeroInvoices() public {
         _setupInvoicesOnly(0);
-        bullaFactoring.totalAssets();
+        _totalAssets();
     }
 
     function testTotalAssetsOneInvoice() public {
         _setupInvoicesOnly(1);
-        bullaFactoring.totalAssets();
+        _totalAssets();
     }
 
     function testTotalAssetsFifteenInvoices() public {
         _setupInvoicesOnly(15);
-        bullaFactoring.totalAssets();
+        _totalAssets();
     }
 
     function testTotalAssetsThirtyInvoices() public {
         _setupInvoicesOnly(30);
-        bullaFactoring.totalAssets();
+        _totalAssets();
     }
 
     function testTotalAssetsSixtyInvoices() public {
         _setupInvoicesOnly(60);
-        bullaFactoring.totalAssets();
+        _totalAssets();
     }
 
     function testTotalAssetsNinetyInvoices() public {
         _setupInvoicesOnly(90);
-        bullaFactoring.totalAssets();
+        _totalAssets();
     }
 
     function testTotalAssets125Invoices() public {
         _setupInvoicesOnly(125);
         console.log("Testing totalAssets() with 125 invoices");
         uint256 gasBefore = gasleft();
-        bullaFactoring.totalAssets();
+        _totalAssets();
         uint256 gasUsed = gasBefore - gasleft();
         console.log("totalAssets() with 125 invoices used:", gasUsed, "gas");
     }
@@ -296,7 +296,7 @@ contract TestGetInvoiceDetailsGasCost is CommonSetup {
         _setupInvoicesOnly(250);
         console.log("Testing totalAssets() with 250 invoices");
         uint256 gasBefore = gasleft();
-        bullaFactoring.totalAssets();
+        _totalAssets();
         uint256 gasUsed = gasBefore - gasleft();
         console.log("totalAssets() with 250 invoices used:", gasUsed, "gas");
     }
@@ -304,32 +304,32 @@ contract TestGetInvoiceDetailsGasCost is CommonSetup {
     // maxRedeem() tests
     function testMaxRedeemZeroInvoices() public {
         _setupInvoicesOnly(0);
-        bullaFactoring.maxRedeem(alice);
+        _maxRedeem(alice);
     }
 
     function testMaxRedeemOneInvoice() public {
         _setupInvoicesOnly(1);
-        bullaFactoring.maxRedeem(alice);
+        _maxRedeem(alice);
     }
 
     function testMaxRedeemFifteenInvoices() public {
         _setupInvoicesOnly(15);
-        bullaFactoring.maxRedeem(alice);
+        _maxRedeem(alice);
     }
 
     function testMaxRedeemThirtyInvoices() public {
         _setupInvoicesOnly(30);
-        bullaFactoring.maxRedeem(alice);
+        _maxRedeem(alice);
     }
 
     function testMaxRedeemSixtyInvoices() public {
         _setupInvoicesOnly(60);
-        bullaFactoring.maxRedeem(alice);
+        _maxRedeem(alice);
     }
 
     function testMaxRedeemNinetyInvoices() public {
         _setupInvoicesOnly(90);
-        bullaFactoring.maxRedeem(alice);
+        _maxRedeem(alice);
     }
 
     // ========================================
@@ -340,7 +340,7 @@ contract TestGetInvoiceDetailsGasCost is CommonSetup {
         // Setup invoices
         uint256 depositAmount = numInvoices > 0 ? numInvoices * 200000 : 1000000;
         vm.startPrank(alice);
-        bullaFactoring.deposit(depositAmount, alice);
+        _deposit(depositAmount, alice);
         vm.stopPrank();
 
         invoiceIds = new uint256[](numInvoices);
@@ -357,7 +357,7 @@ contract TestGetInvoiceDetailsGasCost is CommonSetup {
                 vm.stopPrank();
                 
                 vm.startPrank(bob);
-                bullaClaim.approve(address(bullaFactoring), invoiceId);
+                bullaClaim.approve(_creditModuleAddress(), invoiceId);
                 _fundInvoice(invoiceId, upfrontBps, address(0));
             }
             vm.stopPrank();
@@ -461,7 +461,7 @@ contract TestGetInvoiceDetailsGasCost is CommonSetup {
         // Warp 60 days for all invoices to normalize timing
         vm.warp(block.timestamp + 60 days);
 
-        IInvoiceProviderAdapterV2 invoiceProviderAdapter = bullaFactoring.invoiceProviderAdapter();
+        IInvoiceProviderAdapterV2 invoiceProviderAdapter = _invoiceProviderAdapter();
 
         // Test 1: BullaClaimV2 gas cost
         uint256 gasBefore1 = gasleft();
@@ -524,7 +524,7 @@ contract TestGetInvoiceDetailsGasCost is CommonSetup {
         
         console.log("Created BullaClaimV2 ID:", claimId);
 
-        bullaFactoring.invoiceProviderAdapter().initializeInvoice(claimId);
+        _invoiceProviderAdapter().initializeInvoice(claimId);
         return claimId;
     }
 
@@ -535,7 +535,7 @@ contract TestGetInvoiceDetailsGasCost is CommonSetup {
         invoiceId = createInvoice(bob, alice, 100000, dueBy, 0, 0);
         vm.stopPrank();
 
-        bullaFactoring.invoiceProviderAdapter().initializeInvoice(invoiceId);
+        _invoiceProviderAdapter().initializeInvoice(invoiceId);
         
         console.log("Created BullaInvoice (no late fee) ID:", invoiceId);
         return invoiceId;
@@ -548,7 +548,7 @@ contract TestGetInvoiceDetailsGasCost is CommonSetup {
         invoiceId = createInvoice(bob, alice, 100000, dueBy, 1000, 12);
         vm.stopPrank();
 
-        bullaFactoring.invoiceProviderAdapter().initializeInvoice(invoiceId);
+        _invoiceProviderAdapter().initializeInvoice(invoiceId);
         
         console.log("Created BullaInvoice (with late fee) ID:", invoiceId);
         return invoiceId;
@@ -580,7 +580,7 @@ contract TestGetInvoiceDetailsGasCost is CommonSetup {
         uint256 totalGas2 = 0;
         for (uint256 i = 0; i < iterations; i++) {
             uint256 gasBefore = gasleft();
-            bullaFactoring.invoiceProviderAdapter().getInvoiceDetails(invoiceNoLateFeeId);
+            _invoiceProviderAdapter().getInvoiceDetails(invoiceNoLateFeeId);
             totalGas2 += gasBefore - gasleft();
         }
         uint256 avgGas2 = totalGas2 / iterations;
@@ -589,7 +589,7 @@ contract TestGetInvoiceDetailsGasCost is CommonSetup {
         uint256 totalGas3 = 0;
         for (uint256 i = 0; i < iterations; i++) {
             uint256 gasBefore = gasleft();
-            bullaFactoring.invoiceProviderAdapter().getInvoiceDetails(invoiceWithLateFeeId);
+            _invoiceProviderAdapter().getInvoiceDetails(invoiceWithLateFeeId);
             totalGas3 += gasBefore - gasleft();
         }
         uint256 avgGas3 = totalGas3 / iterations;
@@ -632,14 +632,14 @@ contract TestGetInvoiceDetailsGasCost is CommonSetup {
 
         // Test 3: Adapter wrapper cost for no late fee
         uint256 gasBefore3 = gasleft();
-        bullaFactoring.invoiceProviderAdapter().getInvoiceDetails(invoiceNoLateFeeId);
+        _invoiceProviderAdapter().getInvoiceDetails(invoiceNoLateFeeId);
         uint256 gasUsed3 = gasBefore3 - gasleft();
         uint256 adapterOverhead1 = gasUsed3 - gasUsed1;
         console.log("Adapter overhead (no late fee):              ", adapterOverhead1, "gas");
 
         // Test 4: Adapter wrapper cost for with late fee
         uint256 gasBefore4 = gasleft();
-        bullaFactoring.invoiceProviderAdapter().getInvoiceDetails(invoiceWithLateFeeId);
+        _invoiceProviderAdapter().getInvoiceDetails(invoiceWithLateFeeId);
         uint256 gasUsed4 = gasBefore4 - gasleft();
         uint256 adapterOverhead2 = gasUsed4 - gasUsed2;
         console.log("Adapter overhead (with late fee):            ", adapterOverhead2, "gas");
@@ -680,14 +680,14 @@ contract TestGetInvoiceDetailsGasCost is CommonSetup {
         // Measure no late fee
         for (uint256 i = 0; i < iterations; i++) {
             uint256 gasBefore = gasleft();
-            bullaFactoring.invoiceProviderAdapter().getInvoiceDetails(invoiceNoLateFeeId);
+            _invoiceProviderAdapter().getInvoiceDetails(invoiceNoLateFeeId);
             totalGasNoLateFee += gasBefore - gasleft();
         }
 
         // Measure with late fee
         for (uint256 i = 0; i < iterations; i++) {
             uint256 gasBefore = gasleft();
-            bullaFactoring.invoiceProviderAdapter().getInvoiceDetails(invoiceWithLateFeeId);
+            _invoiceProviderAdapter().getInvoiceDetails(invoiceWithLateFeeId);
             totalGasWithLateFee += gasBefore - gasleft();
         }
 
@@ -722,7 +722,7 @@ contract TestGetInvoiceDetailsGasCost is CommonSetup {
         // Warp 60 days
         vm.warp(block.timestamp + 60 days);
 
-        IInvoiceProviderAdapterV2 adapter = bullaFactoring.invoiceProviderAdapter();
+        IInvoiceProviderAdapterV2 adapter = _invoiceProviderAdapter();
 
         console.log("=== FIRST CALLS (Cache Miss) ===");
         
@@ -777,7 +777,7 @@ contract TestGetInvoiceDetailsGasCost is CommonSetup {
         // Warp 60 days
         vm.warp(block.timestamp + 60 days);
 
-        IInvoiceProviderAdapterV2 adapter = bullaFactoring.invoiceProviderAdapter();
+        IInvoiceProviderAdapterV2 adapter = _invoiceProviderAdapter();
 
         console.log("=== NO LATE FEE INVOICE BREAKDOWN ===");
         _measureAdapterSteps(invoiceNoLateFeeId, adapter);
@@ -864,7 +864,7 @@ contract TestGetInvoiceDetailsGasCost is CommonSetup {
         // Setup liquidity
         uint256 depositAmount = numInvoices > 0 ? numInvoices * 200000 : 1000000;
         vm.startPrank(alice);
-        bullaFactoring.deposit(depositAmount, alice);
+        _deposit(depositAmount, alice);
         vm.stopPrank();
 
         invoiceIds = new uint256[](numInvoices);
@@ -882,7 +882,7 @@ contract TestGetInvoiceDetailsGasCost is CommonSetup {
                 vm.stopPrank();
                 
                 vm.startPrank(bob);
-                IERC721(address(bullaInvoice)).approve(address(bullaFactoring), invoiceId);
+                IERC721(address(bullaInvoice)).approve(_creditModuleAddress(), invoiceId);
                 _fundInvoice(invoiceId, upfrontBps, address(0));
             }
             vm.stopPrank();

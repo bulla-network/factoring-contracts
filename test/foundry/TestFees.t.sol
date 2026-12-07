@@ -27,7 +27,7 @@ contract TestFees is CommonSetup {
     function testWithdrawFees() public {
         uint256 initialDeposit = 1 ether;
         vm.startPrank(alice);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         // Simulate funding an invoice to generate fees
@@ -39,7 +39,7 @@ contract TestFees is CommonSetup {
         _approveInvoice(invoiceId, interestApr, spreadBps, upfrontBps, 0);
         vm.stopPrank();
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId);
         _fundInvoice(invoiceId, upfrontBps, address(0));
         vm.stopPrank();
 
@@ -57,12 +57,12 @@ contract TestFees is CommonSetup {
 
         // Withdraw admin fees
         vm.startPrank(address(this)); 
-        bullaFactoring.withdrawAdminFeesAndSpreadGains();
+        _withdrawAdminFeesAndSpreadGains();
         vm.stopPrank();
 
         // Withdraw protocol fees
         vm.startPrank(bullaDao);
-        bullaFactoring.withdrawProtocolFees();
+        _withdrawProtocolFees();
         vm.stopPrank();
 
         // Check final balances
@@ -80,7 +80,7 @@ contract TestFees is CommonSetup {
 
         uint256 initialDeposit = 9000000;
         vm.startPrank(alice);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         vm.startPrank(bob);
@@ -90,14 +90,14 @@ contract TestFees is CommonSetup {
         _approveInvoice(invoiceId01, interestApr, spreadBps, upfrontBps, 0);
         vm.stopPrank();
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId01);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId01);
         _fundInvoice(invoiceId01, upfrontBps, address(0));
         vm.stopPrank();
 
         vm.startPrank(bob);
         uint invoiceId02Amount = 90000;
         uint256 invoiceId02 = createClaim(bob, alice, invoiceId02Amount, dueBy);
-        bullaClaim.approve(address(bullaFactoring), invoiceId02);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId02);
         vm.startPrank(underwriter);
         _approveInvoice(invoiceId02, interestApr, spreadBps, upfrontBps, 0);
         vm.stopPrank();
@@ -116,19 +116,19 @@ contract TestFees is CommonSetup {
         bullaClaim.payClaim(invoiceId02, invoiceId02Amount);
         vm.stopPrank();
 
-        uint capitalAccountBefore = bullaFactoring.calculateCapitalAccount();
+        uint capitalAccountBefore = _capitalAccount();
 
         // Withdraw admin fees
         vm.startPrank(address(this)); 
-        bullaFactoring.withdrawAdminFeesAndSpreadGains();
+        _withdrawAdminFeesAndSpreadGains();
         vm.stopPrank();
 
         // Withdraw protocol fees
         vm.startPrank(bullaDao);
-        bullaFactoring.withdrawProtocolFees();
+        _withdrawProtocolFees();
         vm.stopPrank();
 
-        uint capitalAccountAfter = bullaFactoring.calculateCapitalAccount();
+        uint capitalAccountAfter = _capitalAccount();
 
         assertEq(capitalAccountAfter, capitalAccountBefore, "Capital Account should remain unchanged");
     }
@@ -136,7 +136,7 @@ contract TestFees is CommonSetup {
     function testPoolFeesRemainSameRegardlessOfUpfrontBps() public {
         uint256 initialDeposit = 1000000000000000; // 1,000,000 USDC
         vm.startPrank(alice);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         uint256 invoiceAmount = 100000000000; // 100,000 USDC
@@ -150,8 +150,8 @@ contract TestFees is CommonSetup {
         vm.stopPrank();
 
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId1);
-        (, uint256 adminFee1, uint256 targetInterest1, uint256 targetSpread1, uint256 targetProtocolFee1, uint256 targetInsurancePremium1, ) = bullaFactoring.calculateTargetFees(invoiceId1, 10000);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId1);
+        (, uint256 adminFee1, uint256 targetInterest1, uint256 targetSpread1, uint256 targetProtocolFee1, uint256 targetInsurancePremium1, ) = _calculateTargetFees(invoiceId1, 10000);
         _fundInvoice(invoiceId1, 10000, address(0));
         vm.stopPrank();
 
@@ -163,12 +163,12 @@ contract TestFees is CommonSetup {
         vm.stopPrank();
 
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId2);
-        (, uint256 adminFee2, uint256 targetInterest2, uint256 targetSpread2, uint256 targetProtocolFee2, uint256 targetInsurancePremium2, ) = bullaFactoring.calculateTargetFees(invoiceId2, 5000);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId2);
+        (, uint256 adminFee2, uint256 targetInterest2, uint256 targetSpread2, uint256 targetProtocolFee2, uint256 targetInsurancePremium2, ) = _calculateTargetFees(invoiceId2, 5000);
         _fundInvoice(invoiceId2, 5000, address(0));
         vm.stopPrank();
 
-        uint capitalAccountBefore = bullaFactoring.calculateCapitalAccount();
+        uint capitalAccountBefore = _capitalAccount();
 
         // Assert that target interest and protocol fees are the same for both invoices
         assertEq(targetInterest1, targetInterest2, "Target interest should be the same regardless of upfront percentage");
@@ -185,8 +185,8 @@ contract TestFees is CommonSetup {
         bullaClaim.payClaim(invoiceId2, invoiceAmount);
         vm.stopPrank();
 
-        uint256 availableAssetsAfter = bullaFactoring.totalAssets();
-        uint256 totalAssetsAfter = asset.balanceOf(address(bullaFactoring));
+        uint256 availableAssetsAfter = _totalAssets();
+        uint256 totalAssetsAfter = _poolAssetBalance();
 
         // Calculate realized fees
         uint realizedFees = totalAssetsAfter - availableAssetsAfter;
@@ -196,7 +196,7 @@ contract TestFees is CommonSetup {
         // totalAssets(), so both must be included in expected realized-fee total for each invoice.
         uint256 expectedFees = (adminFee1 + targetInterest1 + targetSpread1 + targetProtocolFee1 + targetInsurancePremium1) + (adminFee2 + targetInterest2 + targetSpread2 + targetProtocolFee2 + targetInsurancePremium2);
 
-        uint gainLoss = bullaFactoring.calculateCapitalAccount() - capitalAccountBefore;
+        uint gainLoss = _capitalAccount() - capitalAccountBefore;
         // Assert that realized fees match expected fees
         assertEq(realizedFees + gainLoss, expectedFees, "Realized fees + realized gains should match expected fees for both invoices");
     }
@@ -204,7 +204,7 @@ contract TestFees is CommonSetup {
     function testAdminFeeAccruesOvertime() public {
         uint256 initialDeposit = 1000000000000000; // 1,000,000 USDC
         vm.startPrank(alice);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         uint256 invoiceAmount = 100000000000; // 100,000 USDC
@@ -219,8 +219,8 @@ contract TestFees is CommonSetup {
         vm.stopPrank();
 
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId1);
-        (, uint256 targetAdminFee1, , , , , ) = bullaFactoring.calculateTargetFees(invoiceId1, upfrontBps);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId1);
+        (, uint256 targetAdminFee1, , , , , ) = _calculateTargetFees(invoiceId1, upfrontBps);
         _fundInvoice(invoiceId1, upfrontBps, address(0));
         vm.stopPrank();
 
@@ -229,7 +229,7 @@ contract TestFees is CommonSetup {
         vm.warp(dueDate - 14 days);
         vm.startPrank(alice);
         asset.approve(address(bullaClaim), 1000 ether);
-        (,,,uint trueAdminFee1) = bullaFactoring.calculateKickbackAmount(invoiceId1);
+        (,,,uint trueAdminFee1) = _calculateKickbackAmount(invoiceId1);
         vm.stopPrank();
 
         vm.warp(dueDate);
@@ -242,8 +242,8 @@ contract TestFees is CommonSetup {
         vm.stopPrank();
 
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId2);
-        (, uint256 targetAdminFee2, , , , , ) = bullaFactoring.calculateTargetFees(invoiceId2, upfrontBps);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId2);
+        (, uint256 targetAdminFee2, , , , , ) = _calculateTargetFees(invoiceId2, upfrontBps);
         _fundInvoice(invoiceId2, upfrontBps, address(0));
         vm.stopPrank();
 
@@ -251,7 +251,7 @@ contract TestFees is CommonSetup {
 
         vm.startPrank(alice);
         asset.approve(address(bullaClaim), 1000 ether);
-        (,,,uint trueAdminFee2) = bullaFactoring.calculateKickbackAmount(invoiceId1);
+        (,,,uint trueAdminFee2) = _calculateKickbackAmount(invoiceId1);
 
         assertGt(trueAdminFee2, trueAdminFee1, "Admin fee should increase overtime");
     }
@@ -259,7 +259,7 @@ contract TestFees is CommonSetup {
     function testSetBullaDao() public {
         uint256 initialDeposit = 1 ether;
         vm.startPrank(alice);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         // Simulate funding an invoice to generate fees
@@ -271,7 +271,7 @@ contract TestFees is CommonSetup {
         _approveInvoice(invoiceId, interestApr, spreadBps, upfrontBps, 0);
         vm.stopPrank();
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId);
         _fundInvoice(invoiceId, upfrontBps, address(0));
         vm.stopPrank();
 
@@ -290,12 +290,12 @@ contract TestFees is CommonSetup {
         vm.startPrank(bullaDao);
         vm.expectEmit(true, true, true, true);
         emit BullaDaoAddressChanged(bullaDao, alice);
-        bullaFactoring.setBullaDaoAddress(alice);
+        _setBullaDaoAddress(alice);
         vm.stopPrank();
 
         // Withdraw protocol fees
         vm.startPrank(alice);
-        bullaFactoring.withdrawProtocolFees();
+        _withdrawProtocolFees();
         vm.stopPrank();
 
         // Check final balances
@@ -308,14 +308,14 @@ contract TestFees is CommonSetup {
     function testSetProtocolFees() public {
         uint256 initialDeposit = 1 ether;
         vm.startPrank(alice);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         // Set protocol fee to 0
         vm.startPrank(address(this)); 
         vm.expectEmit(true, true, true, true);
         emit ProtocolFeeBpsChanged(protocolFeeBps, 0);
-        bullaFactoring.setProtocolFeeBps(0);
+        _setProtocolFeeBps(0);
         vm.stopPrank();
 
         // Simulate funding an invoice to generate fees
@@ -327,7 +327,7 @@ contract TestFees is CommonSetup {
         _approveInvoice(invoiceId, interestApr, spreadBps, upfrontBps, 0);
         vm.stopPrank();
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId);
         _fundInvoice(invoiceId, upfrontBps, address(0));
         vm.stopPrank();
 
@@ -342,7 +342,7 @@ contract TestFees is CommonSetup {
         // Withdraw protocol fees
         vm.startPrank(bullaDao);
         vm.expectRevert(abi.encodeWithSignature("NoFeesToWithdraw()"));
-        bullaFactoring.withdrawProtocolFees();
+        _withdrawProtocolFees();
         vm.stopPrank();
 
     }
@@ -350,15 +350,15 @@ contract TestFees is CommonSetup {
     function testSetAdminFees() public {
         uint256 initialDeposit = 1 ether;
         vm.startPrank(alice);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         // Set admin fee to 0
         vm.startPrank(address(this)); 
-        uint16 oldAdminFeeBps = bullaFactoring.adminFeeBps();
+        uint16 oldAdminFeeBps = _adminFeeBps();
         vm.expectEmit(true, true, true, true);
         emit AdminFeeBpsChanged(oldAdminFeeBps, 0);
-        bullaFactoring.setAdminFeeBps(0);
+        _setAdminFeeBps(0);
         vm.stopPrank();
 
         // Simulate funding an invoice to generate fees
@@ -371,7 +371,7 @@ contract TestFees is CommonSetup {
         _approveInvoice(invoiceId, interestApr, zeroSpreadBps, upfrontBps, 0);
         vm.stopPrank();
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId);
         _fundInvoice(invoiceId, upfrontBps, address(0));
         vm.stopPrank();
 
@@ -386,24 +386,24 @@ contract TestFees is CommonSetup {
         // Withdraw admin fees but aren't none since fee = 0
         vm.startPrank(address(this));
         vm.expectRevert(abi.encodeWithSignature("NoFeesToWithdraw()"));
-        bullaFactoring.withdrawAdminFeesAndSpreadGains();
+        _withdrawAdminFeesAndSpreadGains();
         vm.stopPrank();
     }
 
     function testSetTargetYield() public {
         uint256 initialDeposit = 1 ether;
         vm.startPrank(alice);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         // Set target yield to 0
         vm.startPrank(address(this)); 
         vm.expectEmit(true, true, true, true);
         emit TargetYieldChanged(0);
-        bullaFactoring.setTargetYield(0);
+        _setTargetYield(0);
         vm.stopPrank();
 
-        uint pricePerShareBefore = bullaFactoring.pricePerShare();
+        uint pricePerShareBefore = _pricePerShare();
 
         // Simulate funding an invoice
         vm.startPrank(bob);
@@ -411,10 +411,10 @@ contract TestFees is CommonSetup {
         uint256 invoiceId = createClaim(bob, alice, invoiceAmount, dueBy);
         vm.stopPrank();
         vm.startPrank(underwriter);
-        _approveInvoice(invoiceId, bullaFactoring.targetYieldBps(), spreadBps, upfrontBps, 0);
+        _approveInvoice(invoiceId, _targetYieldBps(), spreadBps, upfrontBps, 0);
         vm.stopPrank();
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId);
         _fundInvoice(invoiceId, upfrontBps, address(0));
         vm.stopPrank();
 
@@ -426,18 +426,18 @@ contract TestFees is CommonSetup {
 
         
 
-        uint pricePerShareAfter = bullaFactoring.pricePerShare();
+        uint pricePerShareAfter = _pricePerShare();
 
         assertEq(pricePerShareAfter, pricePerShareBefore, "Price per share should be the same if pnl = 0");
 
-        assertEq(bullaFactoring.balanceOf(alice), bullaFactoring.maxRedeem(), "Alice balance should be equal to maxRedeem");
+        assertEq(_shareToken().balanceOf(alice), _maxRedeem(), "Alice balance should be equal to maxRedeem");
 
-        uint amountToRedeem = bullaFactoring.maxRedeem();
+        uint amountToRedeem = _maxRedeem();
 
         // Alice redeems all her shares
         vm.prank(alice);
-        bullaFactoring.redeem(amountToRedeem, alice, alice);
-        assertEq(bullaFactoring.balanceOf(alice), 0, "Alice should have no balance left");
+        _redeem(amountToRedeem, alice, alice);
+        assertEq(_shareToken().balanceOf(alice), 0, "Alice should have no balance left");
         vm.stopPrank();
 
     }

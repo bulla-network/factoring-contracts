@@ -59,7 +59,7 @@ contract TestGasProfiler is CommonSetup {
         // Setup
         uint256 depositAmount = numInvoices * 200000;
         vm.startPrank(alice);
-        bullaFactoring.deposit(depositAmount, alice);
+        _deposit(depositAmount, alice);
         vm.stopPrank();
 
         uint256[] memory invoiceIds = new uint256[](numInvoices);
@@ -73,7 +73,7 @@ contract TestGasProfiler is CommonSetup {
             vm.stopPrank();
             
             vm.startPrank(bob);
-            bullaClaim.approve(address(bullaFactoring), invoiceIds[i]);
+            bullaClaim.approve(_creditModuleAddress(), invoiceIds[i]);
             _fundInvoice(invoiceIds[i], upfrontBps, address(0));
         }
         vm.stopPrank();
@@ -110,7 +110,7 @@ contract TestGasProfiler is CommonSetup {
         uint256 gasBefore = gasleft();
         uint256 callsBefore = _getInvoiceDetailsCallCount;
         
-        (uint256[] memory impairedIds, ) = bullaFactoring.viewPoolStatus(0, 25000);
+        (uint256[] memory impairedIds, ) = _viewPoolStatus(0, 25000);
         
         uint256 gasUsed = gasBefore - gasleft();
         uint256 callsUsed = _getInvoiceDetailsCallCount - callsBefore;
@@ -159,19 +159,19 @@ contract TestGasProfiler is CommonSetup {
         
         // Profile totalAssets
         uint256 gasBefore = gasleft();
-        bullaFactoring.totalAssets();
+        _totalAssets();
         uint256 totalAssetsGas = gasBefore - gasleft();
         console.log("totalAssets(): %s gas", totalAssetsGas);
         
         // Profile maxRedeem
         gasBefore = gasleft();
-        bullaFactoring.maxRedeem(alice);
+        _maxRedeem(alice);
         uint256 maxRedeemGas = gasBefore - gasleft();
         console.log("maxRedeem(): %s gas", maxRedeemGas);
         
         // Profile processRedemptionQueue
         gasBefore = gasleft();
-        bullaFactoring.processRedemptionQueue();
+        _processRedemptionQueue();
         uint256 processQueueGas = gasBefore - gasleft();
         console.log("processRedemptionQueue(): %s gas", processQueueGas);
         
@@ -191,12 +191,12 @@ contract TestGasProfiler is CommonSetup {
         
         // Test viewPoolStatus calls
         uint256 callsBefore = _getInvoiceDetailsCallCount;
-        bullaFactoring.viewPoolStatus(0, 25000);
+        _viewPoolStatus(0, 25000);
         uint256 viewPoolCalls = _getInvoiceDetailsCallCount - callsBefore;
         
         // Test totalAssets calls
         callsBefore = _getInvoiceDetailsCallCount;
-        bullaFactoring.totalAssets();
+        _totalAssets();
         uint256 totalAssetsCalls = _getInvoiceDetailsCallCount - callsBefore;
         
         console.log("External call distribution:");
@@ -205,7 +205,7 @@ contract TestGasProfiler is CommonSetup {
         
         // Calculate theoretical scaling - get number of active invoices
         // Active invoices are now always unpaid; viewPoolStatus only returns impaired invoices
-        (uint256[] memory impairedInvoices, ) = bullaFactoring.viewPoolStatus(0, 25000);
+        (uint256[] memory impairedInvoices, ) = _viewPoolStatus(0, 25000);
         uint256 numActiveInvoices = impairedInvoices.length + 15; // Rough estimate including unpaid
         
         console.log("");
@@ -265,8 +265,8 @@ contract TestGasProfiler is CommonSetup {
         
         uint256 depositAmount = numInvoices * 200000;
         vm.startPrank(alice);
-        if (bullaFactoring.balanceOf(alice) < depositAmount) {
-            bullaFactoring.deposit(depositAmount, alice);
+        if (_shareToken().balanceOf(alice) < depositAmount) {
+            _deposit(depositAmount, alice);
         }
         vm.stopPrank();
 
@@ -281,7 +281,7 @@ contract TestGasProfiler is CommonSetup {
             vm.stopPrank();
             
             vm.startPrank(bob);
-            bullaClaim.approve(address(bullaFactoring), invoiceIds[i]);
+            bullaClaim.approve(_creditModuleAddress(), invoiceIds[i]);
             _fundInvoice(invoiceIds[i], upfrontBps, address(0));
         }
         vm.stopPrank();
@@ -303,11 +303,11 @@ contract TestGasProfiler is CommonSetup {
         uint256 gasBefore = gasleft();
         
         if (nameHash == keccak256("viewPoolStatus")) {
-            bullaFactoring.viewPoolStatus(0, 25000);
+            _viewPoolStatus(0, 25000);
         } else if (nameHash == keccak256("totalAssets")) {
-            bullaFactoring.totalAssets();
+            _totalAssets();
         } else if (nameHash == keccak256("processRedemptionQueue")) {
-            bullaFactoring.processRedemptionQueue();
+            _processRedemptionQueue();
         }
         
         return gasBefore - gasleft();
