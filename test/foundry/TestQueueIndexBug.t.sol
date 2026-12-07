@@ -2,8 +2,8 @@
 pragma solidity ^0.8.20;
 
 import "./CommonSetup.t.sol";
-import {IRedemptionQueue} from "../../contracts/interfaces/IRedemptionQueue.sol";
-import {RedemptionQueue} from "../../contracts/RedemptionQueue.sol";
+import {IRedemptionQueue} from "test/reference/v2_2/interfaces/IRedemptionQueue.sol";
+import {RedemptionQueue} from "test/reference/v2_2/RedemptionQueue.sol";
 
 /**
  * @title TestQueueIndexBug

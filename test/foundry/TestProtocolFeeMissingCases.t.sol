@@ -4,7 +4,6 @@ pragma solidity ^0.8.20;
 import 'forge-std/Test.sol';
 import { MockUSDC } from 'contracts/mocks/MockUSDC.sol';
 import "@bulla-network/contracts/contracts/interfaces/IBullaClaim.sol";
-import "contracts/interfaces/IBullaFactoring.sol";
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 import { CommonSetup } from './CommonSetup.t.sol';
 import {PoolTypes} from "./helpers/PoolTypes.sol";

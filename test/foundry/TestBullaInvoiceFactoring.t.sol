@@ -9,7 +9,8 @@ import {InterestComputationState} from "bulla-contracts-v2/src/libraries/Compoun
 import {ClaimBinding, CreateClaimApprovalType} from "bulla-contracts-v2/src/types/Types.sol";
 import {EIP712Helper} from './utils/EIP712Helper.sol';
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
-import "contracts/interfaces/IBullaFactoring.sol";
+import {IInvoiceProviderAdapterV2} from "contracts/interfaces/IInvoiceProviderAdapter.sol";
+import {IERC721} from "@openzeppelin/contracts/token/ERC721/IERC721.sol";
 import {PoolTypes} from "./helpers/PoolTypes.sol";
 
 contract TestBullaInvoiceFactoring is CommonSetup {

@@ -2,6 +2,7 @@
 pragma solidity ^0.8.30;
 
 import "./CommonSetup.t.sol";
+import {IRedemptionQueue} from "test/reference/v2_2/interfaces/IRedemptionQueue.sol";
 import "forge-std/console.sol";
 
 contract TestActivePaidInvoicesCheck is CommonSetup {

@@ -2,8 +2,8 @@
 pragma solidity ^0.8.20;
 
 import "forge-std/Test.sol";
-import "../../contracts/RedemptionQueue.sol";
-import "../../contracts/interfaces/IRedemptionQueue.sol";
+import "test/reference/v2_2/RedemptionQueue.sol";
+import "test/reference/v2_2/interfaces/IRedemptionQueue.sol";
 
 contract RedemptionQueueTest is Test {
     RedemptionQueue public redemptionQueue;

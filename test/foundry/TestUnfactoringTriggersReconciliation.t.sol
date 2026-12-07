@@ -3,7 +3,6 @@ pragma solidity ^0.8.20;
 
 import 'forge-std/Test.sol';
 import { CommonSetup } from './CommonSetup.t.sol';
-import "contracts/interfaces/IBullaFactoring.sol";
 import {CreateClaimParams, ClaimBinding} from "bulla-contracts-v2/src/types/Types.sol";
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 import "@openzeppelin/contracts/token/ERC721/IERC721.sol";

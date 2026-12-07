@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 pragma solidity ^0.8.20;
 
-import "contracts/interfaces/IBullaFactoring.sol";
+import "test/reference/v2_2/interfaces/IBullaFactoring.sol";
 
 contract ApproveInvoiceBuilder {
     uint256 _invoiceId;
