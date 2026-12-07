@@ -2,8 +2,8 @@
 pragma solidity ^0.8.20;
 
 import "./CommonSetup.t.sol";
-import {BullaFactoringV2_2} from "../../contracts/BullaFactoring.sol";
-import {IBullaFactoringV2_2} from "../../contracts/interfaces/IBullaFactoring.sol";
+import {BullaFactoringV2_2} from "test/reference/v2_2/BullaFactoring.sol";
+import {IBullaFactoringV2_2} from "test/reference/v2_2/interfaces/IBullaFactoring.sol";
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 
 contract TestInsurance is CommonSetup {
@@ -22,8 +22,8 @@ contract TestInsurance is CommonSetup {
     function testConstructorRevertsInsuranceFeeBpsOver10000() public {
         vm.expectRevert();
         new BullaFactoringV2_2(
-            asset, invoiceAdapterBulla, underwriter,
-            depositPermissions, redeemPermissions, factoringPermissions,
+            asset, _v2(invoiceAdapterBulla), underwriter,
+            _v2(depositPermissions), _v2(redeemPermissions), _v2(factoringPermissions),
             bullaDao, protocolFeeBps, adminFeeBps, poolName, targetYield,
             poolTokenName, poolTokenSymbol,
             insurerAddr, uint16(10001), uint16(500), uint16(5000)
@@ -33,8 +33,8 @@ contract TestInsurance is CommonSetup {
     function testConstructorRevertsImpairmentGrossGainBpsOver10000() public {
         vm.expectRevert();
         new BullaFactoringV2_2(
-            asset, invoiceAdapterBulla, underwriter,
-            depositPermissions, redeemPermissions, factoringPermissions,
+            asset, _v2(invoiceAdapterBulla), underwriter,
+            _v2(depositPermissions), _v2(redeemPermissions), _v2(factoringPermissions),
             bullaDao, protocolFeeBps, adminFeeBps, poolName, targetYield,
             poolTokenName, poolTokenSymbol,
             insurerAddr, uint16(100), uint16(10001), uint16(5000)
@@ -44,8 +44,8 @@ contract TestInsurance is CommonSetup {
     function testConstructorRevertsRecoveryProfitRatioBpsOver10000() public {
         vm.expectRevert();
         new BullaFactoringV2_2(
-            asset, invoiceAdapterBulla, underwriter,
-            depositPermissions, redeemPermissions, factoringPermissions,
+            asset, _v2(invoiceAdapterBulla), underwriter,
+            _v2(depositPermissions), _v2(redeemPermissions), _v2(factoringPermissions),
             bullaDao, protocolFeeBps, adminFeeBps, poolName, targetYield,
             poolTokenName, poolTokenSymbol,
             insurerAddr, uint16(100), uint16(500), uint16(10001)
@@ -55,8 +55,8 @@ contract TestInsurance is CommonSetup {
     function testConstructorRevertsImpairmentGrossGainBpsZero() public {
         vm.expectRevert();
         new BullaFactoringV2_2(
-            asset, invoiceAdapterBulla, underwriter,
-            depositPermissions, redeemPermissions, factoringPermissions,
+            asset, _v2(invoiceAdapterBulla), underwriter,
+            _v2(depositPermissions), _v2(redeemPermissions), _v2(factoringPermissions),
             bullaDao, protocolFeeBps, adminFeeBps, poolName, targetYield,
             poolTokenName, poolTokenSymbol,
             insurerAddr, uint16(100), uint16(0), uint16(5000)
@@ -598,8 +598,8 @@ contract TestInsurance is CommonSetup {
 
         // Create pool with 0% insurance fee to compare
         BullaFactoringV2_2 noInsurancePool = new BullaFactoringV2_2(
-            asset, invoiceAdapterBulla, underwriter,
-            depositPermissions, redeemPermissions, factoringPermissions,
+            asset, _v2(invoiceAdapterBulla), underwriter,
+            _v2(depositPermissions), _v2(redeemPermissions), _v2(factoringPermissions),
             bullaDao, protocolFeeBps, adminFeeBps, poolName, targetYield,
             poolTokenName, poolTokenSymbol,
             insurerAddr, uint16(0), uint16(500), uint16(5000)

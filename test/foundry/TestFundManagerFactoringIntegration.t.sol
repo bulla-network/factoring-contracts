@@ -5,7 +5,6 @@ import 'forge-std/Test.sol';
 import { BullaFactoringFundManager, IBullaFactoringFundManager } from 'contracts/FactoringFundManager.sol';
 import { CommonSetup } from './CommonSetup.t.sol';
 import { IERC4626 } from "@openzeppelin/contracts/interfaces/IERC4626.sol";
-import "contracts/interfaces/IBullaFactoring.sol";
 import {PoolTypes} from "./helpers/PoolTypes.sol";
 
 /**
