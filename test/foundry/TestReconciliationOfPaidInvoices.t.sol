@@ -29,7 +29,7 @@ contract TestReconciliationOfPaidInvoices is CommonSetup {
         
         // Setup
         vm.startPrank(alice);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         // Create and fund invoice
@@ -42,7 +42,7 @@ contract TestReconciliationOfPaidInvoices is CommonSetup {
         vm.stopPrank();
 
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId);
         _fundInvoice(invoiceId, upfrontBps, address(0));
         vm.stopPrank();
 
@@ -56,19 +56,19 @@ contract TestReconciliationOfPaidInvoices is CommonSetup {
         // Note: With the new model, active invoices are always unpaid.
         // Once paid, invoices are automatically reconciled and removed from active invoices.
 
-        uint256 pricePerShareBefore = bullaFactoring.pricePerShare();
-        uint256 gainBefore = bullaFactoring.paidInvoicesGain();
+        uint256 pricePerShareBefore = _pricePerShare();
+        uint256 gainBefore = _paidInvoicesGain();
         // Since paidInvoicesGain is now cumulative, we store the current total before reconciliation
 
         // Alice redeems shares
         vm.startPrank(alice);
-        uint256 sharesToRedeem = bullaFactoring.balanceOf(alice) / 2;
-        bullaFactoring.redeem(sharesToRedeem, alice, alice);
+        uint256 sharesToRedeem = _shareToken().balanceOf(alice) / 2;
+        _redeem(sharesToRedeem, alice, alice);
         vm.stopPrank();
 
         // Verify reconciliation occurred
-        uint256 pricePerShareAfter = bullaFactoring.pricePerShare();
-        uint256 gainAfter = bullaFactoring.paidInvoicesGain();
+        uint256 pricePerShareAfter = _pricePerShare();
+        uint256 gainAfter = _paidInvoicesGain();
         // Active invoices are always unpaid now
 
         assertGt(pricePerShareAfter, pricePerShareBefore, "Price per share should increase due to reconciliation");
@@ -82,7 +82,7 @@ contract TestReconciliationOfPaidInvoices is CommonSetup {
         
         // Setup
         vm.startPrank(alice);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         // Create and fund invoice
@@ -95,7 +95,7 @@ contract TestReconciliationOfPaidInvoices is CommonSetup {
         vm.stopPrank();
 
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId);
         _fundInvoice(invoiceId, upfrontBps, address(0));
         vm.stopPrank();
 
@@ -109,19 +109,19 @@ contract TestReconciliationOfPaidInvoices is CommonSetup {
         // Note: With the new model, active invoices are always unpaid.
         // Once paid, invoices are automatically reconciled and removed from active invoices.
 
-        uint256 pricePerShareBefore = bullaFactoring.pricePerShare();
-        uint256 gainBefore = bullaFactoring.paidInvoicesGain();
+        uint256 pricePerShareBefore = _pricePerShare();
+        uint256 gainBefore = _paidInvoicesGain();
         // Since paidInvoicesGain is now cumulative, we store the current total before reconciliation
 
         // Alice redeems shares using regular redeem()
         vm.startPrank(alice);
-        uint256 sharesToRedeem = bullaFactoring.balanceOf(alice) / 3;
-        bullaFactoring.redeem(sharesToRedeem, alice, alice);
+        uint256 sharesToRedeem = _shareToken().balanceOf(alice) / 3;
+        _redeem(sharesToRedeem, alice, alice);
         vm.stopPrank();
 
         // Verify reconciliation occurred
-        uint256 pricePerShareAfter = bullaFactoring.pricePerShare();
-        uint256 gainAfter = bullaFactoring.paidInvoicesGain();
+        uint256 pricePerShareAfter = _pricePerShare();
+        uint256 gainAfter = _paidInvoicesGain();
         // Active invoices are always unpaid now
 
         assertGt(pricePerShareAfter, pricePerShareBefore, "Price per share should increase due to reconciliation");
@@ -135,7 +135,7 @@ contract TestReconciliationOfPaidInvoices is CommonSetup {
         
         // Setup
         vm.startPrank(alice);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         // Create and fund invoice
@@ -148,7 +148,7 @@ contract TestReconciliationOfPaidInvoices is CommonSetup {
         vm.stopPrank();
 
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId);
         _fundInvoice(invoiceId, upfrontBps, address(0));
         vm.stopPrank();
 
@@ -162,20 +162,20 @@ contract TestReconciliationOfPaidInvoices is CommonSetup {
         // Note: With the new model, active invoices are always unpaid.
         // Once paid, invoices are automatically reconciled and removed from active invoices.
 
-        uint256 pricePerShareBefore = bullaFactoring.pricePerShare();
-        uint256 gainBefore = bullaFactoring.paidInvoicesGain();
+        uint256 pricePerShareBefore = _pricePerShare();
+        uint256 gainBefore = _paidInvoicesGain();
         // Since paidInvoicesGain is now cumulative, we store the current total before reconciliation
 
         // Alice withdraws assets using regular withdraw()
         vm.startPrank(alice);
-        uint256 maxWithdraw = bullaFactoring.maxWithdraw(alice);
+        uint256 maxWithdraw = _maxWithdraw(alice);
         uint256 assetsToWithdraw = maxWithdraw / 3;
-        bullaFactoring.withdraw(assetsToWithdraw, alice, alice);
+        _withdraw(assetsToWithdraw, alice, alice);
         vm.stopPrank();
 
         // Verify reconciliation occurred
-        uint256 pricePerShareAfter = bullaFactoring.pricePerShare();
-        uint256 gainAfter = bullaFactoring.paidInvoicesGain();
+        uint256 pricePerShareAfter = _pricePerShare();
+        uint256 gainAfter = _paidInvoicesGain();
         // Active invoices are always unpaid now
 
         assertGt(pricePerShareAfter, pricePerShareBefore, "Price per share should increase due to reconciliation");
@@ -192,21 +192,21 @@ contract TestReconciliationOfPaidInvoices is CommonSetup {
         
         // Setup with no invoices
         vm.startPrank(alice);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         // Record state before
-        uint256 pricePerShareBefore = bullaFactoring.pricePerShare();
-        uint256 totalAssetsBefore = bullaFactoring.totalAssets();
+        uint256 pricePerShareBefore = _pricePerShare();
+        uint256 totalAssetsBefore = _totalAssets();
 
         // Charlie deposits when there are no paid invoices to reconcile
         vm.startPrank(charlie);
-        bullaFactoring.deposit(50000, charlie);
+        _deposit(50000, charlie);
         vm.stopPrank();
 
         // Verify no unintended side effects
-        uint256 pricePerShareAfter = bullaFactoring.pricePerShare();
-        uint256 totalAssetsAfter = bullaFactoring.totalAssets();
+        uint256 pricePerShareAfter = _pricePerShare();
+        uint256 totalAssetsAfter = _totalAssets();
 
         // Price per share should remain stable (or increase only due to deposits)
         assertApproxEqAbs(pricePerShareAfter, pricePerShareBefore, 1000, "Price per share should not change");

@@ -28,8 +28,8 @@ contract TestInvoiceUnfactoring is CommonSetup {
         // Alice deposits into the fund
         uint256 initialDeposit = 1000;
         vm.startPrank(alice);
-        asset.approve(address(bullaFactoring), initialDeposit);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _approveAssetToPool(initialDeposit);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         // Bob creates and funds an invoice
@@ -40,29 +40,29 @@ contract TestInvoiceUnfactoring is CommonSetup {
         _approveInvoice(invoiceId, interestApr, spreadBps, upfrontBps, 0);
         vm.stopPrank();
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId);
         _fundInvoice(invoiceId, upfrontBps, address(0));
         vm.stopPrank();
 
-        uint256 pricePerShareBefore = bullaFactoring.pricePerShare();
+        uint256 pricePerShareBefore = _pricePerShare();
 
         vm.expectEmit(true, false, false, false);
         emit InvoiceUnfactored(invoiceId, bob, 0, 0, 0, 0, false);
 
         // Bob unfactors the invoice
         vm.startPrank(bob);
-        bullaFactoring.unfactorInvoice(invoiceId);
+        _unfactor(invoiceId);
         vm.stopPrank();
 
         // Assert the invoice NFT is transferred back to Bob and that the pool's
         // cash fully backs every outstanding claim (LP equity + earmarked fees).
         assertEq(bullaClaim.ownerOf(invoiceId), bob, "Invoice NFT should be returned to Bob");
-        assertEq(bullaFactoring.pricePerShare(), pricePerShareBefore, "pricePerShare must be unchanged by an immediate unfactor");
-        uint256 claims = bullaFactoring.totalAssets()
-            + bullaFactoring.adminFeeBalance()
-            + bullaFactoring.protocolFeeBalance()
-            + bullaFactoring.insuranceBalance();
-        assertEq(asset.balanceOf(address(bullaFactoring)), claims, "Pool cash must back all outstanding claims after unfactor");
+        assertEq(_pricePerShare(), pricePerShareBefore, "pricePerShare must be unchanged by an immediate unfactor");
+        uint256 claims = _totalAssets()
+            + _adminFeeBalance()
+            + _protocolFeeBalance()
+            + _insuranceBalance();
+        assertEq(_poolAssetBalance(), claims, "Pool cash must back all outstanding claims after unfactor");
     }
 
     function testUnfactorImpairedInvoiceAffectsSharePrice() public {
@@ -71,7 +71,7 @@ contract TestInvoiceUnfactoring is CommonSetup {
 
         uint256 initialDeposit = 2000;
         vm.startPrank(alice);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         vm.startPrank(bob);
@@ -81,7 +81,7 @@ contract TestInvoiceUnfactoring is CommonSetup {
         _approveInvoice(invoiceId01, interestApr, spreadBps, upfrontBps, 0);
         vm.stopPrank();
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId01);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId01);
         _fundInvoice(invoiceId01, upfrontBps, address(0));
         vm.stopPrank();
 
@@ -92,7 +92,7 @@ contract TestInvoiceUnfactoring is CommonSetup {
         _approveInvoice(invoiceId02, interestApr, spreadBps, upfrontBps, 0);
         vm.stopPrank();
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId02);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId02);
         _fundInvoice(invoiceId02, upfrontBps, address(0));
         vm.stopPrank();
 
@@ -110,31 +110,31 @@ contract TestInvoiceUnfactoring is CommonSetup {
         _approveInvoice(invoiceId03, interestApr, spreadBps, upfrontBps, 0);
         vm.stopPrank();
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId03);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId03);
         _fundInvoice(invoiceId03, upfrontBps, address(0));
         vm.stopPrank();
 
         // Fast forward time by 100 days to simulate the invoice becoming impaired
         vm.warp(block.timestamp + 100 days);
 
-        uint sharePriceBeforeUnfactoring = bullaFactoring.pricePerShare();
+        uint sharePriceBeforeUnfactoring = _pricePerShare();
 
         // Bob unfactors the invoice
         vm.startPrank(bob);
-        bullaFactoring.unfactorInvoice(invoiceId03);
+        _unfactor(invoiceId03);
         vm.stopPrank();
 
-        uint256 sharePriceAfterUnfactoring = bullaFactoring.pricePerShare();
+        uint256 sharePriceAfterUnfactoring = _pricePerShare();
 
         assertTrue(sharePriceAfterUnfactoring > sharePriceBeforeUnfactoring, "Price per share should increase due to unfactored impaired invoice");
-        assertEq(bullaFactoring.balanceOf(alice), bullaFactoring.maxRedeem(), "Alice balance should be equal to maxRedeem");
+        assertEq(_shareToken().balanceOf(alice), _maxRedeem(), "Alice balance should be equal to maxRedeem");
 
-        uint amountToRedeem = bullaFactoring.maxRedeem();
+        uint amountToRedeem = _maxRedeem();
 
         // Alice redeems all her shares
         vm.prank(alice);
-        bullaFactoring.redeem(amountToRedeem, alice, alice);
-        assertEq(bullaFactoring.balanceOf(alice), 0, "Alice should have no balance left");
+        _redeem(amountToRedeem, alice, alice);
+        assertEq(_shareToken().balanceOf(alice), 0, "Alice should have no balance left");
         vm.stopPrank();
     }
 
@@ -144,7 +144,7 @@ contract TestInvoiceUnfactoring is CommonSetup {
 
         uint256 initialDeposit = 200000;
         vm.startPrank(alice);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         vm.startPrank(bob);
@@ -154,30 +154,30 @@ contract TestInvoiceUnfactoring is CommonSetup {
         _approveInvoice(invoiceId01, interestApr, spreadBps, upfrontBps, 0);
         vm.stopPrank();
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId01);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId01);
         _fundInvoice(invoiceId01, upfrontBps, address(0));
         vm.stopPrank();
 
         vm.warp(block.timestamp + 1 days);
 
-        uint sharePriceBeforeUnfactoring = bullaFactoring.pricePerShare();
+        uint sharePriceBeforeUnfactoring = _pricePerShare();
 
         // Bob unfactors the invoice
         vm.startPrank(bob);
-        bullaFactoring.unfactorInvoice(invoiceId01);
+        _unfactor(invoiceId01);
         vm.stopPrank();
 
-        uint256 sharePriceAfterUnfactoring = bullaFactoring.pricePerShare();
+        uint256 sharePriceAfterUnfactoring = _pricePerShare();
 
         assertTrue(sharePriceAfterUnfactoring > sharePriceBeforeUnfactoring, "Price per share should increase due to unfactored invoice");
-        assertEq(bullaFactoring.balanceOf(alice), bullaFactoring.maxRedeem(), "Alice balance should be equal to maxRedeem");
+        assertEq(_shareToken().balanceOf(alice), _maxRedeem(), "Alice balance should be equal to maxRedeem");
 
-        uint amountToRedeem = bullaFactoring.maxRedeem();
+        uint amountToRedeem = _maxRedeem();
 
         // Alice redeems all her shares
         vm.prank(alice);
-        bullaFactoring.redeem(amountToRedeem, alice, alice);
-        assertEq(bullaFactoring.balanceOf(alice), 0, "Alice should have no balance left");
+        _redeem(amountToRedeem, alice, alice);
+        assertEq(_shareToken().balanceOf(alice), 0, "Alice should have no balance left");
         vm.stopPrank();
     }
 
@@ -188,7 +188,7 @@ contract TestInvoiceUnfactoring is CommonSetup {
 
         uint256 initialDeposit = 2000;
         vm.startPrank(alice);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         vm.startPrank(bob);
@@ -197,7 +197,7 @@ contract TestInvoiceUnfactoring is CommonSetup {
         _approveInvoice(invoiceId01, interestApr, spreadBps, upfrontBps, 0);
         vm.stopPrank();
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId01);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId01);
         _fundInvoice(invoiceId01, upfrontBps, address(0));
         vm.stopPrank();
 
@@ -205,7 +205,7 @@ contract TestInvoiceUnfactoring is CommonSetup {
 
         // Bob unfactors the first invoice
         vm.startPrank(bob);
-        bullaFactoring.unfactorInvoice(invoiceId01);
+        _unfactor(invoiceId01);
         vm.stopPrank();
 
         uint balanceAfterUnfactoring = asset.balanceOf(bob);
@@ -217,7 +217,7 @@ contract TestInvoiceUnfactoring is CommonSetup {
         _approveInvoice(invoiceId03, interestApr, spreadBps, upfrontBps, 0);
         vm.stopPrank();
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId03);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId03);
         _fundInvoice(invoiceId03, upfrontBps, address(0));
         vm.stopPrank();
 
@@ -228,7 +228,7 @@ contract TestInvoiceUnfactoring is CommonSetup {
 
         // Bob unfactors the second invoice
         vm.startPrank(bob);
-        bullaFactoring.unfactorInvoice(invoiceId03);
+        _unfactor(invoiceId03);
         vm.stopPrank();
   
         uint balanceAfterDelayedUnfactoring = asset.balanceOf(bob);
@@ -242,8 +242,8 @@ contract TestInvoiceUnfactoring is CommonSetup {
         // Alice deposits into the fund
         uint256 initialDeposit = 1000;
         vm.startPrank(alice);
-        asset.approve(address(bullaFactoring), initialDeposit);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _approveAssetToPool(initialDeposit);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         // Bob creates and funds an invoice
@@ -254,14 +254,14 @@ contract TestInvoiceUnfactoring is CommonSetup {
         _approveInvoice(invoiceId, interestApr, spreadBps, upfrontBps, 0);
         vm.stopPrank();
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId);
         _fundInvoice(invoiceId, upfrontBps, address(0));
         vm.stopPrank();
 
         uint256 assetBalanceBefore = asset.balanceOf(bob);
         // Bob unfactors the invoice with no payment
         vm.startPrank(bob);
-        bullaFactoring.unfactorInvoice(invoiceId);
+        _unfactor(invoiceId);
         vm.stopPrank();
         uint256 assetBalanceAfter = asset.balanceOf(bob);
 
@@ -274,7 +274,7 @@ contract TestInvoiceUnfactoring is CommonSetup {
         _approveInvoice(invoiceId2, interestApr, spreadBps, upfrontBps, 0);
         vm.stopPrank();
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId2);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId2);
         _fundInvoice(invoiceId2, upfrontBps, address(0));
         vm.stopPrank();
 
@@ -286,7 +286,7 @@ contract TestInvoiceUnfactoring is CommonSetup {
 
         uint256 assetBalanceBefore2 = asset.balanceOf(bob);
         vm.startPrank(bob);
-        bullaFactoring.unfactorInvoice(invoiceId2);
+        _unfactor(invoiceId2);
         vm.stopPrank();
         uint256 assetBalanceAfter2 = asset.balanceOf(bob);
 
@@ -301,7 +301,7 @@ contract TestInvoiceUnfactoring is CommonSetup {
         _approveInvoice(invoiceId3, interestApr, spreadBps, upfrontBps, 0);
         vm.stopPrank();
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId3);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId3);
         _fundInvoice(invoiceId3, upfrontBps, address(0));
         vm.stopPrank();
 
@@ -314,7 +314,7 @@ contract TestInvoiceUnfactoring is CommonSetup {
 
         uint256 assetBalanceBefore3 = asset.balanceOf(bob);
         vm.startPrank(bob);
-        bullaFactoring.unfactorInvoice(invoiceId3);
+        _unfactor(invoiceId3);
         vm.stopPrank();
         uint256 assetBalanceAfter3 = asset.balanceOf(bob);
 
@@ -329,8 +329,8 @@ contract TestInvoiceUnfactoring is CommonSetup {
         // Alice deposits into the fund
         uint256 initialDeposit = 1000;
         vm.startPrank(alice);
-        asset.approve(address(bullaFactoring), initialDeposit);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _approveAssetToPool(initialDeposit);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         // Bob creates and funds an invoice
@@ -341,7 +341,7 @@ contract TestInvoiceUnfactoring is CommonSetup {
         _approveInvoice(invoiceId, interestApr, spreadBps, upfrontBps, 0);
         vm.stopPrank();
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId);
         _fundInvoice(invoiceId, upfrontBps, address(0));
         vm.stopPrank();
 
@@ -349,14 +349,14 @@ contract TestInvoiceUnfactoring is CommonSetup {
         vm.warp(block.timestamp + 91 days);
 
         // Pool owner unfactors the impaired invoice
-        address poolOwner = bullaFactoring.owner();
+        address poolOwner = _poolOwner();
         
         // Pool owner needs to approve payment (in case they owe money)
         vm.prank(poolOwner);
-        asset.approve(address(bullaFactoring), 1000 ether);
+        _approveAssetToPool(1000 ether);
         
         vm.prank(poolOwner);
-        bullaFactoring.unfactorInvoice(invoiceId);
+        _unfactor(invoiceId);
 
         // Assert the invoice NFT is transferred to the pool owner (msg.sender)
         assertEq(bullaClaim.ownerOf(invoiceId), poolOwner, "Invoice NFT should go to pool owner");
@@ -366,8 +366,8 @@ contract TestInvoiceUnfactoring is CommonSetup {
         // Alice deposits into the fund
         uint256 initialDeposit = 1000;
         vm.startPrank(alice);
-        asset.approve(address(bullaFactoring), initialDeposit);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _approveAssetToPool(initialDeposit);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         // Bob creates and funds an invoice
@@ -378,23 +378,23 @@ contract TestInvoiceUnfactoring is CommonSetup {
         _approveInvoice(invoiceId, interestApr, spreadBps, upfrontBps, 0);
         vm.stopPrank();
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId);
         _fundInvoice(invoiceId, upfrontBps, address(0));
         vm.stopPrank();
 
         // Try to unfactor before impairment - should fail
-        address poolOwner = bullaFactoring.owner();
+        address poolOwner = _poolOwner();
         vm.prank(poolOwner);
         vm.expectRevert(InvoiceNotImpaired.selector);
-        bullaFactoring.unfactorInvoice(invoiceId);
+        _unfactor(invoiceId);
     }
 
     function testPoolOwnerUnfactoringWithPartialPayment() public {
         // Alice deposits into the fund
         uint256 initialDeposit = 1000;
         vm.startPrank(alice);
-        asset.approve(address(bullaFactoring), initialDeposit);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _approveAssetToPool(initialDeposit);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         // Bob creates and funds an invoice
@@ -405,7 +405,7 @@ contract TestInvoiceUnfactoring is CommonSetup {
         _approveInvoice(invoiceId, interestApr, spreadBps, upfrontBps, 0);
         vm.stopPrank();
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId);
         _fundInvoice(invoiceId, upfrontBps, address(0));
         vm.stopPrank();
 
@@ -419,19 +419,19 @@ contract TestInvoiceUnfactoring is CommonSetup {
         // Fast forward past impairment date
         vm.warp(block.timestamp + 91 days);
 
-        uint256 poolBalanceBefore = asset.balanceOf(address(bullaFactoring));
-        address poolOwner = bullaFactoring.owner();
+        uint256 poolBalanceBefore = _poolAssetBalance();
+        address poolOwner = _poolOwner();
         uint256 poolOwnerBalanceBefore = asset.balanceOf(poolOwner);
 
         // Pool owner needs to approve payment
         vm.prank(poolOwner);
-        asset.approve(address(bullaFactoring), 1000 ether);
+        _approveAssetToPool(1000 ether);
 
         // Pool owner unfactors the impaired invoice
         vm.prank(poolOwner);
-        bullaFactoring.unfactorInvoice(invoiceId);
+        _unfactor(invoiceId);
 
-        uint256 poolBalanceAfter = asset.balanceOf(address(bullaFactoring));
+        uint256 poolBalanceAfter = _poolAssetBalance();
         uint256 poolOwnerBalanceAfter = asset.balanceOf(poolOwner);
 
         // The invoice NFT should go to pool owner (msg.sender)
@@ -448,8 +448,8 @@ contract TestInvoiceUnfactoring is CommonSetup {
         // Alice deposits into the fund
         uint256 initialDeposit = 1000;
         vm.startPrank(alice);
-        asset.approve(address(bullaFactoring), initialDeposit);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _approveAssetToPool(initialDeposit);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         // Bob creates and funds an invoice
@@ -460,7 +460,7 @@ contract TestInvoiceUnfactoring is CommonSetup {
         _approveInvoice(invoiceId, interestApr, spreadBps, upfrontBps, 0);
         vm.stopPrank();
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId);
         _fundInvoice(invoiceId, upfrontBps, address(0));
         vm.stopPrank();
 
@@ -470,15 +470,15 @@ contract TestInvoiceUnfactoring is CommonSetup {
         // Charlie (neither owner nor original creditor) tries to unfactor - should fail
         vm.prank(charlie);
         vm.expectRevert(CallerNotOriginalCreditor.selector);
-        bullaFactoring.unfactorInvoice(invoiceId);
+        _unfactor(invoiceId);
     }
 
     function testPoolOwnerUnfactoringPaysKickbackToOriginalCreditor() public {
         // Alice deposits into the fund
         uint256 initialDeposit = 1000;
         vm.startPrank(alice);
-        asset.approve(address(bullaFactoring), initialDeposit);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _approveAssetToPool(initialDeposit);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         // Bob creates and funds an invoice
@@ -492,7 +492,7 @@ contract TestInvoiceUnfactoring is CommonSetup {
         uint256 bobBalanceAfterFunding = asset.balanceOf(bob);
         
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId);
         _fundInvoice(invoiceId, upfrontBps, address(0));
         vm.stopPrank();
 
@@ -509,15 +509,15 @@ contract TestInvoiceUnfactoring is CommonSetup {
         // Fast forward past impairment date
         vm.warp(block.timestamp + 91 days);
 
-        address poolOwner = bullaFactoring.owner();
+        address poolOwner = _poolOwner();
         
         // Pool owner needs to approve payment  
         vm.prank(poolOwner);
-        asset.approve(address(bullaFactoring), 1000 ether);
+        _approveAssetToPool(1000 ether);
 
         // Pool owner unfactors the invoice
         vm.prank(poolOwner);
-        bullaFactoring.unfactorInvoice(invoiceId);
+        _unfactor(invoiceId);
 
         uint256 bobBalanceAfterUnfactoring = asset.balanceOf(bob);
 
@@ -537,8 +537,8 @@ contract TestInvoiceUnfactoring is CommonSetup {
         // Alice deposits into the fund
         uint256 initialDeposit = 10000;
         vm.startPrank(alice);
-        asset.approve(address(bullaFactoring), initialDeposit);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _approveAssetToPool(initialDeposit);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         // Bob creates and funds an invoice
@@ -549,29 +549,29 @@ contract TestInvoiceUnfactoring is CommonSetup {
         _approveInvoice(invoiceId, interestApr, spreadBps, upfrontBps, 0);
         vm.stopPrank();
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId);
         _fundInvoice(invoiceId, upfrontBps, address(0));
         vm.stopPrank();
 
         // Fast forward some time to accrue interest
         vm.warp(block.timestamp + 30 days);
 
-        uint256 capitalAccountBefore = bullaFactoring.calculateCapitalAccount();
+        uint256 capitalAccountBefore = _capitalAccount();
 
         // Fast forward past impairment date
         vm.warp(block.timestamp + 61 days);
 
-        address poolOwner = bullaFactoring.owner();
+        address poolOwner = _poolOwner();
         
         // Pool owner needs to approve payment
         vm.prank(poolOwner);
-        asset.approve(address(bullaFactoring), 1000 ether);
+        _approveAssetToPool(1000 ether);
 
         // Pool owner unfactors the impaired invoice
         vm.prank(poolOwner);
-        bullaFactoring.unfactorInvoice(invoiceId);
+        _unfactor(invoiceId);
 
-        uint256 capitalAccountAfter = bullaFactoring.calculateCapitalAccount();
+        uint256 capitalAccountAfter = _capitalAccount();
 
         // Capital account should have increased due to recorded profits
         assertTrue(capitalAccountAfter > capitalAccountBefore, "Capital account should increase due to profits");
@@ -584,8 +584,8 @@ contract TestInvoiceUnfactoring is CommonSetup {
         // Alice deposits into the fund
         uint256 initialDeposit = 1000;
         vm.startPrank(alice);
-        asset.approve(address(bullaFactoring), initialDeposit);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _approveAssetToPool(initialDeposit);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         // Bob creates and funds two identical invoices
@@ -598,7 +598,7 @@ contract TestInvoiceUnfactoring is CommonSetup {
         _approveInvoice(invoiceId1, interestApr, spreadBps, upfrontBps, 0);
         vm.stopPrank();
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId1);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId1);
         _fundInvoice(invoiceId1, upfrontBps, address(0));
         vm.stopPrank();
 
@@ -609,26 +609,26 @@ contract TestInvoiceUnfactoring is CommonSetup {
         _approveInvoice(invoiceId2, interestApr, spreadBps, upfrontBps, 0);
         vm.stopPrank();
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId2);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId2);
         _fundInvoice(invoiceId2, upfrontBps, address(0));
         vm.stopPrank();
 
         // Bob unfactors first invoice - flag should be false
         vm.prank(bob);
-        bullaFactoring.unfactorInvoice(invoiceId1);
+        _unfactor(invoiceId1);
 
         // Fast forward past impairment date
         vm.warp(block.timestamp + 91 days);
 
         // Pool owner unfactors second invoice - flag should be true
-        address poolOwner = bullaFactoring.owner();
+        address poolOwner = _poolOwner();
         
         // Pool owner needs to approve payment
         vm.startPrank(poolOwner);
-        asset.approve(address(bullaFactoring), 1000 ether);
+        _approveAssetToPool(1000 ether);
         vm.expectEmit(true, true, true, false);
         emit InvoiceUnfactored(invoiceId2, bob, 0, 0, 0, 0, true);
-        bullaFactoring.unfactorInvoice(invoiceId2);
+        _unfactor(invoiceId2);
         vm.stopPrank();
 
         // Invoice NFT should go to pool owner (msg.sender)
@@ -640,8 +640,8 @@ contract TestInvoiceUnfactoring is CommonSetup {
         // Alice deposits into the fund
         uint256 initialDeposit = 1000;
         vm.startPrank(alice);
-        asset.approve(address(bullaFactoring), initialDeposit);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _approveAssetToPool(initialDeposit);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         // Bob creates and funds an invoice
@@ -652,7 +652,7 @@ contract TestInvoiceUnfactoring is CommonSetup {
         _approveInvoice(invoiceId, interestApr, spreadBps, upfrontBps, 0);
         vm.stopPrank();
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId);
         _fundInvoice(invoiceId, upfrontBps, address(0));
         vm.stopPrank();
 
@@ -671,23 +671,23 @@ contract TestInvoiceUnfactoring is CommonSetup {
         _approveInvoice(invoiceId2, interestApr, spreadBps, upfrontBps, 0);
         vm.stopPrank();
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId2);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId2);
         _fundInvoice(invoiceId2, upfrontBps, address(0));
         vm.stopPrank();
 
-        address poolOwner = bullaFactoring.owner();
+        address poolOwner = _poolOwner();
         
         // Pool owner trying to unfactor non-canceled, non-impaired invoice should fail
         vm.prank(poolOwner);
         vm.expectRevert(InvoiceNotImpaired.selector);
-        bullaFactoring.unfactorInvoice(invoiceId2);
+        _unfactor(invoiceId2);
 
         // But pool owner CAN unfactor the canceled invoice
         vm.prank(poolOwner);
-        asset.approve(address(bullaFactoring), 1000 ether);
+        _approveAssetToPool(1000 ether);
         
         vm.prank(poolOwner);
-        bullaFactoring.unfactorInvoice(invoiceId);
+        _unfactor(invoiceId);
 
         assertEq(bullaClaim.ownerOf(invoiceId), poolOwner, "Canceled invoice NFT should go to pool owner");
     }
@@ -696,8 +696,8 @@ contract TestInvoiceUnfactoring is CommonSetup {
         // Alice deposits into the fund
         uint256 initialDeposit = 1000;
         vm.startPrank(alice);
-        asset.approve(address(bullaFactoring), initialDeposit);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _approveAssetToPool(initialDeposit);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         // Bob creates and funds an invoice
@@ -708,7 +708,7 @@ contract TestInvoiceUnfactoring is CommonSetup {
         _approveInvoice(invoiceId, interestApr, spreadBps, upfrontBps, 0);
         vm.stopPrank();
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId);
         _fundInvoice(invoiceId, upfrontBps, address(0));
         vm.stopPrank();
 
@@ -718,7 +718,7 @@ contract TestInvoiceUnfactoring is CommonSetup {
 
         // Bob (original creditor) unfactors the canceled invoice
         vm.startPrank(bob);
-        bullaFactoring.unfactorInvoice(invoiceId);
+        _unfactor(invoiceId);
         vm.stopPrank();
 
         // Assert the invoice NFT is transferred back to Bob
@@ -728,7 +728,7 @@ contract TestInvoiceUnfactoring is CommonSetup {
     function testUnfactorLeavesInsuranceBalanceUnbackedByCash() public {
         uint256 initialDeposit = 1_000_000;
         vm.prank(alice);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _deposit(initialDeposit, alice);
 
         uint256 invoiceAmount = 100_000;
 
@@ -739,30 +739,30 @@ contract TestInvoiceUnfactoring is CommonSetup {
         _approveInvoice(invoiceId, interestApr, spreadBps, upfrontBps, 0);
 
         (, , , , uint256 protocolFee, uint256 insurancePremium, ) =
-            bullaFactoring.calculateTargetFees(invoiceId, upfrontBps);
+            _calculateTargetFees(invoiceId, upfrontBps);
         assertGt(insurancePremium, 0, "premium must be > 0 to be meaningful");
 
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId);
         _fundInvoice(invoiceId, upfrontBps, address(0));
         vm.stopPrank();
 
-        assertEq(bullaFactoring.insuranceBalance(), insurancePremium, "premium credited at funding");
-        assertEq(bullaFactoring.protocolFeeBalance(), protocolFee, "protocol fee credited at funding");
+        assertEq(_insuranceBalance(), insurancePremium, "premium credited at funding");
+        assertEq(_protocolFeeBalance(), protocolFee, "protocol fee credited at funding");
 
         // Unfactor with no time elapsed → trueInterest/spread/adminFee all zero.
         vm.prank(bob);
-        bullaFactoring.unfactorInvoice(invoiceId);
+        _unfactor(invoiceId);
 
         // poolCash  = initialDeposit + protocolFee  (bob paid back net + protocolFee)
         // claims    = totalAssets + protocolFeeBalance + insuranceBalance + adminFeeBalance
         //           = initialDeposit + protocolFee + insurancePremium + 0
         // deficit   = claims - poolCash = insurancePremium
-        uint256 poolCash = asset.balanceOf(address(bullaFactoring));
-        uint256 claims = bullaFactoring.totalAssets()
-            + bullaFactoring.adminFeeBalance()
-            + bullaFactoring.protocolFeeBalance()
-            + bullaFactoring.insuranceBalance();
+        uint256 poolCash = _poolAssetBalance();
+        uint256 claims = _totalAssets()
+            + _adminFeeBalance()
+            + _protocolFeeBalance()
+            + _insuranceBalance();
 
         // Pool cash must fully back every outstanding claim.
         assertEq(poolCash, claims, "pool cash must back all outstanding claims");
@@ -771,7 +771,7 @@ contract TestInvoiceUnfactoring is CommonSetup {
     function testRepeatedUnfactorsCompoundInsuranceDeficit() public {
         uint256 initialDeposit = 10_000_000;
         vm.prank(alice);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _deposit(initialDeposit, alice);
 
         uint256 invoiceAmount = 100_000;
         uint256 totalPremiumWithheld;
@@ -783,21 +783,21 @@ contract TestInvoiceUnfactoring is CommonSetup {
             vm.prank(underwriter);
             _approveInvoice(invoiceId, interestApr, spreadBps, upfrontBps, 0);
 
-            (, , , , , uint256 premium, ) = bullaFactoring.calculateTargetFees(invoiceId, upfrontBps);
+            (, , , , , uint256 premium, ) = _calculateTargetFees(invoiceId, upfrontBps);
             totalPremiumWithheld += premium;
 
             vm.startPrank(bob);
-            bullaClaim.approve(address(bullaFactoring), invoiceId);
+            bullaClaim.approve(_creditModuleAddress(), invoiceId);
             _fundInvoice(invoiceId, upfrontBps, address(0));
-            bullaFactoring.unfactorInvoice(invoiceId);
+            _unfactor(invoiceId);
             vm.stopPrank();
         }
 
-        uint256 poolCash = asset.balanceOf(address(bullaFactoring));
-        uint256 claims = bullaFactoring.totalAssets()
-            + bullaFactoring.adminFeeBalance()
-            + bullaFactoring.protocolFeeBalance()
-            + bullaFactoring.insuranceBalance();
+        uint256 poolCash = _poolAssetBalance();
+        uint256 claims = _totalAssets()
+            + _adminFeeBalance()
+            + _protocolFeeBalance()
+            + _insuranceBalance();
 
         // Pool cash must back all claims regardless of how many unfactors occurred.
         assertEq(poolCash, claims, "pool cash must back all outstanding claims after repeated unfactors");

@@ -27,9 +27,9 @@ contract TestMarkClaimAsPaid is CommonSetup {
         // Step 1: Alice deposits into the pool
         uint256 poolDeposit = 1_000_000e6;
         vm.prank(alice);
-        bullaFactoring.deposit(poolDeposit, alice);
+        _deposit(poolDeposit, alice);
 
-        uint256 poolBalanceBefore = asset.balanceOf(address(bullaFactoring));
+        uint256 poolBalanceBefore = _poolAssetBalance();
         uint256 attackerBalanceBefore = asset.balanceOf(attacker);
 
         // Step 2: Attacker creates a claim
@@ -53,12 +53,12 @@ contract TestMarkClaimAsPaid is CommonSetup {
         _approveInvoice(claimId, interestApr, spreadBps, upfrontBps, 0);
 
         uint256 attackerBalanceAfter = asset.balanceOf(attacker);
-        uint256 poolBalanceAfter = asset.balanceOf(address(bullaFactoring));
+        uint256 poolBalanceAfter = _poolAssetBalance();
 
         // EXPECTED: invoice should not be approved when it is already marked as paid
         assertEq(poolBalanceAfter, poolBalanceBefore, "Pool balance should remain unchanged for already-paid claims");
         assertEq(attackerBalanceAfter, attackerBalanceBefore, "Attacker should not profit without repayment");
-        assertEq(bullaFactoring.totalAssets(), poolBalanceAfter, "totalAssets should track actual pool balance");
+        assertEq(_totalAssets(), poolBalanceAfter, "totalAssets should track actual pool balance");
     }
 
     function test_MarkAsPaidBeforeFunding() public {
@@ -68,9 +68,9 @@ contract TestMarkClaimAsPaid is CommonSetup {
         // Step 1: Alice deposits into the pool
         uint256 poolDeposit = 1_000_000e6;
         vm.prank(alice);
-        bullaFactoring.deposit(poolDeposit, alice);
+        _deposit(poolDeposit, alice);
 
-        uint256 poolBalanceBefore = asset.balanceOf(address(bullaFactoring));
+        uint256 poolBalanceBefore = _poolAssetBalance();
         uint256 attackerBalanceBefore = asset.balanceOf(attacker);
 
         // Step 2: Attacker creates a claim
@@ -93,17 +93,17 @@ contract TestMarkClaimAsPaid is CommonSetup {
         assertEq(uint8(claim.status), uint8(Status.Paid), "claim should be marked as paid");
 
         vm.startPrank(attacker);
-        bullaClaim.approve(address(bullaFactoring), claimId);
+        bullaClaim.approve(_creditModuleAddress(), claimId);
         vm.expectRevert(abi.encodeWithSignature("InvoiceAlreadyPaid()"));
         _fundInvoiceExpectRevert(claimId, upfrontBps, attacker);
 
         uint256 attackerBalanceAfter = asset.balanceOf(attacker);
-        uint256 poolBalanceAfter = asset.balanceOf(address(bullaFactoring));
+        uint256 poolBalanceAfter = _poolAssetBalance();
 
         // EXPECTED: invoice should not be funded when it is already marked as paid
         assertEq(poolBalanceAfter, poolBalanceBefore, "Pool balance should remain unchanged for already-paid claims");
         assertEq(attackerBalanceAfter, attackerBalanceBefore, "Attacker should not profit without repayment");
-        assertEq(bullaFactoring.totalAssets(), poolBalanceAfter, "totalAssets should track actual pool balance");
+        assertEq(_totalAssets(), poolBalanceAfter, "totalAssets should track actual pool balance");
     }
 }
 

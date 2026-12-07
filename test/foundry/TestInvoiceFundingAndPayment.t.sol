@@ -28,7 +28,7 @@ contract TestInvoiceFundingAndPayment is CommonSetup {
 
         uint256 initialDeposit = 200000;
         vm.startPrank(alice);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         // Creditor creates the invoice
@@ -43,7 +43,7 @@ contract TestInvoiceFundingAndPayment is CommonSetup {
 
         // creditor funds the invoice
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId);
         _fundInvoice(invoiceId, upfrontBps, address(0));
         vm.stopPrank();
 
@@ -52,7 +52,7 @@ contract TestInvoiceFundingAndPayment is CommonSetup {
         uint256 actualDaysUntilPayment = 30;
         vm.warp(block.timestamp + actualDaysUntilPayment * 1 days);
 
-        uint pricePerShareBeforeReconciliation = bullaFactoring.pricePerShare();
+        uint pricePerShareBeforeReconciliation = _pricePerShare();
 
         // Debtor pays the invoice
         vm.startPrank(alice);
@@ -62,7 +62,7 @@ contract TestInvoiceFundingAndPayment is CommonSetup {
 
         
 
-        uint pricePerShareAfterReconciliation = bullaFactoring.pricePerShare();
+        uint pricePerShareAfterReconciliation = _pricePerShare();
     
         assertTrue(pricePerShareBeforeReconciliation < pricePerShareAfterReconciliation, "Price per share should increased due to redeemed invoices");
     }
@@ -74,7 +74,7 @@ contract TestInvoiceFundingAndPayment is CommonSetup {
 
         uint256 initialDeposit = 200000;
         vm.startPrank(alice);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         // Creditor creates the 2 invoices
@@ -91,14 +91,14 @@ contract TestInvoiceFundingAndPayment is CommonSetup {
 
         // Factorer funds one invoice at a lower UpfrontBps
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId);
         _fundInvoice(invoiceId, approvedUpfrontBps, address(0));
-        bullaClaim.approve(address(bullaFactoring), invoiceId2);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId2);
         _fundInvoice(invoiceId2, factorerUpfrontBps, address(0));
         vm.stopPrank();
 
-        (, , , , , , uint256 actualFundedAmount, , , , , , , ) = bullaFactoring.approvedInvoices(invoiceId);
-        (, , , , , , uint256 actualFundedAmountLowerUpfrontBps, , , , , , , ) = bullaFactoring.approvedInvoices(invoiceId2);
+        (, , , , , , uint256 actualFundedAmount, , , , , , , ) = _approvedInvoices(invoiceId);
+        (, , , , , , uint256 actualFundedAmountLowerUpfrontBps, , , , , , , ) = _approvedInvoices(invoiceId2);
 
         assertTrue(actualFundedAmount > actualFundedAmountLowerUpfrontBps, "Funded amounts should reflect the actual upfront bps chosen by the factorer" );
     }
@@ -107,7 +107,7 @@ contract TestInvoiceFundingAndPayment is CommonSetup {
     function testDisperseKickbackAmount() public {
         uint256 initialDeposit = 900;
         vm.startPrank(alice);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         uint initialFactorerBalance = asset.balanceOf(bob);
@@ -120,7 +120,7 @@ contract TestInvoiceFundingAndPayment is CommonSetup {
         _approveInvoice(invoiceId01, interestApr, spreadBps, upfrontBps, 0);
         vm.stopPrank();
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId01);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId01);
         _fundInvoice(invoiceId01, upfrontBps, address(0));
         vm.stopPrank();
 
@@ -132,7 +132,7 @@ contract TestInvoiceFundingAndPayment is CommonSetup {
         vm.startPrank(alice);
         asset.approve(address(bullaClaim), 1000 ether);
         // Calculate expected kickback amount before reconciliation
-        (uint256 expectedKickbackAmount,,,) = bullaFactoring.calculateKickbackAmount(invoiceId01);
+        (uint256 expectedKickbackAmount,,,) = _calculateKickbackAmount(invoiceId01);
         
         // Expect InvoiceKickbackAmountSent event if kickback amount > 0
         if (expectedKickbackAmount > 0) {
@@ -144,8 +144,8 @@ contract TestInvoiceFundingAndPayment is CommonSetup {
         vm.stopPrank();
 
         // Check if the kickback and funded amount were correctly transferred
-        (, , , , , , , uint256 fundedAmountNet, , , , , , ) = bullaFactoring.approvedInvoices(invoiceId01);
-        (uint256 kickbackAmount,,,)  = bullaFactoring.calculateKickbackAmount(invoiceId01);
+        (, , , , , , , uint256 fundedAmountNet, , , , , , ) = _approvedInvoices(invoiceId01);
+        (uint256 kickbackAmount,,,)  = _calculateKickbackAmount(invoiceId01);
 
         uint256 finalBalanceOwner = asset.balanceOf(address(bob));
 
@@ -157,7 +157,7 @@ contract TestInvoiceFundingAndPayment is CommonSetup {
         upfrontBps = 10000;
         uint256 initialDeposit = 5000000; // 5 USDC
         vm.startPrank(alice);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
 
@@ -169,7 +169,7 @@ contract TestInvoiceFundingAndPayment is CommonSetup {
         _approveInvoice(invoiceId01, targetYield, spreadBps, upfrontBps, 0);
         vm.stopPrank();
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId01);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId01);
         _fundInvoice(invoiceId01, upfrontBps, address(0));
         vm.stopPrank();
 
@@ -188,7 +188,7 @@ contract TestInvoiceFundingAndPayment is CommonSetup {
 
         
 
-        (uint256 kickbackAmount,,,) = bullaFactoring.calculateKickbackAmount(invoiceId01);
+        (uint256 kickbackAmount,,,) = _calculateKickbackAmount(invoiceId01);
 
         uint balanceAfterReconciliation = asset.balanceOf(bob);
 
@@ -203,7 +203,7 @@ contract TestInvoiceFundingAndPayment is CommonSetup {
 
         uint256 initialDeposit = 200000;
         vm.startPrank(alice);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         // Creditor creates two invoices
@@ -226,9 +226,9 @@ contract TestInvoiceFundingAndPayment is CommonSetup {
 
         // Factorer funds both invoices
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), partiallyPaidInvoiceId);
+        bullaClaim.approve(_creditModuleAddress(), partiallyPaidInvoiceId);
         uint256 partiallyPaidFundedAmount = _fundInvoice(partiallyPaidInvoiceId, upfrontBps, address(0));
-        bullaClaim.approve(address(bullaFactoring), fullyUnpaidInvoiceId);
+        bullaClaim.approve(_creditModuleAddress(), fullyUnpaidInvoiceId);
         uint256 fullyUnpaidFundedAmount =_fundInvoice(fullyUnpaidInvoiceId, upfrontBps, address(0));
         vm.stopPrank();
 
@@ -240,7 +240,7 @@ contract TestInvoiceFundingAndPayment is CommonSetup {
         upfrontBps = 8000;
         uint256 initialDeposit = 5000000; // 5 USDC
         vm.startPrank(alice);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         vm.startPrank(bob);
@@ -263,9 +263,9 @@ contract TestInvoiceFundingAndPayment is CommonSetup {
         vm.stopPrank();
 
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId01);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId01);
         uint fundedAmount01 = _fundInvoice(invoiceId01, upfrontBps, address(0));
-        bullaClaim.approve(address(bullaFactoring), invoiceId02);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId02);
         uint fundedAmount02 = _fundInvoice(invoiceId02, upfrontBps, address(0));
         vm.stopPrank();
 
@@ -274,8 +274,8 @@ contract TestInvoiceFundingAndPayment is CommonSetup {
         // Simulate debtor paying on time
         vm.warp(dueBy - 1);
 
-        (uint256 kickbackAmount01,,,) = bullaFactoring.calculateKickbackAmount(invoiceId01);
-        (uint256 kickbackAmount02,,,) = bullaFactoring.calculateKickbackAmount(invoiceId02);
+        (uint256 kickbackAmount01,,,) = _calculateKickbackAmount(invoiceId01);
+        (uint256 kickbackAmount02,,,) = _calculateKickbackAmount(invoiceId02);
         assertLt(kickbackAmount01, kickbackAmount02, "Kickback amount for partially paid invoice should be less than kickback amount for fully unpaid invoice");
     }
 
@@ -283,7 +283,7 @@ contract TestInvoiceFundingAndPayment is CommonSetup {
         upfrontBps = 8000;
         uint256 initialDeposit = 5000000; // 5 USDC
         vm.startPrank(alice);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         vm.startPrank(bob);
@@ -308,7 +308,7 @@ contract TestInvoiceFundingAndPayment is CommonSetup {
         upfrontBps = 8000;
         uint256 initialDeposit = 5000000; // 5 USDC
         vm.startPrank(alice);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         vm.startPrank(bob);
@@ -317,7 +317,7 @@ contract TestInvoiceFundingAndPayment is CommonSetup {
         vm.stopPrank();
 
         vm.startPrank(address(this));
-        bullaFactoring.setApprovalDuration(0); // 1 minute 
+        _setApprovalDuration(0); // 1 minute 
         vm.stopPrank();
 
 
@@ -338,7 +338,7 @@ contract TestInvoiceFundingAndPayment is CommonSetup {
         upfrontBps = 10000;
         uint256 initialDeposit = 5000000; // 5 USDC
         vm.startPrank(alice);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         // alice is allowed to factor
@@ -352,7 +352,7 @@ contract TestInvoiceFundingAndPayment is CommonSetup {
         _approveInvoice(invoiceId01, targetYield, spreadBps, upfrontBps, 0);
         vm.stopPrank();
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId01);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId01);
         vm.stopPrank();
 
         vm.startPrank(alice);
@@ -366,7 +366,7 @@ contract TestInvoiceFundingAndPayment is CommonSetup {
         upfrontBps = 10000;
         uint256 initialDeposit = 5000000; // 5 USDC
         vm.startPrank(alice);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         // alice is allowed to factor
@@ -381,7 +381,7 @@ contract TestInvoiceFundingAndPayment is CommonSetup {
             claimAmount: invoiceId01Amount,
             dueBy: dueBy,
             description: "",
-            token: address(bullaFactoring),
+            token: _vaultAddress(),
             binding: ClaimBinding.Unbound,
             impairmentGracePeriod: 15 days
         });
@@ -398,7 +398,7 @@ contract TestInvoiceFundingAndPayment is CommonSetup {
     function testProtocolFeeIndependentOfInterestRate() public {
         uint256 initialDeposit = 5000000; // 5 USDC
         vm.startPrank(alice);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         uint256 invoiceAmount = 1000000; // 1 USDC
@@ -425,8 +425,8 @@ contract TestInvoiceFundingAndPayment is CommonSetup {
         vm.stopPrank();
 
         // Calculate target fees for both invoices
-        (, uint256 adminFee1, uint256 targetInterest1, uint256 targetSpread1, uint256 targetProtocolFee1, , ) = bullaFactoring.calculateTargetFees(invoiceId1, upfrontBps);
-        (, uint256 adminFee2, uint256 targetInterest2, uint256 targetSpread2, uint256 targetProtocolFee2, , ) = bullaFactoring.calculateTargetFees(invoiceId2, upfrontBps);
+        (, uint256 adminFee1, uint256 targetInterest1, uint256 targetSpread1, uint256 targetProtocolFee1, , ) = _calculateTargetFees(invoiceId1, upfrontBps);
+        (, uint256 adminFee2, uint256 targetInterest2, uint256 targetSpread2, uint256 targetProtocolFee2, , ) = _calculateTargetFees(invoiceId2, upfrontBps);
 
         // Protocol fee should be the same regardless of interest rate
         assertApproxEqAbs(targetProtocolFee1, targetProtocolFee2, 1, "Protocol fee should be the same whether interest rate is 10% or 0%");
@@ -444,9 +444,9 @@ contract TestInvoiceFundingAndPayment is CommonSetup {
 
         // Fund both invoices
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId1);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId1);
         _fundInvoice(invoiceId1, upfrontBps, address(0));
-        bullaClaim.approve(address(bullaFactoring), invoiceId2);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId2);
         _fundInvoice(invoiceId2, upfrontBps, address(0));
         vm.stopPrank();
 
@@ -461,8 +461,8 @@ contract TestInvoiceFundingAndPayment is CommonSetup {
         vm.stopPrank();
 
         // Get actual realized fees
-        (,uint256 realizedInterest1, uint256 realizedSpread1, uint256 realizedAdminFee1) = bullaFactoring.calculateKickbackAmount(invoiceId1);
-        (,uint256 realizedInterest2, uint256 realizedSpread2, uint256 realizedAdminFee2) = bullaFactoring.calculateKickbackAmount(invoiceId2);
+        (,uint256 realizedInterest1, uint256 realizedSpread1, uint256 realizedAdminFee1) = _calculateKickbackAmount(invoiceId1);
+        (,uint256 realizedInterest2, uint256 realizedSpread2, uint256 realizedAdminFee2) = _calculateKickbackAmount(invoiceId2);
 
         // Protocol fees are now taken upfront at funding time, so no longer part of the kickback calculation
         
@@ -490,15 +490,15 @@ contract TestInvoiceFundingAndPayment is CommonSetup {
 
         // Initially, both users should not have any permissions
         vm.startPrank(depositor);
-        asset.approve(address(bullaFactoring), depositAmount);
+        _approveAssetToPool(depositAmount);
         vm.expectRevert(abi.encodeWithSignature("UnauthorizedDeposit(address)", depositor));
-        bullaFactoring.deposit(depositAmount, depositor);
+        _deposit(depositAmount, depositor);
         vm.stopPrank();
 
         vm.startPrank(redeemer);
-        asset.approve(address(bullaFactoring), depositAmount);
+        _approveAssetToPool(depositAmount);
         vm.expectRevert(abi.encodeWithSignature("UnauthorizedDeposit(address)", redeemer));
-        bullaFactoring.deposit(depositAmount, redeemer);
+        _deposit(depositAmount, redeemer);
         vm.stopPrank();
 
         // Grant only deposit permission to depositor
@@ -513,18 +513,18 @@ contract TestInvoiceFundingAndPayment is CommonSetup {
 
         // Depositor should be able to deposit but not redeem
         vm.startPrank(depositor);
-        uint256 shares = bullaFactoring.deposit(depositAmount, depositor);
+        uint256 shares = _deposit(depositAmount, depositor);
         assertTrue(shares > 0, "Depositor should receive shares");
         
         // Depositor should not be able to redeem (no redeem permission)
         vm.expectRevert(abi.encodeWithSignature("UnauthorizedRedeem(address)", depositor));
-        bullaFactoring.redeem(shares, depositor, depositor);
+        _redeem(shares, depositor, depositor);
         vm.stopPrank();
 
         // Redeemer should not be able to deposit (no deposit permission)
         vm.startPrank(redeemer);
         vm.expectRevert(abi.encodeWithSignature("UnauthorizedDeposit(address)", redeemer));
-        bullaFactoring.deposit(depositAmount, redeemer);
+        _deposit(depositAmount, redeemer);
         vm.stopPrank();
 
         // Grant deposit permission to redeemer so they can receive token transfers
@@ -532,12 +532,12 @@ contract TestInvoiceFundingAndPayment is CommonSetup {
 
         // Transfer shares from depositor to redeemer to test redemption
         vm.startPrank(depositor);
-        bullaFactoring.transfer(redeemer, shares);
+        _shareToken().transfer(redeemer, shares);
         vm.stopPrank();
 
         // Redeemer should be able to redeem the transferred shares
         vm.startPrank(redeemer);
-        uint256 redeemedAssets = bullaFactoring.redeem(shares, redeemer, redeemer);
+        uint256 redeemedAssets = _redeem(shares, redeemer, redeemer);
         assertTrue(redeemedAssets > 0, "Redeemer should receive assets from redemption");
         vm.stopPrank();
 
@@ -562,18 +562,18 @@ contract TestInvoiceFundingAndPayment is CommonSetup {
 
         // Update only deposit permissions
         vm.startPrank(address(this));
-        bullaFactoring.setDepositPermissions(address(newDepositPermissions));
+        _setDepositPermissions(address(newDepositPermissions));
         vm.stopPrank();
 
         // User should be able to deposit with new permissions
         vm.startPrank(user);
-        asset.approve(address(bullaFactoring), depositAmount);
-        uint256 shares = bullaFactoring.deposit(depositAmount, user);
+        _approveAssetToPool(depositAmount);
+        uint256 shares = _deposit(depositAmount, user);
         assertTrue(shares > 0, "User should be able to deposit with new deposit permissions");
 
         // User should not be able to redeem (still using old redeem permissions where user is not allowed)
         vm.expectRevert(abi.encodeWithSignature("UnauthorizedRedeem(address)", user));
-        bullaFactoring.redeem(shares, user, user);
+        _redeem(shares, user, user);
         vm.stopPrank();
 
         // Allow user in new redeem permissions
@@ -581,12 +581,12 @@ contract TestInvoiceFundingAndPayment is CommonSetup {
 
         // Update only redeem permissions
         vm.startPrank(address(this));
-        bullaFactoring.setRedeemPermissions(address(newRedeemPermissions));
+        _setRedeemPermissions(address(newRedeemPermissions));
         vm.stopPrank();
 
         // Now user should be able to redeem
         vm.startPrank(user);
-        uint256 redeemedAssets = bullaFactoring.redeem(shares, user, user);
+        uint256 redeemedAssets = _redeem(shares, user, user);
         assertTrue(redeemedAssets > 0, "User should be able to redeem with new redeem permissions");
         vm.stopPrank();
 
@@ -595,9 +595,9 @@ contract TestInvoiceFundingAndPayment is CommonSetup {
 
         // User should not be able to deposit anymore
         vm.startPrank(user);
-        asset.approve(address(bullaFactoring), depositAmount);
+        _approveAssetToPool(depositAmount);
         vm.expectRevert(abi.encodeWithSignature("UnauthorizedDeposit(address)", user));
-        bullaFactoring.deposit(depositAmount, user);
+        _deposit(depositAmount, user);
         vm.stopPrank();
     }
 
@@ -614,8 +614,8 @@ contract TestInvoiceFundingAndPayment is CommonSetup {
 
         // User deposits
         vm.startPrank(user);
-        asset.approve(address(bullaFactoring), depositAmount);
-        uint256 shares = bullaFactoring.deposit(depositAmount, user);
+        _approveAssetToPool(depositAmount);
+        uint256 shares = _deposit(depositAmount, user);
         vm.stopPrank();
 
         // Remove user from deposit permissions
@@ -625,7 +625,7 @@ contract TestInvoiceFundingAndPayment is CommonSetup {
 
         // User should still be able to redeem even without deposit permissions
         vm.startPrank(user);
-        uint256 redeemedAssets = bullaFactoring.redeem(shares, user, user);
+        uint256 redeemedAssets = _redeem(shares, user, user);
         assertTrue(redeemedAssets > 0, "User should be able to redeem even without deposit permissions");
         vm.stopPrank();
 
@@ -645,8 +645,8 @@ contract TestInvoiceFundingAndPayment is CommonSetup {
 
         // User deposits first time
         vm.startPrank(user);
-        asset.approve(address(bullaFactoring), depositAmount);
-        uint256 shares1 = bullaFactoring.deposit(depositAmount, user);
+        _approveAssetToPool(depositAmount);
+        uint256 shares1 = _deposit(depositAmount, user);
         vm.stopPrank();
 
         // Remove user from redeem permissions
@@ -656,15 +656,15 @@ contract TestInvoiceFundingAndPayment is CommonSetup {
 
         // User should still be able to deposit even without redeem permissions
         vm.startPrank(user);
-        asset.approve(address(bullaFactoring), depositAmount);
-        uint256 shares2 = bullaFactoring.deposit(depositAmount, user);
+        _approveAssetToPool(depositAmount);
+        uint256 shares2 = _deposit(depositAmount, user);
         assertTrue(shares2 > 0, "User should be able to deposit even without redeem permissions");
         vm.stopPrank();
 
         // But user should not be able to redeem
         vm.startPrank(user);
         vm.expectRevert(abi.encodeWithSignature("UnauthorizedRedeem(address)", user));
-        bullaFactoring.redeem(shares1 + shares2, user, user);
+        _redeem(shares1 + shares2, user, user);
         vm.stopPrank();
     }
 
@@ -674,7 +674,7 @@ contract TestInvoiceFundingAndPayment is CommonSetup {
 
         uint256 initialDeposit = 200000;
         vm.startPrank(alice);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         // Allow charlie in factoring permissions so they can be a receiver
@@ -696,7 +696,7 @@ contract TestInvoiceFundingAndPayment is CommonSetup {
 
         // Fund invoice with charlie as receiver
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId);
         uint256 fundedAmount = _fundInvoice(invoiceId, upfrontBps, charlie);
         vm.stopPrank();
 
@@ -711,7 +711,7 @@ contract TestInvoiceFundingAndPayment is CommonSetup {
 
         uint256 initialDeposit = 200000;
         vm.startPrank(alice);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         // Create invoice
@@ -729,7 +729,7 @@ contract TestInvoiceFundingAndPayment is CommonSetup {
 
         // Fund invoice with address(0) as receiver (should default to msg.sender)
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId);
         uint256 fundedAmount = _fundInvoice(invoiceId, upfrontBps, address(0));
         vm.stopPrank();
 
@@ -743,7 +743,7 @@ contract TestInvoiceFundingAndPayment is CommonSetup {
 
         uint256 initialDeposit = 400000;
         vm.startPrank(alice);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         // Allow charlie in factoring permissions so they can be a receiver
@@ -767,11 +767,11 @@ contract TestInvoiceFundingAndPayment is CommonSetup {
 
         // Fund first invoice with address(0) (should go to bob)
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId1);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId1);
         uint256 fundedAmount1 = _fundInvoice(invoiceId1, upfrontBps, address(0));
         
         // Fund second invoice with charlie as receiver
-        bullaClaim.approve(address(bullaFactoring), invoiceId2);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId2);
         uint256 fundedAmount2 = _fundInvoice(invoiceId2, upfrontBps, charlie);
         vm.stopPrank();
 
@@ -789,7 +789,7 @@ contract TestInvoiceFundingAndPayment is CommonSetup {
 
         uint256 initialDeposit = 200000;
         vm.startPrank(alice);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         // Allow charlie in factoring permissions so they can be a receiver
@@ -810,7 +810,7 @@ contract TestInvoiceFundingAndPayment is CommonSetup {
 
         // Fund invoice with charlie as receiver
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId);
         uint256 fundedAmount = _fundInvoice(invoiceId, upfrontBps, charlie);
         vm.stopPrank();
 
@@ -830,7 +830,7 @@ contract TestInvoiceFundingAndPayment is CommonSetup {
         vm.stopPrank();
 
         // Calculate expected kickback amount
-        (uint256 expectedKickback,,,) = bullaFactoring.calculateKickbackAmount(invoiceId);
+        (uint256 expectedKickback,,,) = _calculateKickbackAmount(invoiceId);
 
         // Verify kickback went to charlie (the receiver), not bob (the original creditor)
         assertEq(asset.balanceOf(bob), bobBalanceBeforePayment, "Bob should not have received any kickback");
@@ -843,7 +843,7 @@ contract TestInvoiceFundingAndPayment is CommonSetup {
 
         uint256 initialDeposit = 200000;
         vm.startPrank(alice);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         // Create invoice
@@ -861,7 +861,7 @@ contract TestInvoiceFundingAndPayment is CommonSetup {
 
         // Fund invoice with address(0) as receiver (should default to msg.sender = bob)
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId);
         uint256 fundedAmount = _fundInvoice(invoiceId, upfrontBps, address(0));
         vm.stopPrank();
 
@@ -881,7 +881,7 @@ contract TestInvoiceFundingAndPayment is CommonSetup {
         vm.stopPrank();
 
         // Calculate expected kickback amount
-        (uint256 expectedKickback,,,) = bullaFactoring.calculateKickbackAmount(invoiceId);
+        (uint256 expectedKickback,,,) = _calculateKickbackAmount(invoiceId);
 
         // Verify kickback went to bob (msg.sender when receiver was address(0))
         assertEq(asset.balanceOf(bob), bobBalanceBeforePayment + expectedKickback, "Bob should have received the kickback amount when receiver was address(0)");

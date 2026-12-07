@@ -2,7 +2,6 @@
 pragma solidity ^0.8.20;
 
 import 'forge-std/Test.sol';
-import { BullaFactoringV2_2 } from 'contracts/BullaFactoring.sol';
 import { PermissionsWithAragon } from 'contracts/PermissionsWithAragon.sol';
 import { PermissionsWithSafe } from 'contracts/PermissionsWithSafe.sol';
 import { BullaClaimV2InvoiceProviderAdapterV2 } from 'contracts/BullaClaimV2InvoiceProviderAdapterV2.sol';
@@ -17,10 +16,11 @@ import "@openzeppelin/contracts/token/ERC721/IERC721.sol";
 import "contracts/interfaces/IBullaFactoring.sol";
 import {CreateClaimParams, ClaimBinding} from "bulla-contracts-v2/src/types/Types.sol";
 import { CommonSetup } from './CommonSetup.t.sol';
+import {PoolTypes} from "./helpers/PoolTypes.sol";
 
 contract TestPrincipalAmountOverride is CommonSetup {
     
-    event InvoiceApproved(uint256 indexed invoiceId, uint256 validUntil, IBullaFactoringV2_2.FeeParams feeParams);
+    event InvoiceApproved(uint256 indexed invoiceId, uint256 validUntil, PoolTypes.FeeParams feeParams);
     event InvoiceFunded(uint256 indexed invoiceId, uint256 fundedAmount, address indexed originalCreditor, uint256 dueDate, uint16 upfrontBps, uint256 protocolFee, address fundsReceiver);
     event InvoiceKickbackAmountSent(uint256 indexed invoiceId, uint256 kickbackAmount, address indexed originalCreditor);
 
@@ -37,7 +37,7 @@ contract TestPrincipalAmountOverride is CommonSetup {
         
         // Setup initial deposit for most tests
         vm.startPrank(alice);
-        bullaFactoring.deposit(500000, alice); // Large deposit for testing
+        _deposit(500000, alice); // Large deposit for testing
         vm.stopPrank();
     }
 
@@ -61,7 +61,7 @@ contract TestPrincipalAmountOverride is CommonSetup {
         vm.stopPrank();
         
         // Should use original calculation (invoice amount - paid amount)
-        (,,,,,,,,uint256 initialInvoiceValue, uint256 initialPaidAmount,,,,) = bullaFactoring.approvedInvoices(invoiceId);
+        (,,,,,,,,uint256 initialInvoiceValue, uint256 initialPaidAmount,,,,) = _approvedInvoices(invoiceId);
         assertEq(initialInvoiceValue, invoiceAmount - paidAmount);
         assertEq(initialPaidAmount, paidAmount);
     }
@@ -80,7 +80,7 @@ contract TestPrincipalAmountOverride is CommonSetup {
         _approveInvoice(invoiceId, interestApr, spreadBps, upfrontBps, overrideAmount);
         vm.stopPrank();
         
-        (,,,,,,,,uint256 initialInvoiceValue,,,,,) = bullaFactoring.approvedInvoices(invoiceId);
+        (,,,,,,,,uint256 initialInvoiceValue,,,,,) = _approvedInvoices(invoiceId);
         assertEq(initialInvoiceValue, overrideAmount);
         assertTrue(initialInvoiceValue > invoiceAmount);
     }
@@ -98,7 +98,7 @@ contract TestPrincipalAmountOverride is CommonSetup {
         _approveInvoice(invoiceId, interestApr, spreadBps, upfrontBps, overrideAmount);
         vm.stopPrank();
         
-        (,,,,,,,,uint256 initialInvoiceValue,,,,,) = bullaFactoring.approvedInvoices(invoiceId);
+        (,,,,,,,,uint256 initialInvoiceValue,,,,,) = _approvedInvoices(invoiceId);
         assertEq(initialInvoiceValue, overrideAmount);
         assertTrue(initialInvoiceValue < invoiceAmount);
     }
@@ -119,7 +119,7 @@ contract TestPrincipalAmountOverride is CommonSetup {
         _approveInvoice(invoiceId, interestApr, spreadBps, upfrontBps, overrideAmount);
         vm.stopPrank();
         
-        (uint256 fundedAmountGross, , , , , , ) = bullaFactoring.calculateTargetFees(invoiceId, upfrontPercentage);
+        (uint256 fundedAmountGross, , , , , , ) = _calculateTargetFees(invoiceId, upfrontPercentage);
         
         // Should be 80% of overrideAmount - fundedAmountGross now includes protocol fee
         uint256 expectedGross = (overrideAmount * upfrontPercentage) / 10000;
@@ -141,12 +141,12 @@ contract TestPrincipalAmountOverride is CommonSetup {
 
         // Fund the invoice
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId);
         uint256 fundedAmount = _fundInvoice(invoiceId, upfrontBps, address(0));
         vm.stopPrank();
         
         // Verify funding is based on overrideAmount amount
-        (,,,,,,uint256 fundedAmountGross, uint256 fundedAmountNet,,,,,,) = bullaFactoring.approvedInvoices(invoiceId);
+        (,,,,,,uint256 fundedAmountGross, uint256 fundedAmountNet,,,,,,) = _approvedInvoices(invoiceId);
         assertTrue(fundedAmountGross > 0);
         assertTrue(fundedAmountNet > 0);
         assertEq(fundedAmount, fundedAmountNet);
@@ -168,8 +168,8 @@ contract TestPrincipalAmountOverride is CommonSetup {
         // Should revert due to insufficient funds
         // fundedAmountGross now includes protocol fee: 700000 * 80% = 560000
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId);
-        vm.expectRevert(abi.encodeWithSelector(BullaFactoringV2_2.InsufficientFunds.selector, 500000, 560000));
+        bullaClaim.approve(_creditModuleAddress(), invoiceId);
+        vm.expectRevert(abi.encodeWithSelector(PoolTypes.InsufficientFunds.selector, 500000, 560000));
         _fundInvoiceExpectRevert(invoiceId, upfrontBps, address(0));
         vm.stopPrank();
     }
@@ -191,7 +191,7 @@ contract TestPrincipalAmountOverride is CommonSetup {
 
         // Fund the invoice
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId);
         _fundInvoice(invoiceId, upfrontBps, address(0));
         vm.stopPrank();
         
@@ -199,7 +199,7 @@ contract TestPrincipalAmountOverride is CommonSetup {
         vm.warp(block.timestamp + 30 days);
         payInvoice(invoiceId, invoiceAmount);
         
-        (uint256 kickbackAmount,,,) = bullaFactoring.calculateKickbackAmount(invoiceId);
+        (uint256 kickbackAmount,,,) = _calculateKickbackAmount(invoiceId);
         
         // Should have kickback since overrideAmount was higher than actual payment
         assertTrue(kickbackAmount > 0);
@@ -220,7 +220,7 @@ contract TestPrincipalAmountOverride is CommonSetup {
 
         // Fund the invoice
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId);
         _fundInvoice(invoiceId, upfrontBps, address(0));
         vm.stopPrank();
         
@@ -228,7 +228,7 @@ contract TestPrincipalAmountOverride is CommonSetup {
         vm.warp(block.timestamp + 30 days);
         payInvoice(invoiceId, invoiceAmount);
         
-        (uint256 kickbackAmount,,,) = bullaFactoring.calculateKickbackAmount(invoiceId);
+        (uint256 kickbackAmount,,,) = _calculateKickbackAmount(invoiceId);
         
         // Should have significant kickback since payment exceeds overrideAmount
         assertTrue(kickbackAmount > 0);
@@ -240,7 +240,7 @@ contract TestPrincipalAmountOverride is CommonSetup {
         uint256 invoiceAmount = 100000;
         uint256 overrideAmount = 75000;
         
-        uint256 initialPrice = bullaFactoring.pricePerShare();
+        uint256 initialPrice = _pricePerShare();
         
         // Create and fund invoice with overrideAmount
         vm.startPrank(bob);
@@ -252,7 +252,7 @@ contract TestPrincipalAmountOverride is CommonSetup {
         vm.stopPrank();
 
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId);
         _fundInvoice(invoiceId, upfrontBps, address(0));
         vm.stopPrank();
         
@@ -261,7 +261,7 @@ contract TestPrincipalAmountOverride is CommonSetup {
         payInvoice(invoiceId, invoiceAmount);
         
         
-        uint256 finalPrice = bullaFactoring.pricePerShare();
+        uint256 finalPrice = _pricePerShare();
         
         // Price should have increased due to gains
         assertTrue(finalPrice > initialPrice);
@@ -287,14 +287,14 @@ contract TestPrincipalAmountOverride is CommonSetup {
             vm.stopPrank();
 
             vm.startPrank(bob);
-            bullaClaim.approve(address(bullaFactoring), invoiceIds[i]);
+            bullaClaim.approve(_creditModuleAddress(), invoiceIds[i]);
             _fundInvoice(invoiceIds[i], upfrontBps, address(0));
             vm.stopPrank();
         }
         
         // Verify each invoice uses its respective overrideAmount for calculations
         for (uint i = 0; i < 3; i++) {
-            (,,,,,,,,uint256 initialInvoiceValue,,,,,) = bullaFactoring.approvedInvoices(invoiceIds[i]);
+            (,,,,,,,,uint256 initialInvoiceValue,,,,,) = _approvedInvoices(invoiceIds[i]);
             if (overrides[i] == 0) {
                 assertEq(initialInvoiceValue, invoiceAmount); // Original amount
             } else {
@@ -323,7 +323,7 @@ contract TestPrincipalAmountOverride is CommonSetup {
         _approveInvoice(invoiceId, interestApr, spreadBps, upfrontBps, overrideAmount);
         vm.stopPrank();
         
-        (,,,,,,,,uint256 initialInvoiceValue, uint256 initialPaidAmount,,,,) = bullaFactoring.approvedInvoices(invoiceId);
+        (,,,,,,,,uint256 initialInvoiceValue, uint256 initialPaidAmount,,,,) = _approvedInvoices(invoiceId);
         assertEq(initialInvoiceValue, overrideAmount);
         assertEq(initialPaidAmount, partialPayment);
     }
@@ -364,7 +364,7 @@ contract TestPrincipalAmountOverride is CommonSetup {
         
         // 3. Fund
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId);
         uint256 fundedAmount = _fundInvoice(invoiceId, upfrontBps, address(0));
         vm.stopPrank();
         
@@ -377,7 +377,7 @@ contract TestPrincipalAmountOverride is CommonSetup {
         payInvoice(invoiceId, invoiceAmount);
         
         // Verify all calculations were based on overrideAmount amount
-        assertTrue(bullaFactoring.paidInvoicesGain() > 0);
+        assertTrue(_paidInvoicesGain() > 0);
     }
 
     function testPrincipalAmountOverride_UnfactoringWithOverride() public {
@@ -394,7 +394,7 @@ contract TestPrincipalAmountOverride is CommonSetup {
         vm.stopPrank();
 
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId);
         _fundInvoice(invoiceId, upfrontBps, address(0));
         vm.stopPrank();
         
@@ -405,7 +405,7 @@ contract TestPrincipalAmountOverride is CommonSetup {
         
         // Unfactor
         vm.startPrank(bob);
-        bullaFactoring.unfactorInvoice(invoiceId);
+        _unfactor(invoiceId);
         vm.stopPrank();
         
         uint256 bobBalanceAfter = asset.balanceOf(bob);
@@ -433,7 +433,7 @@ contract TestPrincipalAmountOverride is CommonSetup {
         vm.stopPrank();
         
         // Should allow partial exposure to high-risk invoice
-        (,,,,,,,,uint256 initialInvoiceValue,,,,IBullaFactoringV2_2.FeeParams memory feeParams, ) = bullaFactoring.approvedInvoices(invoiceId);
+        (,,,,,,,,uint256 initialInvoiceValue,,,,PoolTypes.FeeParams memory feeParams, ) = _approvedInvoices(invoiceId);
         assertEq(initialInvoiceValue, conservativeOverrideAmount);
         assertEq(feeParams.targetYieldBps, higherInterestApr);
         assertEq(feeParams.spreadBps, higherSpreadBps);
@@ -445,7 +445,7 @@ contract TestPrincipalAmountOverride is CommonSetup {
         uint256 overrideAmount = 100000; // Factor only portion
         
         // Check initial available funds
-        uint256 initialAssets = bullaFactoring.totalAssets();
+        uint256 initialAssets = _totalAssets();
         assertTrue(initialAssets >= availableFunds);
         
         // Create and fund invoice with overrideAmount
@@ -458,12 +458,12 @@ contract TestPrincipalAmountOverride is CommonSetup {
         vm.stopPrank();
 
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId);
         uint256 funded = _fundInvoice(invoiceId, upfrontBps, address(0));
         vm.stopPrank();
         
         // Should have remaining capacity for other invoices
-        uint256 remainingCapacity = bullaFactoring.totalAssets();
+        uint256 remainingCapacity = _totalAssets();
         assertTrue(remainingCapacity > 0);
         assertTrue(funded < invoiceAmount); // Funded less than full invoice
     }
@@ -488,8 +488,8 @@ contract TestPrincipalAmountOverride is CommonSetup {
 
         // Fund both
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId1);
-        bullaClaim.approve(address(bullaFactoring), invoiceId2);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId1);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId2);
         uint256 funded1 = _fundInvoice(invoiceId1, upfrontBps, address(0));
         uint256 funded2 = _fundInvoice(invoiceId2, upfrontBps, address(0));
         vm.stopPrank();
@@ -499,13 +499,13 @@ contract TestPrincipalAmountOverride is CommonSetup {
         
         // Pay both and verify gains
         vm.warp(block.timestamp + 30 days);
-        uint256 gainBefore = bullaFactoring.paidInvoicesGain();
+        uint256 gainBefore = _paidInvoicesGain();
         payInvoice(invoiceId1, invoiceAmount);
         
-        uint256 gainAfter1 = bullaFactoring.paidInvoicesGain();
+        uint256 gainAfter1 = _paidInvoicesGain();
         payInvoice(invoiceId2, invoiceAmount);
         
-        uint256 gainAfter2 = bullaFactoring.paidInvoicesGain();
+        uint256 gainAfter2 = _paidInvoicesGain();
         
         // Both should generate gains
         assertTrue(gainAfter1 > gainBefore);
