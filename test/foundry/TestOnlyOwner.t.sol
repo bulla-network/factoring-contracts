@@ -2,7 +2,6 @@
 pragma solidity ^0.8.20;
 
 import 'forge-std/Test.sol';
-import { BullaFactoringV2_2 } from 'contracts/BullaFactoring.sol';
 import { PermissionsWithAragon } from 'contracts/PermissionsWithAragon.sol';
 import { PermissionsWithSafe } from 'contracts/PermissionsWithSafe.sol';
 import { BullaClaimV2InvoiceProviderAdapterV2 } from 'contracts/BullaClaimV2InvoiceProviderAdapterV2.sol';
@@ -18,6 +17,7 @@ import "@openzeppelin/contracts/token/ERC721/IERC721.sol";
 import "contracts/interfaces/IBullaFactoring.sol";
 
 import { CommonSetup } from './CommonSetup.t.sol';
+import {PoolTypes} from "./helpers/PoolTypes.sol";
 
 contract TestErrorHandlingAndEdgeCases is CommonSetup {
     event GracePeriodDaysChanged(uint256 newGracePeriodDays);
@@ -28,82 +28,82 @@ contract TestErrorHandlingAndEdgeCases is CommonSetup {
     function testSetUnderwriterOnlyCalledByOwner() public {
         vm.startPrank(bob);
         vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, bob));
-        bullaFactoring.setUnderwriter(alice);
+        _setUnderwriter(alice);
         vm.stopPrank();
     }
 
     function testSetApprovalDurationOnlyCalledByOwner() public {
         vm.startPrank(bob);
         vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, bob));
-        bullaFactoring.setApprovalDuration(10);
+        _setApprovalDuration(10);
         vm.stopPrank();
     }
 
     function testSetGracePeriodDaysOnlyCalledByOwner() public {
         vm.startPrank(bob);
         vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, bob));
-        bullaFactoring.setGracePeriodDays(10);
+        _setGracePeriodDays(10);
         vm.stopPrank();
     }
 
     function testWithdrawAdminFeesOnlyCalledByOwner() public {
         vm.startPrank(bob);
         vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, bob));
-        bullaFactoring.withdrawAdminFeesAndSpreadGains();
+        _withdrawAdminFeesAndSpreadGains();
         vm.stopPrank();
     }
 
     function testSetBullaDaoAddressOnlyCalledByOwner() public {
         vm.startPrank(bob);
-        vm.expectRevert(abi.encodeWithSelector(BullaFactoringV2_2.CallerNotBullaDao.selector));
-        bullaFactoring.setBullaDaoAddress(bob);
+        vm.expectRevert(abi.encodeWithSelector(PoolTypes.CallerNotBullaDao.selector));
+        _setBullaDaoAddress(bob);
         vm.stopPrank();
     }
 
     function testSetProtocolFeeBpsOnlyCalledByOwner() public {
         vm.startPrank(bob);
-        vm.expectRevert(abi.encodeWithSelector(BullaFactoringV2_2.CallerNotBullaDao.selector));
-        bullaFactoring.setProtocolFeeBps(0);
+        vm.expectRevert(abi.encodeWithSelector(PoolTypes.CallerNotBullaDao.selector));
+        _setProtocolFeeBps(0);
         vm.stopPrank();
     }
 
     function testSetAdminFeeBpsOnlyCalledByOwner() public {
         vm.startPrank(bob);
         vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, bob));
-        bullaFactoring.setAdminFeeBps(0);
+        _setAdminFeeBps(0);
         vm.stopPrank();
     }
 
     function testSetDepositPermissionsOnlyCalledByOwner() public {
         vm.startPrank(bob);
         vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, bob));
-        bullaFactoring.setDepositPermissions(bob);
+        _setDepositPermissions(bob);
         vm.stopPrank();
     }
 
     function testSetFactoringPermissionsOnlyCalledByOwner() public {
         vm.startPrank(bob);
         vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, bob));
-        bullaFactoring.setFactoringPermissions(bob);
+        _setFactoringPermissions(bob);
         vm.stopPrank();
     }
 
     function testSetTargetYieldOnlyCalledByOwner() public {
         vm.startPrank(bob);
         vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, bob));
-        bullaFactoring.setTargetYield(0);
+        _setTargetYield(0);
         vm.stopPrank();
     }
 
     function testSetUnderwriterEmitsEvent() public {
-        address oldUnderwriter = bullaFactoring.underwriter();
+        address oldUnderwriter = _poolUnderwriter();
         address newUnderwriter = alice;
         
         vm.expectEmit(true, true, true, true);
         emit UnderwriterChanged(oldUnderwriter, newUnderwriter);
-        bullaFactoring.setUnderwriter(newUnderwriter);
+        _setUnderwriter(newUnderwriter);
         
-        assertEq(bullaFactoring.underwriter(), newUnderwriter, "Underwriter should be updated");
+        assertEq(_poolUnderwriter(), newUnderwriter, "Underwriter should be updated");
     }
 
     function testSetGracePeriodDaysEmitsEvent() public {
@@ -111,9 +111,9 @@ contract TestErrorHandlingAndEdgeCases is CommonSetup {
         
         vm.expectEmit(true, true, true, true);
         emit GracePeriodDaysChanged(newGracePeriodDays);
-        bullaFactoring.setGracePeriodDays(newGracePeriodDays);
+        _setGracePeriodDays(newGracePeriodDays);
         
-        assertEq(bullaFactoring.gracePeriodDays(), newGracePeriodDays, "Grace period days should be updated");
+        assertEq(_gracePeriodDays(), newGracePeriodDays, "Grace period days should be updated");
     }
 
     function testSetApprovalDurationEmitsEvent() public {
@@ -121,9 +121,9 @@ contract TestErrorHandlingAndEdgeCases is CommonSetup {
         
         vm.expectEmit(true, true, true, true);
         emit ApprovalDurationChanged(newApprovalDuration);
-        bullaFactoring.setApprovalDuration(newApprovalDuration);
+        _setApprovalDuration(newApprovalDuration);
         
-        assertEq(bullaFactoring.approvalDuration(), newApprovalDuration, "Approval duration should be updated");
+        assertEq(_approvalDuration(), newApprovalDuration, "Approval duration should be updated");
     }
 
     function testSetRedeemPermissionsEmitsEvent() public {
@@ -131,8 +131,8 @@ contract TestErrorHandlingAndEdgeCases is CommonSetup {
         
         vm.expectEmit(true, true, true, true);
         emit RedeemPermissionsChanged(newRedeemPermissions);
-        bullaFactoring.setRedeemPermissions(newRedeemPermissions);
+        _setRedeemPermissions(newRedeemPermissions);
         
-        assertEq(address(bullaFactoring.redeemPermissions()), newRedeemPermissions, "Redeem permissions should be updated");
+        assertEq(address(_redeemPermissions()), newRedeemPermissions, "Redeem permissions should be updated");
     }
 }

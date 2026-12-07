@@ -21,8 +21,8 @@ import { CommonSetup } from './CommonSetup.t.sol';
 
 contract TestWithdraw is CommonSetup {    
     function testInvestorWithdrawAllFunds() public {
-        assertEq(bullaFactoring.totalSupply(), 0, "Total supply should be 0");
-        assertEq(bullaFactoring.balanceOf(alice), 0, "Alice's balance should start at 0");
+        assertEq(_shareToken().totalSupply(), 0, "Total supply should be 0");
+        assertEq(_shareToken().balanceOf(alice), 0, "Alice's balance should start at 0");
 
         dueBy = block.timestamp + 60 days; // Invoice due in 60 days
         uint256 invoiceAmount = 100000; // Invoice amount is $100000
@@ -33,7 +33,7 @@ contract TestWithdraw is CommonSetup {
 
         uint256 initialDeposit = 200000;
         vm.startPrank(alice);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         // Creditor creates the invoice
@@ -48,7 +48,7 @@ contract TestWithdraw is CommonSetup {
 
         // creditor funds the invoice
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId);
         _fundInvoice(invoiceId, upfrontBps, address(0));
         vm.stopPrank();
 
@@ -64,9 +64,9 @@ contract TestWithdraw is CommonSetup {
 
         // Alice redeems all her funds
         vm.startPrank(alice);
-        uint aliceBalance = bullaFactoring.balanceOf(alice);
-        uint assetsToWithdraw = bullaFactoring.convertToAssets(aliceBalance);
-        bullaFactoring.withdraw(assetsToWithdraw, alice, alice);
+        uint aliceBalance = _shareToken().balanceOf(alice);
+        uint assetsToWithdraw = _convertToAssets(aliceBalance);
+        _withdraw(assetsToWithdraw, alice, alice);
         vm.stopPrank();
 
         uint aliceBalanceAfterRedemption = asset.balanceOf(alice);
@@ -75,16 +75,16 @@ contract TestWithdraw is CommonSetup {
 
         assertGt(aliceBalanceAfterRedemption + invoiceAmount, aliceInitialBalance , "Alice's balance should be greater than her initial deposit after redemption");
 
-        assertEq(bullaFactoring.balanceOf(alice), 0, "Alice's balance should be 0 after full withdrawal");
+        assertEq(_shareToken().balanceOf(alice), 0, "Alice's balance should be 0 after full withdrawal");
 
-        bullaFactoring.withdrawAdminFeesAndSpreadGains(); 
+        _withdrawAdminFeesAndSpreadGains(); 
     }
 
      function testWithdrawIsEquivalentToRedemption() public {
         uint256 initialDeposit = 1000000000000000; // 1,000,000 USDC
         // initial deposit
         vm.startPrank(alice);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         uint256 invoiceAmount = 100000000000; // 100,000 USDC
@@ -98,7 +98,7 @@ contract TestWithdraw is CommonSetup {
         vm.stopPrank();
 
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId1);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId1);
         _fundInvoice(invoiceId1, 10000, address(0));
         vm.stopPrank();
 
@@ -114,15 +114,15 @@ contract TestWithdraw is CommonSetup {
 
         // Alice redeems all her funds
         vm.startPrank(alice);
-        bullaFactoring.redeem(bullaFactoring.balanceOf(alice), alice, alice);
+        _redeem(_shareToken().balanceOf(alice), alice, alice);
         vm.stopPrank();
         
-        assertEq(bullaFactoring.balanceOf(alice), 0, "Alice redeem all her shares");
+        assertEq(_shareToken().balanceOf(alice), 0, "Alice redeem all her shares");
                 
         dueDate = block.timestamp + 30 days;
         // second identical deposit
         vm.startPrank(alice);
-        uint256 initialShares = bullaFactoring.deposit(initialDeposit, alice);
+        uint256 initialShares = _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         // Create and fund second invoice, identical to the first
@@ -133,7 +133,7 @@ contract TestWithdraw is CommonSetup {
         vm.stopPrank();
 
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId2);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId2);
         _fundInvoice(invoiceId2, 10000, address(0));
         vm.stopPrank();
 
@@ -148,12 +148,12 @@ contract TestWithdraw is CommonSetup {
 
         // Alice withdraws all her funds
         vm.startPrank(alice);
-        uint aliceBalance = bullaFactoring.balanceOf(alice);
-        uint sharesWithdrawn = bullaFactoring.withdraw(bullaFactoring.totalAssets(), alice, alice);
+        uint aliceBalance = _shareToken().balanceOf(alice);
+        uint sharesWithdrawn = _withdraw(_totalAssets(), alice, alice);
         vm.stopPrank();
         
         assertEq(aliceBalance, sharesWithdrawn, "shares withdrawn equals alice's balance");
-        assertEq(bullaFactoring.balanceOf(alice), 0, "Alice redeem all her shares");
+        assertEq(_shareToken().balanceOf(alice), 0, "Alice redeem all her shares");
         assertEq(sharesWithdrawn, initialShares, "Assets withdrawn should be equal to assets redeemed in identical scenario");
     }
 
@@ -165,7 +165,7 @@ contract TestWithdraw is CommonSetup {
 
         uint256 initialDeposit = 200000;
         vm.startPrank(alice);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         // Creditor creates the invoice
@@ -180,7 +180,7 @@ contract TestWithdraw is CommonSetup {
 
         // creditor funds the invoice
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId);
         _fundInvoice(invoiceId, upfrontBps, address(0));
         vm.stopPrank();
 
@@ -198,15 +198,15 @@ contract TestWithdraw is CommonSetup {
 
         // Alice withdraws all her funds
         vm.startPrank(alice);
-        uint aliceBalance = bullaFactoring.balanceOf(alice);
-        uint assetsToWithdraw = bullaFactoring.convertToAssets(aliceBalance);
+        uint aliceBalance = _shareToken().balanceOf(alice);
+        uint assetsToWithdraw = _convertToAssets(aliceBalance);
 
-        assertEq(bullaFactoring.maxWithdraw(alice), assetsToWithdraw, "Alice is about to withdraw the most that she can");
+        assertEq(_maxWithdraw(alice), assetsToWithdraw, "Alice is about to withdraw the most that she can");
 
-        bullaFactoring.withdraw(assetsToWithdraw, alice, alice);
+        _withdraw(assetsToWithdraw, alice, alice);
         vm.stopPrank();
 
-        assertEq(bullaFactoring.totalAssets(), 0, "availableAssets should be zero");
+        assertEq(_totalAssets(), 0, "availableAssets should be zero");
     }
 
     function testBalanceOfFundShouldBeZeroAfterAllFeeWithdrawals() public {
@@ -217,7 +217,7 @@ contract TestWithdraw is CommonSetup {
 
         uint256 initialDeposit = 20000000;
         vm.startPrank(alice);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         // Creditor creates the invoice
@@ -232,7 +232,7 @@ contract TestWithdraw is CommonSetup {
 
         // creditor funds the invoice
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId);
         _fundInvoice(invoiceId, upfrontBps, address(0));
         vm.stopPrank();
 
@@ -250,35 +250,35 @@ contract TestWithdraw is CommonSetup {
 
         // Alice withdraws all her funds
         vm.startPrank(alice);
-        uint aliceBalance = bullaFactoring.balanceOf(alice);
-        uint assetsToWithdraw = bullaFactoring.convertToAssets(aliceBalance);
-        bullaFactoring.withdraw(assetsToWithdraw, alice, alice);
+        uint aliceBalance = _shareToken().balanceOf(alice);
+        uint assetsToWithdraw = _convertToAssets(aliceBalance);
+        _withdraw(assetsToWithdraw, alice, alice);
         vm.stopPrank();
 
-        assertEq(bullaFactoring.totalAssets(), 0, "availableAssets should be zero");
-        assertEq(bullaFactoring.balanceOf(alice), 0, "Alice should have no balance left");
+        assertEq(_totalAssets(), 0, "availableAssets should be zero");
+        assertEq(_shareToken().balanceOf(alice), 0, "Alice should have no balance left");
 
         // withdraw all fess
-        bullaFactoring.withdrawAdminFeesAndSpreadGains();
-        assertEq(bullaFactoring.adminFeeBalance(), 0, "Admin fee balance should be 0");
+        _withdrawAdminFeesAndSpreadGains();
+        assertEq(_adminFeeBalance(), 0, "Admin fee balance should be 0");
 
         vm.prank(bullaDao);
-        bullaFactoring.withdrawProtocolFees();
-        assertEq(bullaFactoring.protocolFeeBalance(), 0, "Protocol fee balance should be 0");
+        _withdrawProtocolFees();
+        assertEq(_protocolFeeBalance(), 0, "Protocol fee balance should be 0");
         vm.stopPrank();
 
         // Insurance premiums are withheld at funding and remain in pool cash until the insurer
         // withdraws them — drain insuranceBalance too before asserting pool cash is empty.
-        vm.prank(bullaFactoring.insurer());
-        bullaFactoring.withdrawInsuranceBalance();
-        assertEq(bullaFactoring.insuranceBalance(), 0, "Insurance balance should be 0");
+        vm.prank(_insurer());
+        _withdrawInsuranceBalance();
+        assertEq(_insuranceBalance(), 0, "Insurance balance should be 0");
 
-        assertEq(asset.balanceOf(address(bullaFactoring)), 0, "Bulla Factoring should have no balance left");
+        assertEq(_poolAssetBalance(), 0, "Bulla Factoring should have no balance left");
     }
 
     function testConvertToAssetsReturnsSharesWhenNoSupply() public {
         vm.startPrank(alice);
-        assertEq(bullaFactoring.convertToAssets(1000), 1000, "Assets should be equal to shares if no shares/no capital deposited");
+        assertEq(_convertToAssets(1000), 1000, "Assets should be equal to shares if no shares/no capital deposited");
         vm.stopPrank();
 
     }
@@ -286,7 +286,7 @@ contract TestWithdraw is CommonSetup {
     function testOnlyAuthorizedDepositorsCanWithdraw() public {
         vm.startPrank(userWithoutPermissions);
         vm.expectRevert(abi.encodeWithSignature("UnauthorizedWithdrawal(address)", userWithoutPermissions));
-        bullaFactoring.withdraw(1 ether, userWithoutPermissions, alice);
+        _withdraw(1 ether, userWithoutPermissions, alice);
         vm.stopPrank();
     }
 
@@ -295,12 +295,12 @@ contract TestWithdraw is CommonSetup {
 
         // Alice deposits
         vm.startPrank(alice);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _deposit(initialDeposit, alice);
 
         // Alice tries to send BFTs to unauthorized user — transfer restricted
-        uint sharesBalance = bullaFactoring.balanceOf(alice);
+        uint sharesBalance = _shareToken().balanceOf(alice);
         vm.expectRevert(abi.encodeWithSignature("UnauthorizedTransfer(address)", userWithoutPermissions));
-        IERC20(address(bullaFactoring)).transfer(userWithoutPermissions, sharesBalance);
+        _shareToken().transfer(userWithoutPermissions, sharesBalance);
         vm.stopPrank();
 
         // Even if we grant deposit permissions (to allow receiving tokens),
@@ -308,16 +308,16 @@ contract TestWithdraw is CommonSetup {
         depositPermissions.allow(userWithoutPermissions);
 
         vm.startPrank(alice);
-        IERC20(address(bullaFactoring)).transfer(userWithoutPermissions, sharesBalance);
+        _shareToken().transfer(userWithoutPermissions, sharesBalance);
         vm.stopPrank();
 
         vm.startPrank(userWithoutPermissions);
-        IERC20(address(bullaFactoring)).approve(alice, initialDeposit);
+        _shareToken().approve(alice, initialDeposit);
         vm.stopPrank();
 
         vm.startPrank(alice);
         vm.expectRevert(abi.encodeWithSignature("UnauthorizedWithdrawal(address)", userWithoutPermissions));
-        bullaFactoring.withdraw(initialDeposit, userWithoutPermissions, userWithoutPermissions);
+        _withdraw(initialDeposit, userWithoutPermissions, userWithoutPermissions);
         vm.stopPrank();
     }
 }

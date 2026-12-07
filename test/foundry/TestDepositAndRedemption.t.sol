@@ -16,10 +16,11 @@ import "@openzeppelin/contracts/token/ERC721/IERC721.sol";
 import "contracts/interfaces/IBullaFactoring.sol";
 
 import { CommonSetup } from './CommonSetup.t.sol';
+import {PoolTypes} from "./helpers/PoolTypes.sol";
 
 
 contract TestDepositAndRedemption is CommonSetup {
-    event InvoiceApproved(uint256 indexed invoiceId, uint256 validUntil, IBullaFactoringV2_2.FeeParams feeParams);
+    event InvoiceApproved(uint256 indexed invoiceId, uint256 validUntil, PoolTypes.FeeParams feeParams);
     event InvoiceFunded(uint256 indexed invoiceId, uint256 fundedAmount, address indexed originalCreditor, uint256 dueDate, uint16 upfrontBps, uint256 protocolFee, address fundsReceiver);
     event ActivePaidInvoicesReconciled(uint256[] paidInvoiceIds);
     event InvoicePaid(uint256 indexed invoiceId, uint256 trueInterest, uint256 trueSpreadAmount, uint256 trueAdminFee, uint256 fundedAmountNet, uint256 kickbackAmount, address indexed originalCreditor);
@@ -31,7 +32,7 @@ contract TestDepositAndRedemption is CommonSetup {
     function testWhitelistDeposit() public {
         vm.startPrank(userWithoutPermissions);
         vm.expectRevert(abi.encodeWithSignature("UnauthorizedDeposit(address)", userWithoutPermissions));
-        bullaFactoring.deposit(1 ether, alice);
+        _deposit(1 ether, alice);
         vm.stopPrank();
     }
     
@@ -39,12 +40,12 @@ contract TestDepositAndRedemption is CommonSetup {
         uint256 initialBalanceAlice = asset.balanceOf(alice);
         uint256 initialDepositAlice = 10 ether;
         vm.startPrank(alice);
-        bullaFactoring.deposit(initialDepositAlice, alice);
+        _deposit(initialDepositAlice, alice);
         vm.stopPrank();
 
         // Alice redeems all her funds
         vm.startPrank(alice);
-        bullaFactoring.redeem(bullaFactoring.balanceOf(alice), alice, alice);
+        _redeem(_shareToken().balanceOf(alice), alice, alice);
         vm.stopPrank();
 
         uint256 aliceBalanceAfterRedemption = asset.balanceOf(alice);
@@ -53,18 +54,18 @@ contract TestDepositAndRedemption is CommonSetup {
         // New depositor Bob comes in
         uint256 initialDepositBob = 20 ether;
         vm.startPrank(bob);
-        bullaFactoring.deposit(initialDepositBob, bob);
+        _deposit(initialDepositBob, bob);
         vm.stopPrank();
 
-        assertEq(1000, bullaFactoring.previewRedeem(1000), "Price should go back to the scaling factor for new depositor in empty asset vault");
+        assertEq(1000, _previewRedeem(1000), "Price should go back to the scaling factor for new depositor in empty asset vault");
     }
     
     function testAvailableAssetsLessThanTotal() public {
         // Alice deposits into the fund
         uint256 initialDepositAlice = 20000000000000;
         vm.startPrank(alice);
-        asset.approve(address(bullaFactoring), initialDepositAlice);
-        bullaFactoring.deposit(initialDepositAlice, alice);
+        _approveAssetToPool(initialDepositAlice);
+        _deposit(initialDepositAlice, alice);
         vm.stopPrank();
 
         // Bob funds an invoice
@@ -75,7 +76,7 @@ contract TestDepositAndRedemption is CommonSetup {
         _approveInvoice(invoiceId, interestApr, spreadBps, upfrontBps, 0);
         vm.stopPrank();
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId);
         _fundInvoice(invoiceId, upfrontBps, address(0));
         vm.stopPrank();
 
@@ -89,14 +90,14 @@ contract TestDepositAndRedemption is CommonSetup {
 
         // insuranceBalance also sits in pool cash earmarked for the insurer and is excluded
         // from totalAssets(), so it must be added back to reconcile the balance invariant.
-        uint fees =  bullaFactoring.adminFeeBalance() + bullaFactoring.protocolFeeBalance() + bullaFactoring.insuranceBalance();
+        uint fees =  _adminFeeBalance() + _protocolFeeBalance() + _insuranceBalance();
 
-        assertEq(asset.balanceOf(address(bullaFactoring)), bullaFactoring.totalAssets() + fees, "Available Assets should be lower than total assets by the sum of fees");
+        assertEq(_poolAssetBalance(), _totalAssets() + fees, "Available Assets should be lower than total assets by the sum of fees");
     }
 
     function testInvestorRedeemsAllFunds() public {
-        assertEq(bullaFactoring.totalSupply(), 0, "Total supply should be 0");
-        assertEq(bullaFactoring.balanceOf(alice), 0, "Alice's balance should start at 0");
+        assertEq(_shareToken().totalSupply(), 0, "Total supply should be 0");
+        assertEq(_shareToken().balanceOf(alice), 0, "Alice's balance should start at 0");
 
         dueBy = block.timestamp + 60 days; // Invoice due in 60 days
         uint256 invoiceAmount = 100000; // Invoice amount is $100000
@@ -107,7 +108,7 @@ contract TestDepositAndRedemption is CommonSetup {
 
         uint256 initialDeposit = 200000;
         vm.startPrank(alice);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         // Creditor creates the invoice
@@ -117,7 +118,7 @@ contract TestDepositAndRedemption is CommonSetup {
 
         // Underwriter approves the invoice
         vm.startPrank(underwriter);
-        IBullaFactoringV2_2.FeeParams memory expectedFeeParams = IBullaFactoringV2_2.FeeParams({
+        PoolTypes.FeeParams memory expectedFeeParams = PoolTypes.FeeParams({
             targetYieldBps: interestApr,
             spreadBps: spreadBps,
             upfrontBps: upfrontBps,
@@ -128,16 +129,16 @@ contract TestDepositAndRedemption is CommonSetup {
         });
         
         vm.expectEmit(true, true, true, true);
-        emit InvoiceApproved(invoiceId, block.timestamp + bullaFactoring.approvalDuration(), expectedFeeParams);
+        emit InvoiceApproved(invoiceId, block.timestamp + _approvalDuration(), expectedFeeParams);
         _approveInvoice(invoiceId, interestApr, spreadBps, upfrontBps, 0);
         vm.stopPrank();
 
         // creditor funds the invoice
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId);
         
         // Calculate expected funded amount (calculateTargetFees now includes insurance premium)
-        (, , , , , , uint256 expectedFundedAmount) = bullaFactoring.calculateTargetFees(invoiceId, upfrontBps);
+        (, , , , , , uint256 expectedFundedAmount) = _calculateTargetFees(invoiceId, upfrontBps);
 
         vm.expectEmit(true, true, true, true);
         emit InvoiceFunded(invoiceId, expectedFundedAmount, bob, dueBy, upfrontBps, 250, address(bob));
@@ -156,7 +157,7 @@ contract TestDepositAndRedemption is CommonSetup {
 
         // Alice redeems all her funds
         vm.startPrank(alice);
-        uint redeemedAmount = bullaFactoring.redeem(bullaFactoring.balanceOf(alice), alice, alice);
+        uint redeemedAmount = _redeem(_shareToken().balanceOf(alice), alice, alice);
         vm.stopPrank();
 
         uint aliceBalanceAfterRedemption = asset.balanceOf(alice);
@@ -165,16 +166,16 @@ contract TestDepositAndRedemption is CommonSetup {
 
         assertGt(aliceBalanceAfterRedemption + invoiceAmount, aliceInitialBalance , "Alice's balance should be greater than her initial deposit after redemption");
 
-        assertEq(bullaFactoring.balanceOf(alice), 0, "Alice's balance should be 0 after full redemption");
+        assertEq(_shareToken().balanceOf(alice), 0, "Alice's balance should be 0 after full redemption");
 
         // Expect fee withdrawal events
-        uint256 adminFeeAmount = bullaFactoring.adminFeeBalance();
+        uint256 adminFeeAmount = _adminFeeBalance();
         
         if (adminFeeAmount > 0) {
             vm.expectEmit(true, true, true, true);
             emit AdminFeesWithdrawn(address(this), adminFeeAmount);
         }
-        bullaFactoring.withdrawAdminFeesAndSpreadGains(); 
+        _withdrawAdminFeesAndSpreadGains(); 
     }
 
     function testMaxRedemtionIsZeroAfterAllRedemptions() public {
@@ -185,7 +186,7 @@ contract TestDepositAndRedemption is CommonSetup {
 
         uint256 initialDeposit = 200000;
         vm.startPrank(alice);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         // Creditor creates the invoice
@@ -200,7 +201,7 @@ contract TestDepositAndRedemption is CommonSetup {
 
         // creditor funds the invoice
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId);
         _fundInvoice(invoiceId, upfrontBps, address(0));
         vm.stopPrank();
 
@@ -218,11 +219,11 @@ contract TestDepositAndRedemption is CommonSetup {
 
         // Alice redeems all her funds
         vm.startPrank(alice);
-        bullaFactoring.redeem(bullaFactoring.balanceOf(alice), alice, alice);
+        _redeem(_shareToken().balanceOf(alice), alice, alice);
         vm.stopPrank();
 
-        assertEq(bullaFactoring.maxRedeem(), 0, "maxRedeem should be zero");
-        assertEq(bullaFactoring.totalAssets(), 0, "availableAssets should be zero");
+        assertEq(_maxRedeem(), 0, "maxRedeem should be zero");
+        assertEq(_totalAssets(), 0, "availableAssets should be zero");
     }
 
     function testBalanceOfFundShouldBeZeroAfterAllFeeWithdrawals() public {
@@ -233,7 +234,7 @@ contract TestDepositAndRedemption is CommonSetup {
 
         uint256 initialDeposit = 20000000;
         vm.startPrank(alice);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         // Creditor creates the invoice
@@ -248,7 +249,7 @@ contract TestDepositAndRedemption is CommonSetup {
 
         // creditor funds the invoice
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId);
         _fundInvoice(invoiceId, upfrontBps, address(0));
         vm.stopPrank();
 
@@ -266,34 +267,34 @@ contract TestDepositAndRedemption is CommonSetup {
 
         // Alice redeems all her funds
         vm.startPrank(alice);
-        bullaFactoring.redeem(bullaFactoring.balanceOf(alice), alice, alice);
+        _redeem(_shareToken().balanceOf(alice), alice, alice);
         vm.stopPrank();
 
-        assertEq(bullaFactoring.maxRedeem(), 0, "maxRedeem should be zero");
-        assertEq(bullaFactoring.totalAssets(), 0, "availableAssets should be zero");
-        assertEq(bullaFactoring.balanceOf(alice), 0, "Alice should have no balance left");
+        assertEq(_maxRedeem(), 0, "maxRedeem should be zero");
+        assertEq(_totalAssets(), 0, "availableAssets should be zero");
+        assertEq(_shareToken().balanceOf(alice), 0, "Alice should have no balance left");
 
         // withdraw all fess
-        bullaFactoring.withdrawAdminFeesAndSpreadGains();
-        assertEq(bullaFactoring.adminFeeBalance(), 0, "Admin fee balance should be 0");
+        _withdrawAdminFeesAndSpreadGains();
+        assertEq(_adminFeeBalance(), 0, "Admin fee balance should be 0");
 
-        uint256 protocolFeeAmount = bullaFactoring.protocolFeeBalance();
+        uint256 protocolFeeAmount = _protocolFeeBalance();
         vm.prank(bullaDao);
         if (protocolFeeAmount > 0) {
             vm.expectEmit(true, true, true, true);
             emit ProtocolFeesWithdrawn(bullaDao, protocolFeeAmount);
         }
-        bullaFactoring.withdrawProtocolFees();
-        assertEq(bullaFactoring.protocolFeeBalance(), 0, "Protocol fee balance should be 0");
+        _withdrawProtocolFees();
+        assertEq(_protocolFeeBalance(), 0, "Protocol fee balance should be 0");
         vm.stopPrank();
 
         // Insurance premiums are withheld at funding and remain in pool cash until the insurer
         // withdraws them — drain insuranceBalance too before asserting pool cash is empty.
-        vm.prank(bullaFactoring.insurer());
-        bullaFactoring.withdrawInsuranceBalance();
-        assertEq(bullaFactoring.insuranceBalance(), 0, "Insurance balance should be 0");
+        vm.prank(_insurer());
+        _withdrawInsuranceBalance();
+        assertEq(_insuranceBalance(), 0, "Insurance balance should be 0");
 
-        assertEq(asset.balanceOf(address(bullaFactoring)), 0, "Bulla Factoring should have no balance left");
+        assertEq(_poolAssetBalance(), 0, "Bulla Factoring should have no balance left");
     }
 
     function testDepositPriceDeclinesWhenAccruedProfits() public {
@@ -304,7 +305,7 @@ contract TestDepositAndRedemption is CommonSetup {
 
         uint256 initialDeposit = 10000000;
         vm.startPrank(alice);
-        uint shares1 = bullaFactoring.deposit(initialDeposit, alice);
+        uint shares1 = _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         // Creditor creates the invoice
@@ -319,7 +320,7 @@ contract TestDepositAndRedemption is CommonSetup {
 
         // creditor funds the invoice
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId);
         _fundInvoice(invoiceId, upfrontBps, address(0));
         vm.stopPrank();
 
@@ -328,7 +329,7 @@ contract TestDepositAndRedemption is CommonSetup {
 
         // Alice deposits again
         vm.startPrank(alice);
-        uint shares2 = bullaFactoring.deposit(initialDeposit, alice);
+        uint shares2 = _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         assertGt(shares1, shares2, "Shares issued should be reduced when there is accrued interest in the pool");
@@ -342,7 +343,7 @@ contract TestDepositAndRedemption is CommonSetup {
 
         uint256 initialDeposit = 100000000000;
         vm.startPrank(alice);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         // Creditor creates the invoice
@@ -357,7 +358,7 @@ contract TestDepositAndRedemption is CommonSetup {
 
         // creditor funds the invoice
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId);
         _fundInvoice(invoiceId, upfrontBps, address(0));
         vm.stopPrank();
 
@@ -371,21 +372,21 @@ contract TestDepositAndRedemption is CommonSetup {
         vm.stopPrank();
 
         // Withdraw all fees
-        bullaFactoring.withdrawAdminFeesAndSpreadGains();
+        _withdrawAdminFeesAndSpreadGains();
         vm.prank(bullaDao);
-        bullaFactoring.withdrawProtocolFees();
+        _withdrawProtocolFees();
 
         // Alice redeems all her shares to empty the vault
         vm.startPrank(alice);
-        bullaFactoring.redeem(bullaFactoring.balanceOf(alice), alice, alice);
+        _redeem(_shareToken().balanceOf(alice), alice, alice);
         vm.stopPrank();
 
-        assertEq(bullaFactoring.totalSupply(), 0, "Total supply should be 0");
-        assertEq(bullaFactoring.totalAssets(), 0, "Total assets should be 0");
+        assertEq(_shareToken().totalSupply(), 0, "Total supply should be 0");
+        assertEq(_totalAssets(), 0, "Total assets should be 0");
 
         // Alice deposits again into empty vault
         vm.startPrank(alice);
-        uint shares = bullaFactoring.deposit(initialDeposit, alice);
+        uint shares = _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         assertGt(shares, 0, "Shares still get issued when depositing into an empty vault");
@@ -400,11 +401,11 @@ contract TestDepositAndRedemption is CommonSetup {
         uint256 invoiceAmount =   50000000000;
 
         vm.startPrank(alice);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         // Preview redeem before funding invoice
-        uint256 previewRedeem1 = bullaFactoring.previewRedeem(bullaFactoring.balanceOf(alice) / 2);
+        uint256 previewRedeem1 = _previewRedeem(_shareToken().balanceOf(alice) / 2);
 
         // Creditor creates the invoice
         vm.startPrank(bob);
@@ -418,18 +419,18 @@ contract TestDepositAndRedemption is CommonSetup {
 
         // creditor funds the invoice
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId);
         _fundInvoice(invoiceId, upfrontBps, address(0));
         vm.stopPrank();
 
         // Preview redeem after funding invoice
-        uint256 previewRedeem2 = bullaFactoring.previewRedeem(bullaFactoring.balanceOf(alice) / 2);
+        uint256 previewRedeem2 = _previewRedeem(_shareToken().balanceOf(alice) / 2);
 
         assertEq(previewRedeem1, previewRedeem2, "previewed redemption amounts should be the same after invoice funded");
 
         // Alice redeems all her funds
         vm.startPrank(alice);
-        uint256 redemption = bullaFactoring.redeem(bullaFactoring.balanceOf(alice) / 2, alice, alice);
+        uint256 redemption = _redeem(_shareToken().balanceOf(alice) / 2, alice, alice);
         vm.stopPrank();
 
         assertEq(previewRedeem2, redemption, "previewed redemption amount is the same as actual redemption amount");
@@ -444,11 +445,11 @@ contract TestDepositAndRedemption is CommonSetup {
         uint256 invoiceAmount =   50000000000;
 
         vm.startPrank(alice);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         // Preview withdraw before funding invoice
-        uint256 previewWithdraw1 = bullaFactoring.previewWithdraw(initialDeposit / 2);
+        uint256 previewWithdraw1 = _previewWithdraw(initialDeposit / 2);
 
         // Creditor creates the invoice
         vm.startPrank(bob);
@@ -462,18 +463,18 @@ contract TestDepositAndRedemption is CommonSetup {
 
         // creditor funds the invoice
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId);
         _fundInvoice(invoiceId, upfrontBps, address(0));
         vm.stopPrank();
 
         // Preview withdraw after funding invoice
-        uint256 previewWithdraw2 = bullaFactoring.previewWithdraw(initialDeposit / 2);
+        uint256 previewWithdraw2 = _previewWithdraw(initialDeposit / 2);
 
         assertEq(previewWithdraw1, previewWithdraw2, "previewed withdrawal amounts should be the same after invoice funded");
 
         // Alice withdraws all her funds
         vm.startPrank(alice);
-        uint256 withdrawal = bullaFactoring.withdraw(initialDeposit / 2, alice, alice);
+        uint256 withdrawal = _withdraw(initialDeposit / 2, alice, alice);
         vm.stopPrank();
 
         assertEq(previewWithdraw2, withdrawal, "previewed withdrawal amount is the same as actual withdrawal amount");
@@ -488,19 +489,19 @@ contract TestDepositAndRedemption is CommonSetup {
         uint256 invoiceAmount =   50000000000;
 
         // Preview deposit before everything
-        uint256 previewDeposit0 = bullaFactoring.previewDeposit(initialDeposit);
+        uint256 previewDeposit0 = _previewDeposit(initialDeposit);
 
         vm.startPrank(alice);
-        uint256 deposit0 = bullaFactoring.deposit(initialDeposit, alice);
+        uint256 deposit0 = _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         assertEq(previewDeposit0, deposit0, "previewed deposit amount is the same as actual deposit amount");
 
         // Preview deposit before funding invoice
-        uint256 previewDeposit1 = bullaFactoring.previewDeposit(initialDeposit);
+        uint256 previewDeposit1 = _previewDeposit(initialDeposit);
 
         vm.startPrank(alice);
-        uint256 deposit1 = bullaFactoring.deposit(initialDeposit, alice);
+        uint256 deposit1 = _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         assertEq(previewDeposit1, deposit1, "previewed deposit amount is the same as actual deposit amount");
@@ -517,18 +518,18 @@ contract TestDepositAndRedemption is CommonSetup {
 
         // creditor funds the invoice
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId);
         _fundInvoice(invoiceId, upfrontBps, address(0));
         vm.stopPrank();
 
         // Preview deposit after funding invoice
-        uint256 previewDeposit2 = bullaFactoring.previewDeposit(initialDeposit);
+        uint256 previewDeposit2 = _previewDeposit(initialDeposit);
 
         assertEq(previewDeposit2, previewDeposit1, "depositing after an invoice is funded should grant the same shares as before");
 
         // Alice deposits again
         vm.startPrank(alice);
-        uint256 deposit2 = bullaFactoring.deposit(initialDeposit, alice);
+        uint256 deposit2 = _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         assertEq(previewDeposit2, deposit2, "previewed deposit amount is the same as actual deposit amount");
@@ -543,7 +544,7 @@ contract TestDepositAndRedemption is CommonSetup {
         uint256 invoiceAmount =   50000000000;
 
         vm.startPrank(alice);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _deposit(initialDeposit, alice);
         vm.stopPrank();
 
         // Creditor creates the invoice
@@ -558,7 +559,7 @@ contract TestDepositAndRedemption is CommonSetup {
 
         // creditor funds the invoice
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId);
         _fundInvoice(invoiceId, upfrontBps, address(0));
         vm.stopPrank();
 
@@ -566,7 +567,7 @@ contract TestDepositAndRedemption is CommonSetup {
         vm.warp(block.timestamp + 1 days);
 
         // Preview deposit after funded invoice but before partial claim payment
-        uint256 previewDepositBefore = bullaFactoring.previewDeposit(initialDeposit);
+        uint256 previewDepositBefore = _previewDeposit(initialDeposit);
 
         uint256 halfOfInvoiceAmount = invoiceAmount / 2;
         // Debtor pays half of the invoice
@@ -576,7 +577,7 @@ contract TestDepositAndRedemption is CommonSetup {
         vm.stopPrank();
         
         // Preview deposit after funded invoice but before partial claim payment
-        uint256 previewDepositAfterHalfPay = bullaFactoring.previewDeposit(initialDeposit);
+        uint256 previewDepositAfterHalfPay = _previewDeposit(initialDeposit);
         
         assertEq(previewDepositAfterHalfPay, previewDepositBefore, "payments that have not generated profit should not change accrued interest");
 
@@ -589,7 +590,7 @@ contract TestDepositAndRedemption is CommonSetup {
         vm.stopPrank();
 
         // Preview deposit after claim payment
-        uint256 previewDepositAfterFullPay = bullaFactoring.previewDeposit(initialDeposit);
+        uint256 previewDepositAfterFullPay = _previewDeposit(initialDeposit);
         
         // Allow small margin of error for rounding differences in dailyInterestRate calculations (~0.000039%)
         assertApproxEqAbs(previewDepositAfterFullPay, previewDepositAfterHalfPay, 10000, "Reconciliation should not change deposit value");
@@ -598,7 +599,7 @@ contract TestDepositAndRedemption is CommonSetup {
     function testOnlyAuthorizedDepositorsCanRedeem() public {
         vm.startPrank(userWithoutPermissions);
         vm.expectRevert(abi.encodeWithSignature("UnauthorizedRedeem(address)", userWithoutPermissions));
-        bullaFactoring.redeem(1 ether, userWithoutPermissions, alice);
+        _redeem(1 ether, userWithoutPermissions, alice);
         vm.stopPrank();
     }
 
@@ -607,12 +608,12 @@ contract TestDepositAndRedemption is CommonSetup {
 
         // Alice deposits
         vm.startPrank(alice);
-        bullaFactoring.deposit(initialDeposit, alice);
+        _deposit(initialDeposit, alice);
 
         // Alice tries to send BFTs to unauthorized user — transfer restricted
-        uint sharesBalance = bullaFactoring.balanceOf(alice);
+        uint sharesBalance = _shareToken().balanceOf(alice);
         vm.expectRevert(abi.encodeWithSignature("UnauthorizedTransfer(address)", userWithoutPermissions));
-        IERC20(address(bullaFactoring)).transfer(userWithoutPermissions, sharesBalance);
+        _shareToken().transfer(userWithoutPermissions, sharesBalance);
         vm.stopPrank();
 
         // Even if we grant deposit permissions (to allow receiving tokens),
@@ -620,16 +621,16 @@ contract TestDepositAndRedemption is CommonSetup {
         depositPermissions.allow(userWithoutPermissions);
 
         vm.startPrank(alice);
-        IERC20(address(bullaFactoring)).transfer(userWithoutPermissions, sharesBalance);
+        _shareToken().transfer(userWithoutPermissions, sharesBalance);
         vm.stopPrank();
 
         vm.startPrank(userWithoutPermissions);
-        IERC20(address(bullaFactoring)).approve(alice, initialDeposit);
+        _shareToken().approve(alice, initialDeposit);
         vm.stopPrank();
 
         vm.startPrank(alice);
         vm.expectRevert(abi.encodeWithSignature("UnauthorizedRedeem(address)", userWithoutPermissions));
-        bullaFactoring.redeem(sharesBalance, userWithoutPermissions, userWithoutPermissions);
+        _redeem(sharesBalance, userWithoutPermissions, userWithoutPermissions);
         vm.stopPrank();
     }
 
@@ -649,15 +650,15 @@ contract TestDepositAndRedemption is CommonSetup {
         permitUser(secondDepositor, true, secondDepositAmount);
 
         vm.startPrank(firstDepositor);
-        uint256 firstDepositorShares = bullaFactoring.deposit(firstDepositAmount, firstDepositor);
+        uint256 firstDepositorShares = _deposit(firstDepositAmount, firstDepositor);
         vm.stopPrank();
 
         // Inflation isn't tracked due to internal accounting logic
         vm.prank(address(firstDepositor));
-        asset.transfer(address(bullaFactoring), inflationAmount);
+        asset.transfer(_custodyAddress(), inflationAmount);
 
         vm.startPrank(secondDepositor);
-        uint256 secondDepositorShares = bullaFactoring.deposit(secondDepositAmount, secondDepositor);
+        uint256 secondDepositorShares = _deposit(secondDepositAmount, secondDepositor);
         vm.stopPrank();
 
         assertEq(firstDepositorShares, 1, "First depositor should have 1 share");
