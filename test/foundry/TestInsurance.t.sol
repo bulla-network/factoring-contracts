@@ -2,6 +2,7 @@
 pragma solidity ^0.8.20;
 
 import "./CommonSetup.t.sol";
+import {BullaFactoringV2_2} from "../../contracts/BullaFactoring.sol";
 import {IBullaFactoringV2_2} from "../../contracts/interfaces/IBullaFactoring.sol";
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 
