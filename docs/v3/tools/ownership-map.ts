@@ -9,14 +9,13 @@
  *
  * What it does:
  *
- * 1. Compiles the three V2.2 contracts with `forge build --ast` into a temporary directory and walks
+ * 1. Compiles the three V2.2 contracts with `forge build --ast --extra-output storageLayout` into a temporary directory and walks
  *    each contract's linearized inheritance chain in the compiler AST. Every state variable
  *    (including private, constant, immutable and inherited ones), every external/public function
  *    (including inherited ones and the constructor) and every event (interfaces included) is a symbol.
- * 2. Cross-checks that list against two independent compiler outputs: `forge inspect <c> methodIdentifiers`
+ * 2. Cross-checks that list against two other compiler outputs of the same build: `methodIdentifiers`
  *    (every selector must be accounted for by a function or a public variable getter, and vice versa) and
- *    `forge inspect <c> storageLayout` (every storage slot label must be an extracted variable, and vice
- *    versa). Event names are cross-checked against the `event` entries of the contract ABI from the build
+ *    `storageLayout` (every storage slot label must be an extracted variable, and vice versa). Event names are cross-checked against the `event` entries of the contract ABI from the build
  *    output, both directions.
  * 3. Requires docs/v3/tools/ownership-map.json to assign every symbol, and to contain no assignment for a
  *    symbol that no longer exists. An assignment is {"to": [<V3 module>, ...] | ["REMOVED"],
@@ -73,12 +72,14 @@ interface AbiEntry {
 interface BuildArtifact {
     ast?: SourceUnitAst;
     abi?: AbiEntry[];
+    methodIdentifiers?: Record<string, string>;
+    storageLayout?: { storage: StorageSlot[] };
 }
 
 interface ContractAst {
     node: AstNode;
     path: string;
-    abi: AbiEntry[]; // ABI of the contract this artifact was built for (targets only)
+    built: BuildArtifact | null; // the artifact built for this contract itself: ABI, selectors, storage layout
 }
 
 // --- extracted symbols -------------------------------------------------------------------
@@ -168,6 +169,8 @@ function loadAsts(): Map<number, ContractAst> {
             '--skip',
             'script',
             '--no-metadata',
+            '--extra-output',
+            'storageLayout',
             '--out',
             path.join(tmp, 'out'),
             '--cache-path',
@@ -193,10 +196,10 @@ function loadAsts(): Map<number, ContractAst> {
                     for (const node of ast.nodes) {
                         if (node.nodeType === 'ContractDefinition' && node.id !== undefined) {
                             // Each artifact carries the AST of its whole source file, so several artifacts
-                            // describe the same contract; keep the ABI of the artifact built for that name.
+                            // describe the same contract; keep the artifact built for that name.
                             const prev = contracts.get(node.id);
-                            const abi = node.name === base && artifact.abi ? artifact.abi : prev ? prev.abi : [];
-                            contracts.set(node.id, { node, path: ast.absolutePath, abi });
+                            const built = node.name === base && artifact.abi ? artifact : prev ? prev.built : null;
+                            contracts.set(node.id, { node, path: ast.absolutePath, built });
                         }
                     }
                 }
@@ -231,7 +234,7 @@ function extract(
     contracts: Map<number, ContractAst>,
     targetPath: string,
     targetName: string,
-): { variables: VariableSym[]; functions: FunctionSym[]; events: EventSym[]; abi: AbiEntry[] } {
+): { variables: VariableSym[]; functions: FunctionSym[]; events: EventSym[]; built: BuildArtifact | null } {
     const target = [...contracts.values()].find(c => c.node.name === targetName && c.path === targetPath);
     if (!target) fail(`contract ${targetName} not found in ${targetPath}`);
     const variables: VariableSym[] = [];
@@ -306,17 +309,20 @@ function extract(
             }
         }
     }
-    return { variables, functions, events, abi: target.abi };
+    return { variables, functions, events, built: target.built };
 }
 
 function symbols(): Record<string, ContractSyms> {
     const contracts = loadAsts();
     const out: Record<string, ContractSyms> = {};
     for (const [targetPath, name] of TARGETS) {
-        const { variables, functions, events, abi } = extract(contracts, targetPath, name);
-        const ident = `${targetPath}:${name}`;
-        const methodIds = JSON.parse(run(['forge', 'inspect', ident, 'methodIdentifiers', '--json'])) as Record<string, string>;
-        const layout = (JSON.parse(run(['forge', 'inspect', ident, 'storageLayout', '--json'])) as { storage: StorageSlot[] }).storage;
+        const { variables, functions, events, built } = extract(contracts, targetPath, name);
+        if (!built || !built.abi || !built.methodIdentifiers || !built.storageLayout) {
+            fail(`${name}: the build output has no ABI, methodIdentifiers or storageLayout for it`);
+        }
+        const abi = built.abi;
+        const methodIds = built.methodIdentifiers;
+        const layout = built.storageLayout.storage;
         const bySelector = new Map<string, string>();
         for (const [sig, sel] of Object.entries(methodIds)) bySelector.set(sel, sig);
         const slots = new Map<string, StorageSlot>(layout.map(s => [s.label, s]));
