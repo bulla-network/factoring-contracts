@@ -29,7 +29,8 @@
         "whitelist-callback": "dotenv -e .env -- npx ts-node scripts/whitelist-callback.ts",
         "predeploy:check": "dotenv -e .env -- npx ts-node scripts/predeploy-checks.ts",
         "validate:pools": "ts-node scripts/validate-pools.ts",
-        "pool:new": "dotenv -e .env -- npx ts-node scripts/new-pool.ts"
+        "pool:new": "dotenv -e .env -- npx ts-node scripts/new-pool.ts",
+        "sync:forward": "ts-node scripts/sync-forward.ts"
     },
     "dependencies": {
         "@aragon/osx-commons-contracts": "^1.4.0-alpha.3",

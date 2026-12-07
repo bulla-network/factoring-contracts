@@ -3,6 +3,7 @@ import { runPreDeployChecks } from './predeploy-checks';
 import { buildFactoringEnv } from './utils/factoring-env';
 import { getPrivateKeyInteractively, runForgeScript, setupGracefulExit } from './utils/interactive-deploy';
 import { getNetworkAndPoolInteractive } from './utils/interactive-prompt';
+import { assertPoolDeploysAllowed } from './utils/deploy-branch';
 import { recordFactoringFromBroadcast } from './utils/update-config';
 import { verifyBroadcastContracts } from './utils/verify-forge';
 
@@ -10,6 +11,7 @@ import { verifyBroadcastContracts } from './utils/verify-forge';
  * Deploy factoring workflow (can be called with parameters or standalone)
  */
 export async function deployFactoringWorkflow(network: string, pool: PoolName, privateKey: string): Promise<void> {
+    assertPoolDeploysAllowed();
     console.log(`🚀 Deploying BullaFactoring contracts to ${network}/${pool}...\n`);
 
     // Get full configuration
