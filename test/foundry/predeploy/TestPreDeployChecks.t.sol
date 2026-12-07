@@ -43,7 +43,7 @@ contract TestPreDeployChecks is CommonSetup {
 
     function test_R1_reportRevertsOnAnyFailure() public {
         DeployConfig.NetworkConfig memory c = _validConfig();
-        c.bullaFactoringAddress = address(bullaFactoring); // POOLDEPLOY-10 fails
+        c.bullaFactoringAddress = _vaultAddress(); // POOLDEPLOY-10 fails
         PreDeployChecks.Result[] memory r = checks.runChecksWith(c, _extras());
 
         vm.expectRevert(bytes("Pre-deployment checks failed"));
@@ -259,12 +259,12 @@ contract TestPreDeployChecks is CommonSetup {
 
     function test_POOLDEPLOY10_existingPoolFails() public {
         DeployConfig.NetworkConfig memory c = _validConfig();
-        c.bullaFactoringAddress = address(bullaFactoring);
+        c.bullaFactoringAddress = _vaultAddress();
         PreDeployChecks.Result[] memory r = checks.runChecksWith(c, _extras());
 
         _assertStatus(r, "POOLDEPLOY-10", PreDeployChecks.Status.FAIL);
         string memory detail = _detail(r, "POOLDEPLOY-10");
-        assertTrue(_contains(detail, vm.toString(address(bullaFactoring))), "POOLDEPLOY-10: prints the pool address");
+        assertTrue(_contains(detail, vm.toString(_vaultAddress())), "POOLDEPLOY-10: prints the pool address");
         assertTrue(_contains(detail, "scripts/pending-pools.json"), "POOLDEPLOY-10: says how to redeploy");
     }
 
