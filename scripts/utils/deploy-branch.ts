@@ -6,7 +6,7 @@
  * `main` while `main` builds an unreleased version. Forward merges from
  * release branches into `main` never touch this flag.
  */
-export const POOL_DEPLOYS_ENABLED_ON_THIS_BRANCH: boolean = true;
+export const POOL_DEPLOYS_ENABLED_ON_THIS_BRANCH: boolean = false;
 
 /** The branch pools are currently deployed from. */
 export const POOL_DEPLOY_BRANCH = 'release/v2.2';
