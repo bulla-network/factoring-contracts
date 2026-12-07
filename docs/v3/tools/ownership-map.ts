@@ -37,7 +37,16 @@ const TARGETS: [string, string][] = [
 ];
 
 // Every value allowed in an assignment's "to" list.
-const MODULES = ['PoolCore', 'TrancheVault', 'NoticeFifoQueue', 'InvoiceFactoringModule', 'FactoringLens', 'PoolFactory', 'REMOVED'];
+const MODULES = [
+    'PoolCore',
+    'TrancheVault',
+    'NoticeFifoQueue',
+    'InvoiceFactoringModule',
+    'FeeEscrow',
+    'FactoringLens',
+    'PoolFactory',
+    'REMOVED',
+];
 
 // --- compiler AST shapes (only the fields this tool reads) -------------------------------
 

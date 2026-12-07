@@ -2,6 +2,7 @@
 pragma solidity ^0.8.20;
 
 import {IV3Errors} from "./IV3Errors.sol";
+import {IFeeEscrowSource} from "./IFeeEscrow.sol";
 import {Tranche} from "./V3Types.sol";
 
 /// @title IPoolCore
@@ -22,7 +23,7 @@ import {Tranche} from "./V3Types.sol";
 ///      `PROVISIONAL(Gn)` marks a point where the plan is silent or two sections disagree and this
 ///      interface picked one reading. The reading and its reason are stated at the tag. CI lists
 ///      every open tag on each pull request (docs/v3/tools/provisional.ts).
-interface IPoolCore is IV3Errors {
+interface IPoolCore is IV3Errors, IFeeEscrowSource {
     // ------------------------------------------------------------------
     // Types
     // ------------------------------------------------------------------
@@ -35,6 +36,8 @@ interface IPoolCore is IV3Errors {
     /// @param rewardDistributor Reward distributor, or zero when realized interest accumulates into
     ///        tranche capital.
     /// @param idleVault ERC-4626 idle strategy, or zero when idle capital stays as cash.
+    /// @param feeEscrow The pool's `IFeeEscrow`: holds fees, insurance premiums and kickbacks until
+    ///        their payees claim them. Never zero. PoolCore and the credit modules credit it.
     /// @param creditModules Every credit module ever registered, in registration order, whatever its status.
     /// @param rateModel Borrow-rate model, or zero when credit modules price without one.
     ///        PROVISIONAL(G27): the plan lists `rateModel` in the topology yet clamps its output
@@ -46,6 +49,7 @@ interface IPoolCore is IV3Errors {
         address queue;
         address rewardDistributor;
         address idleVault;
+        address feeEscrow;
         address[] creditModules;
         address rateModel;
     }
@@ -142,6 +146,7 @@ interface IPoolCore is IV3Errors {
         address indexed juniorVault,
         address queue,
         address rewardDistributor,
+        address feeEscrow,
         ImmutableBounds bounds
     );
 
@@ -240,12 +245,19 @@ interface IPoolCore is IV3Errors {
     /// @notice Bulla DAO multisig. Every V3 module of the pool authorizes "DAO" calls against this address.
     function bullaDao() external view returns (address);
 
-    /// @notice Recipient of admin-side fees: tranche entry / exit fee shares and the idle performance
-    ///         fee here, and admin fees and spread gains in credit modules. Owner-editable.
+    /// @notice Recipient of admin-side fees. Receives tranche entry / exit fee shares directly, and is
+    ///         the payee of `Payees.ADMIN_FEE` in the fee escrow (idle performance fee credited by
+    ///         PoolCore; admin fees and spread gains credited by credit modules). Owner-editable; a
+    ///         new recipient also receives what the previous one had not claimed.
     function adminFeeRecipient() external view returns (address);
 
-    /// @notice Recipient of protocol fees collected by credit modules. DAO-editable.
+    /// @notice Payee of `Payees.PROTOCOL_FEE` in the fee escrow, credited by credit modules.
+    ///         DAO-editable; a new recipient also receives what the previous one had not claimed.
     function protocolFeeRecipient() external view returns (address);
+
+    /// @notice The pool's fee escrow. Immutable. PoolCore answers `payeeOf(Payees.ADMIN_FEE)` with
+    ///         `adminFeeRecipient()` and zero for every other role.
+    function feeEscrow() external view returns (address);
 
     /// @notice Contract holding the DAO allowlists that `proposeCreditModule` and `setIdleVault`
     ///         check. Immutable. Its interface is defined with the PoolFactory (DEV-3257); see
@@ -465,8 +477,8 @@ interface IPoolCore is IV3Errors {
     /// @notice Books idle-vault yield since the last harvest and takes the performance fee.
     /// @dev A positive yield, net of `idlePerformanceFeeBps`, is split between the tranches pro rata
     ///      to capital. No reward distributor: the net yield raises tranche capital and the fee is
-    ///      paid by minting tranche fee shares to `adminFeeRecipient`. With one: the fee is withdrawn to
-    ///      `adminFeeRecipient`; the net yield goes to the reward distributor when `interestToken()
+    ///      paid by minting tranche fee shares to `adminFeeRecipient`. With one: the fee is credited to
+    ///      `Payees.ADMIN_FEE` in the fee escrow; the net yield goes to the reward distributor when `interestToken()
     ///      == asset()` and otherwise raises tranche capital. PROVISIONAL(G7): the plan does not say
     ///      who receives the idle performance fee, nor how a loss in the idle vault is treated; the
     ///      fee goes to `adminFeeRecipient` and a negative yield goes through the loss waterfall

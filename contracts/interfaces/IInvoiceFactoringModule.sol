@@ -4,6 +4,7 @@ pragma solidity ^0.8.20;
 import {ICreditModule} from "./ICreditModule.sol";
 import {IV3Errors} from "./IV3Errors.sol";
 import {IInvoiceProviderAdapterV3} from "./IInvoiceProviderAdapterV3.sol";
+import {IFeeEscrowSource} from "./IFeeEscrow.sol";
 
 /// @title IInvoiceFactoringModule
 /// @notice What V3 adds to, or changes in, the invoice logic carved out of `BullaFactoringV2_2`.
@@ -21,16 +22,28 @@ import {IInvoiceProviderAdapterV3} from "./IInvoiceProviderAdapterV3.sol";
 ///      withheld part. A paid or unfactored invoice returns its `fundedAmountGross` and its realized
 ///      interest with `IPoolCore.returnCapital`.
 ///
-///      Fees. Protocol fees and admin fees with spread gains stay pull balances held by this module,
-///      as V2.2 (`protocolFeeBalance`, `adminFeeBalance`); PoolCore never holds them. The
-///      withdrawals pay `IPoolCore.protocolFeeRecipient()` and `IPoolCore.adminFeeRecipient()`.
+///      Fees, premiums and kickbacks. The module keeps none of them. In the call that books one,
+///      it transfers it to the pool's `IFeeEscrow` (`IPoolCore.feeEscrow()`), all amounts of that
+///      call in one transfer:
+///      - at funding: the protocol fee to `Payees.PROTOCOL_FEE`, the insurance premium to
+///        `Payees.INSURER`;
+///      - when an invoice is paid, unfactored, impaired or written off: the admin fee and spread
+///        to `Payees.ADMIN_FEE`, the kickback to the account of the invoice's receiver, and the
+///        refund of an unfactoring to the account of the original creditor;
+///      - on a recovery the insurer shares in: the insurer's share to `Payees.INSURER`.
+///      The V2.2 balances (`protocolFeeBalance`, `adminFeeBalance`, `insuranceBalance`) and their
+///      withdrawal functions do not exist here; payees claim from the escrow. This module answers
+///      `payeeOf` with `IPoolCore.protocolFeeRecipient()`, `IPoolCore.adminFeeRecipient()` and its
+///      `insurer`. At rest the module holds only the withheld part of its active invoices and
+///      payments not yet reconciled (invariant INV-2).
 ///
 ///      Insurance. Optional per pool: a zero `insurer` with a zero premium means no insurance. With
-///      an insurer, V2.2 behaviour is kept: the premium is withheld from the factorer at funding
-///      into `insuranceBalance`, which the insurer may withdraw at any time, and `impairInvoice` is
-///      callable only by the insurer, which pays its share from `insuranceBalance` and then from
-///      its own wallet. The insurer is expected to be a Safe of the pool owner or of Bulla standing
-///      in front of the actual carrier; the contracts cannot make it pay.
+///      an insurer the premium is withheld from the factorer at funding, as V2.2, and the insurer
+///      can claim it from the escrow at any time. `impairInvoice` is callable only by the insurer
+///      and pulls the whole payout from the insurer's wallet; V2.2 took it from `insuranceBalance`
+///      first, which the insurer could empty at will. The insurer is expected to be a Safe of the
+///      pool owner or of Bulla standing in front of the actual carrier; the contracts cannot make
+///      it pay.
 ///
 ///      Loss order for one invoice: (1) payments received since funding and the invoice's withheld
 ///      amount, from which accrued admin fee and spread are charged first, as V2.2; (2) the
@@ -43,9 +56,9 @@ import {IInvoiceProviderAdapterV3} from "./IInvoiceProviderAdapterV3.sol";
 ///      Junior. On an invoice written off without the insurer the whole amount goes to `recoverLoss`.
 ///
 ///      Callback. `reconcileSingleInvoice` is the BullaClaim paid callback, and a reverting callback
-///      reverts the debtor's payment. In V3 it transfers tokens only to PoolCore: the kickback is
-///      credited to a pull balance (below), and it returns without effect when nothing is due
-///      (V2.2 reverts `InvoiceNotPaid`).
+///      reverts the debtor's payment. In V3 it transfers tokens only to PoolCore and to the fee
+///      escrow, two contracts of the pool, never to a recipient, and it returns without effect
+///      when nothing is due (V2.2 reverts `InvoiceNotPaid`).
 ///
 ///      Collateral (plan section 3B). A collateralized invoice is funded only when the adapter
 ///      reports `collateral.isEscrowed` and `isBinding`. `unfactorInvoice` returns a seized
@@ -54,7 +67,7 @@ import {IInvoiceProviderAdapterV3} from "./IInvoiceProviderAdapterV3.sol";
 ///      Errors. PROVISIONAL(G25): the carried members keep their V2.2 errors, unparameterized, so
 ///      the carried tests keep matching; plan section 11.4 asks for parameters everywhere, and
 ///      DEV-3256 adds them together with the tests.
-interface IInvoiceFactoringModule is ICreditModule, IV3Errors {
+interface IInvoiceFactoringModule is ICreditModule, IV3Errors, IFeeEscrowSource {
     // ------------------------------------------------------------------
     // Errors (generic errors: IV3Errors)
     // ------------------------------------------------------------------
@@ -83,7 +96,8 @@ interface IInvoiceFactoringModule is ICreditModule, IV3Errors {
 
     /// @notice An invoice was written off without the insurer.
     /// @param outstandingBalance Unpaid invoice balance at the write-off.
-    /// @param feesCharged Accrued admin fee and spread charged against the withheld amount.
+    /// @param feesCharged Accrued admin fee and spread charged against the withheld amount and
+    ///        credited to the fee escrow.
     /// @param principalLoss Loss passed to `IPoolCore.realizeLoss`.
     event InvoiceWrittenOff(
         uint256 indexed invoiceId,
@@ -95,13 +109,6 @@ interface IInvoiceFactoringModule is ICreditModule, IV3Errors {
 
     /// @notice `payer` paid `amount` against a written-off or impaired invoice.
     event RecoveryPaid(uint256 indexed invoiceId, address indexed payer, uint256 amount);
-
-    /// @notice A kickback was credited to `account`'s pull balance. Replaces V2.2
-    ///         `InvoiceKickbackAmountSent`, which was emitted with the transfer.
-    event KickbackCredited(uint256 indexed invoiceId, uint256 amount, address indexed account);
-
-    /// @notice `account`'s kickback balance was paid out to it.
-    event KickbackClaimed(address indexed account, uint256 amount);
 
     /// @notice The module received the collateral NFT of a defaulted invoice.
     event CollateralSeized(uint256 indexed invoiceId, address indexed token, uint256 tokenId);
@@ -141,20 +148,6 @@ interface IInvoiceFactoringModule is ICreditModule, IV3Errors {
     ///      does not touch the claim on the invoice provider, so the debt stays owed. Reverts
     ///      `InvoiceNotWrittenOff` otherwise, and `ZeroAmount`.
     function payRecovery(uint256 invoiceId, uint256 amount) external;
-
-    // ------------------------------------------------------------------
-    // Kickback pull balance
-    // ------------------------------------------------------------------
-
-    /// @notice Kickback owed to `account` and not yet paid out.
-    function kickbackBalance(address account) external view returns (uint256);
-
-    /// @notice Pays `account`'s whole kickback balance to `account`.
-    /// @dev Callable by anyone: the destination is fixed, so nothing can be redirected. Returns 0
-    ///      without reverting when the balance is zero. `fundInvoices` also pays out the balance of
-    ///      each receiver it funds, so an active factorer needs no separate call.
-    /// @return amount Assets transferred.
-    function claimKickback(address account) external returns (uint256 amount);
 
     // ------------------------------------------------------------------
     // Seized collateral (plan section 3B)

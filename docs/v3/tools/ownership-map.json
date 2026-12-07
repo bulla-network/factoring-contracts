@@ -31,17 +31,17 @@
       },
       "protocolFeeBalance": {
         "to": [
-          "InvoiceFactoringModule"
+          "FeeEscrow"
         ],
-        "v3": "protocolFeeBalance",
-        "note": "Kept as a pull balance; withdrawn to IPoolCore.protocolFeeRecipient()."
+        "v3": "IFeeEscrow.roleBalance(module, Payees.PROTOCOL_FEE)",
+        "note": "The module transfers the protocol fee to the fee escrow at funding and keeps no balance. Paid to IPoolCore.protocolFeeRecipient() at claim."
       },
       "adminFeeBalance": {
         "to": [
-          "InvoiceFactoringModule"
+          "FeeEscrow"
         ],
-        "v3": "adminFeeBalance",
-        "note": "Kept as a pull balance; withdrawn to IPoolCore.adminFeeRecipient()."
+        "v3": "IFeeEscrow.roleBalance(module, Payees.ADMIN_FEE)",
+        "note": "The module transfers admin fee and spread to the fee escrow when it books them and keeps no balance. Paid to IPoolCore.adminFeeRecipient() at claim."
       },
       "assetAddress": {
         "to": [
@@ -251,10 +251,10 @@
       },
       "insuranceBalance": {
         "to": [
-          "InvoiceFactoringModule"
+          "FeeEscrow"
         ],
-        "v3": "insuranceBalance",
-        "note": "Moves unchanged. Held in the module; the insurer can withdraw it at any time, as V2.2."
+        "v3": "IFeeEscrow.roleBalance(module, Payees.INSURER)",
+        "note": "Premiums and the insurer's recovery share are credited to the fee escrow; the insurer claims them at any time. impairInvoice no longer draws on this balance."
       },
       "impairmentInfo": {
         "to": [
@@ -440,7 +440,7 @@
           "InvoiceFactoringModule"
         ],
         "v3": "reconcileSingleInvoice, returning through IPoolCore.returnCapital",
-        "note": "Stays the BullaClaimV2 paid-callback target, now on the module address. Returns without effect when nothing is due. The kickback is credited to a pull balance, not transferred. On an impaired invoice the V2.2 sharing is kept and the investor share is paid into IPoolCore.recoverLoss."
+        "note": "Stays the BullaClaimV2 paid-callback target, now on the module address. Returns without effect when nothing is due. Admin fee, spread and kickback go to the fee escrow in one transfer; nothing is transferred to a recipient. On an impaired invoice the V2.2 sharing is kept and the investor share is paid into IPoolCore.recoverLoss."
       },
       "previewUnfactor(uint256)": {
         "to": [
@@ -507,17 +507,17 @@
       },
       "withdrawProtocolFees()": {
         "to": [
-          "InvoiceFactoringModule"
+          "FeeEscrow"
         ],
-        "v3": "withdrawProtocolFees",
-        "note": "Kept; pays IPoolCore.protocolFeeRecipient()."
+        "v3": "IFeeEscrow.claimRole(module, Payees.PROTOCOL_FEE)",
+        "note": "Callable by anyone; pays IPoolCore.protocolFeeRecipient()."
       },
       "withdrawAdminFeesAndSpreadGains()": {
         "to": [
-          "InvoiceFactoringModule"
+          "FeeEscrow"
         ],
-        "v3": "withdrawAdminFeesAndSpreadGains",
-        "note": "Kept; pays IPoolCore.adminFeeRecipient() instead of msg.sender."
+        "v3": "IFeeEscrow.claimRole(module, Payees.ADMIN_FEE)",
+        "note": "Callable by anyone; pays IPoolCore.adminFeeRecipient() instead of msg.sender."
       },
       "setBullaDaoAddress(address)": {
         "to": [
@@ -591,24 +591,24 @@
       },
       "withdrawInsuranceBalance()": {
         "to": [
-          "InvoiceFactoringModule"
+          "FeeEscrow"
         ],
-        "v3": "withdrawInsuranceBalance",
-        "note": "Moves unchanged."
+        "v3": "IFeeEscrow.claimRole(module, Payees.INSURER)",
+        "note": "Callable by anyone; pays the module's insurer."
       },
       "previewImpair(uint256)": {
         "to": [
           "FactoringLens"
         ],
         "v3": "FactoringLens.previewImpair(module, invoiceId)",
-        "note": "View."
+        "note": "View. outOfPocketCost is now the whole payout, since no insurance balance is held."
       },
       "impairInvoice(uint256)": {
         "to": [
           "InvoiceFactoringModule"
         ],
         "v3": "impairInvoice, realizing the uncovered loss through IPoolCore.realizeLoss",
-        "note": "Insurer only, V2.2 computation. IInvoiceFactoringModule.writeOffInvoice is new next to it: underwriter or pool owner, same computation with no insurer payout."
+        "note": "Insurer only, V2.2 computation, except that the whole payout is pulled from the insurer's wallet (V2.2 took it from insuranceBalance first). IInvoiceFactoringModule.writeOffInvoice is new next to it: underwriter or pool owner, same computation with no insurer payout."
       },
       "getFundInfo()": {
         "to": [
@@ -805,10 +805,10 @@
       },
       "AdminFeesWithdrawn": {
         "to": [
-          "InvoiceFactoringModule"
+          "FeeEscrow"
         ],
-        "v3": "AdminFeesWithdrawn",
-        "note": "Moves unchanged."
+        "v3": "IFeeEscrow.RoleClaimed",
+        "note": "Emitted by the escrow, with the role and the payee."
       },
       "Approval": {
         "to": [
@@ -882,10 +882,10 @@
       },
       "InsuranceWithdrawn": {
         "to": [
-          "InvoiceFactoringModule"
+          "FeeEscrow"
         ],
-        "v3": "InsuranceWithdrawn",
-        "note": "Moves unchanged."
+        "v3": "IFeeEscrow.RoleClaimed",
+        "note": "Emitted by the escrow, with the role and the payee."
       },
       "InsurerChanged": {
         "to": [
@@ -917,10 +917,10 @@
       },
       "InvoiceKickbackAmountSent": {
         "to": [
-          "InvoiceFactoringModule"
+          "FeeEscrow"
         ],
-        "v3": "IInvoiceFactoringModule.KickbackCredited, IInvoiceFactoringModule.KickbackClaimed",
-        "note": "The kickback becomes a pull balance: credited when the invoice is paid, transferred when the factorer claims it."
+        "v3": "IFeeEscrow.AccountCredited, IFeeEscrow.AccountClaimed",
+        "note": "The kickback is credited to the receiver's account in the fee escrow when the invoice is paid, and transferred when it is claimed. InvoicePaid still carries the amount and the receiver per invoice."
       },
       "InvoicePaid": {
         "to": [
@@ -952,10 +952,10 @@
       },
       "ProtocolFeesWithdrawn": {
         "to": [
-          "InvoiceFactoringModule"
+          "FeeEscrow"
         ],
-        "v3": "ProtocolFeesWithdrawn",
-        "note": "Moves unchanged."
+        "v3": "IFeeEscrow.RoleClaimed",
+        "note": "Emitted by the escrow, with the role and the payee."
       },
       "RedeemPermissionsChanged": {
         "to": [
