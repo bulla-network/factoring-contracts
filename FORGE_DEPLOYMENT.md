@@ -127,6 +127,8 @@ This eliminates redundant configuration and ensures type safety across all deplo
 
 ### Deploying a pool
 
+Deploy from a branch cut from `release/v2.2`, not from `main`: the deploy scripts refuse to run on `main`. After the deploy PR is merged into `release/v2.2`, run `yarn sync:forward` and open the PR it prints, so `main` (and through it bulla-registry) gets the pool. See "Branches & Deploys" in `CLAUDE.md`.
+
 You edit `scripts/pending-pools.json`; the deploy writes `bulla_registry_export/pools.json`, the record of every deployed pool. Don't add pools to `pools.json` by hand; only its `clients`, display names and categories are edited directly.
 
 1. Add the pool to `scripts/pending-pools.json`, either by hand or from a past pool with `yarn pool:new` (below).

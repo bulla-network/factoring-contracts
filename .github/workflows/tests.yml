@@ -2,7 +2,7 @@ on:
     push:
         branches:
             - main
-            - v3-simplified
+            - 'release/**'
 
     pull_request:
 
@@ -71,3 +71,15 @@ jobs:
               env:
                   GH_TOKEN: ${{ steps.registry-notify.outputs.token }}
               run: gh workflow run consolidate.yml -R bulla-network/bulla-registry -f source=${{ github.repository }}
+
+            # release/v2.2 is merged forward into main after every deploy or deploy-tooling change (see CLAUDE.md).
+            - name: Report release/v2.2 commits not yet merged into main
+              if: github.ref == 'refs/heads/main' || github.base_ref == 'main'
+              continue-on-error: true
+              env:
+                  GH_TOKEN: ${{ github.token }}
+              run: |
+                  ahead=$(gh api "repos/${{ github.repository }}/compare/main...release/v2.2" --jq .ahead_by)
+                  if [ "$ahead" -gt 0 ]; then
+                      echo "::warning::release/v2.2 has $ahead commit(s) not merged into main. Run 'yarn sync:forward' and open the PR."
+                  fi

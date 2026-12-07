@@ -3,11 +3,13 @@ import { getPrivateKeyInteractively, runForgeScript, setupGracefulExit } from '.
 import { getNetworkInteractive } from './utils/interactive-prompt';
 import { updateAdapterFromBroadcast } from './utils/update-config';
 import { verifyBroadcastContracts } from './utils/verify-forge';
+import { assertPoolDeploysAllowed } from './utils/deploy-branch';
 
 /**
  * Deploy adapter workflow (can be called with parameters or standalone)
  */
 export async function deployAdapterWorkflow(network: string, privateKey: string): Promise<void> {
+    assertPoolDeploysAllowed();
     console.log(`🚀 Deploying BullaClaimV2InvoiceProviderAdapterV2 to ${network} network...\n`);
 
     // The adapter is per chain and pool contract version, not per pool
