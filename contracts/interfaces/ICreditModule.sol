@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.20;
+
+/// @title ICreditModule
+/// @notice What PoolCore requires of a module that lends pool capital. V3.0 ships
+///         `InvoiceFactoringModule`; `TapCreditModule` follows in V3.1. Plan section 3.
+/// @dev A credit module moves capital only through four PoolCore calls, each of which PoolCore
+///      authorizes against its module registry:
+///
+///        poolCore.drawCapital(principal, expectedMaturity)
+///        poolCore.returnCapital(principal, interestToken, realizedInterest)
+///        poolCore.realizeLoss(principalLoss)
+///        poolCore.recoverLoss(recoveredAssets)
+///
+///      The module approves PoolCore to pull the tokens for `returnCapital` and `recoverLoss`.
+///      PoolCore never calls a credit module to move tokens; it only reads the two views below.
+///      A module owns its own borrower-side state, fees, underwriter and compliance checks.
+interface ICreditModule {
+    /// @notice The PoolCore this module lends from. Immutable. `IPoolCore.proposeCreditModule`
+    ///         requires it to be the calling PoolCore.
+    function poolCore() external view returns (address);
+
+    /// @notice Interest accrued on the module's active positions and not yet realized, in units of
+    ///         the pool asset. PoolCore adds it to the deposit price in ACCUMULATING mode only.
+    /// @dev Must be O(1): `previewDeposit` reads it on every deposit.
+    function accruedProfits() external view returns (uint256);
+
+    /// @notice Principal this module has drawn and not yet returned or written off, in assets.
+    /// @dev Must equal `IPoolCore.deployedPrincipalOf(address(this))` at all times (invariant INV-1).
+    function deployedPrincipal() external view returns (uint256);
+}

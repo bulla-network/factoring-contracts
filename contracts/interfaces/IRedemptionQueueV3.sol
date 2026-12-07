@@ -1,0 +1,190 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.20;
+
+import {IV3Errors} from "./IV3Errors.sol";
+import {Tranche, CancelReason} from "./V3Types.sol";
+
+/// @title IRedemptionQueueV3
+/// @notice Redemption queue of a V3 pool: records requests, decides when and in what order they
+///         settle, and tracks which are claimable. Implementation #1 is `NoticeFifoQueue` (notice
+///         period, daily maturity buckets, FIFO within a day); `EpochQueue` is planned for V3.1.
+///         Spec: docs/v3/README.md, plan section 4.
+/// @dev Named `IRedemptionQueueV3` because the V2.2 `IRedemptionQueue` in `IRedemptionQueue.sol`
+///      still compiles on `main` until the carve (DEV-3250) removes the V2.2 queue. The carve then
+///      renames this file and type to `IRedemptionQueue`, the name the plan uses.
+///
+///      One queue per pool, shared by both tranches; request ids are unique per pool. The queue
+///      holds no shares and no assets: shares stay locked in the owner's balance on the TrancheVault,
+///      and settled proceeds are ring-fenced on PoolCore as `pendingClaims[requestId]`. Its mutating
+///      functions are called only by the pool's TrancheVaults and PoolCore; investors go through
+///      the vault. PROVISIONAL(G10): the plan sketches `claim` and `cancelRedeemRequest` on the
+///      queue without saying who calls them; routing them through the vault keeps operator
+///      approvals and compliance checks in one place.
+interface IRedemptionQueueV3 is IV3Errors {
+    // ------------------------------------------------------------------
+    // Types
+    // ------------------------------------------------------------------
+
+    /// @notice One redemption request.
+    /// @param owner Account whose shares are locked.
+    /// @param controller Account that may cancel and claim.
+    /// @param tranche Tranche of the vault the request came from.
+    /// @param submittedAt Block timestamp of the request.
+    /// @param matureAt Earliest timestamp at which the request may settle. Never changes.
+    /// @param pendingShares Shares still locked and unsettled.
+    /// @param settledShares Shares settled whose proceeds have not been claimed.
+    struct RedeemRequestInfo {
+        address owner;
+        address controller;
+        Tranche tranche;
+        uint64 submittedAt;
+        uint64 matureAt;
+        uint256 pendingShares;
+        uint256 settledShares;
+    }
+
+    // ------------------------------------------------------------------
+    // Errors (shared errors: IV3Errors)
+    // ------------------------------------------------------------------
+
+    /// @notice `minUnlockAt` is later than `block.timestamp + maxUnlockHorizon`.
+    /// @dev The plan says `minUnlockAt` is "bounded by maxUnlockHorizon"; the queue rejects rather
+    ///      than silently shortening a lockup the caller asked for.
+    error UnlockHorizonExceeded(uint64 minUnlockAt, uint64 maxUnlockAt);
+
+    /// @notice The request has no unsettled shares left to cancel.
+    error NothingToCancel(uint256 requestId);
+
+    // ------------------------------------------------------------------
+    // Events
+    // ------------------------------------------------------------------
+
+    /// @notice A request was recorded. Pairs with the vault's ERC-7540 `RedeemRequest`.
+    event RedeemRequestQueued(
+        uint256 indexed requestId,
+        Tranche indexed tranche,
+        address indexed owner,
+        address controller,
+        uint256 shares,
+        uint64 submittedAt,
+        uint64 matureAt
+    );
+
+    /// @notice The unsettled part of a request was cancelled and its shares unlocked.
+    event RedeemRequestCancelled(uint256 indexed requestId, CancelReason indexed reason, uint256 sharesUnlocked);
+
+    /// @notice A request has no unsettled shares and no unclaimed proceeds left; it is no longer in
+    ///         its owner's active set.
+    event RedeemRequestClosed(uint256 indexed requestId);
+
+    /// @notice The notice period for new requests changed. Existing requests keep their `matureAt`.
+    event NoticePeriodChanged(uint64 oldNoticePeriod, uint64 newNoticePeriod);
+
+    // ------------------------------------------------------------------
+    // TrancheVault calls
+    // ------------------------------------------------------------------
+
+    /// @notice Records a redemption request. TrancheVault only; the tranche is the caller's.
+    /// @dev The vault has already authorized the caller and locked `shares` in `owner`'s balance.
+    ///      `matureAt = max(block.timestamp + noticePeriod(), minUnlockAt)`. Reverts
+    ///      `UnlockHorizonExceeded` when `minUnlockAt > block.timestamp + maxUnlockHorizon()`
+    ///      (PROVISIONAL(G17): the plan says "clamped"; this reverts instead of shortening a lockup).
+    ///      Adds the request to `owner`'s active set and to the bucket of day `matureAt / 1 days`.
+    /// @return requestId New request id; unique per pool, never zero.
+    /// @return matureAt The request's maturity.
+    function requestRedeem(address owner, address controller, uint256 shares, uint64 minUnlockAt)
+        external
+        returns (uint256 requestId, uint64 matureAt);
+
+    /// @notice Cancels the unsettled part of a request. Only the TrancheVault the request came from.
+    /// @dev The vault has already checked that its caller is the controller or the controller's
+    ///      operator, and unlocks the returned shares. Reverts `RequestNotFound` for an unknown id
+    ///      or a request of the other vault, and `NothingToCancel` when no shares are unsettled.
+    /// @return owner The request's owner.
+    /// @return sharesUnlocked Shares the vault must release from `lockedShares[owner]`.
+    function cancelRedeemRequest(uint256 requestId) external returns (address owner, uint256 sharesUnlocked);
+
+    /// @notice Claims a request's settled proceeds to `receiver`. Only the TrancheVault the request
+    ///         came from.
+    /// @dev The vault has already checked the caller, the receiver rule and redeem permissions.
+    ///      Calls `IPoolCore.payClaim(requestId, receiver)`, zeroes `settledShares`, and closes the
+    ///      request if nothing is left pending. Reverts `NothingToClaim` when nothing is settled.
+    /// @return assets Assets PoolCore transferred to `receiver`.
+    function claim(uint256 requestId, address receiver) external returns (uint256 assets);
+
+    // ------------------------------------------------------------------
+    // PoolCore calls
+    // ------------------------------------------------------------------
+
+    /// @notice Settles matured requests in the queue's order. PoolCore only.
+    /// @dev For each request it selects, the queue calls `IPoolCore.settleRequest`, which burns the
+    ///      shares and credits the pull claim. The queue never settles a request before its
+    ///      `matureAt`, never commits more than `maxAssetsAvailable` in total, and visits at most
+    ///      `maxRequests` requests. A request PoolCore settles only in part stays queued with the
+    ///      remainder (PROVISIONAL(G14)); a request whose owner PoolCore reports as blocked is
+    ///      cancelled with reason `REDEEM_PERMISSION_REVOKED` (PROVISIONAL(G15)). Returns (0, 0)
+    ///      when nothing is due (plan section 11.5).
+    ///
+    ///      Order is the implementation's. `NoticeFifoQueue`: matured day buckets oldest first,
+    ///      FIFO within a day, Senior requests before Junior requests. PROVISIONAL(G11): the plan
+    ///      does not say how the two tranches share one queue. PROVISIONAL(G16): maturity is exact
+    ///      to the second; only the bucketing is daily.
+    /// @param maxAssetsAvailable Liquidity PoolCore can commit to this pass.
+    /// @param maxRequests Most requests to visit.
+    /// @return assetsSettled Assets moved into pull claims.
+    /// @return sharesBurned Shares taken out of requests, including exit-fee shares.
+    function settleMatured(uint256 maxAssetsAvailable, uint256 maxRequests)
+        external
+        returns (uint256 assetsSettled, uint256 sharesBurned);
+
+    // ------------------------------------------------------------------
+    // Views
+    // ------------------------------------------------------------------
+
+    /// @notice The pool's PoolCore. Immutable.
+    function poolCore() external view returns (address);
+
+    /// @notice Notice period applied to new requests, in seconds.
+    function noticePeriod() external view returns (uint64);
+
+    /// @notice Upper bound of `noticePeriod`. Immutable; equals PoolCore's `maxNoticePeriod`.
+    function maxNoticePeriod() external view returns (uint64);
+
+    /// @notice How far past `block.timestamp` a caller's `minUnlockAt` may reach. Immutable.
+    function maxUnlockHorizon() external view returns (uint64);
+
+    /// @notice A request by id. Reverts `RequestNotFound` for an id never issued; a closed request
+    ///         returns its last state with zero `pendingShares` and `settledShares`.
+    function getRequest(uint256 requestId) external view returns (RedeemRequestInfo memory);
+
+    /// @notice Number of active requests of `owner`: those with unsettled shares or unclaimed proceeds.
+    function activeRequestCount(address owner) external view returns (uint256);
+
+    /// @notice A page of `owner`'s active request ids (plan section 11.2). Order is not stable
+    ///         across calls that add or remove requests.
+    function activeRequestIds(address owner, uint256 offset, uint256 limit)
+        external
+        view
+        returns (uint256[] memory requestIds);
+
+    /// @notice Unsettled shares of `tranche` maturing on or before `targetTimestamp`, including
+    ///         matured requests not yet settled.
+    function pendingSharesMaturingBy(Tranche tranche, uint64 targetTimestamp) external view returns (uint256 shares);
+
+    /// @notice Unsettled shares of `tranche` in the bucket of `day` (unix timestamp / 1 days).
+    function scheduledSharesByDay(Tranche tranche, uint256 day) external view returns (uint256 shares);
+
+    /// @notice All unsettled shares of `tranche`. Equals the vault's `totalLockedShares`.
+    function totalPendingShares(Tranche tranche) external view returns (uint256 shares);
+
+    /// @notice Earliest day holding an unsettled request of either tranche, or 0 when the queue is empty.
+    function nextMaturityDay() external view returns (uint256 day);
+
+    // ------------------------------------------------------------------
+    // Configuration
+    // ------------------------------------------------------------------
+
+    /// @notice Sets the notice period for new requests. Pool owner only. Bounded by
+    ///         `maxNoticePeriod` (`ParameterOutOfBounds`). Never changes an existing request.
+    function setNoticePeriod(uint64 newNoticePeriod) external;
+}

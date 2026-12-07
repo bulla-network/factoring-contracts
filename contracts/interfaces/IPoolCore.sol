@@ -1,0 +1,477 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.20;
+
+import {IV3Errors} from "./IV3Errors.sol";
+import {YieldMode, Tranche, CreditModuleStatus, CapitalChangeReason} from "./V3Types.sol";
+
+/// @title IPoolCore
+/// @notice Custody and accounting core of a V3 pool: holds the underlying asset, the idle-vault
+///         position, the tranche capital accounts, the deployed-principal ledger and the ring-fenced
+///         redemption claims. Runs the Senior / Junior waterfall. Spec: docs/v3/README.md.
+/// @dev One PoolCore per pool, deployed as an EIP-1167 clone. Outside callers reach it only through
+///      a TrancheVault, the redemption queue or a credit module, apart from the views, the keeper
+///      entrypoints and the owner / DAO setters.
+///
+///      Accounting never reads a token balance: tranche capital changes only through the functions
+///      below, so a direct token transfer to PoolCore cannot move a share price (invariant SOL-4).
+///
+///      `PROVISIONAL(Dn)` marks behaviour that depends on a decision that is Ben's to make
+///      (docs/v3/decisions.md). `PROVISIONAL(Gn)` marks a point where the plan is silent or two
+///      sections disagree and this interface picked one reading (docs/v3/plan-gaps.md).
+interface IPoolCore is IV3Errors {
+    // ------------------------------------------------------------------
+    // Types
+    // ------------------------------------------------------------------
+
+    /// @notice Every module address wired to this pool (plan section 11.2).
+    /// @param asset Underlying principal token.
+    /// @param seniorVault Senior TrancheVault. Never zero.
+    /// @param juniorVault Junior TrancheVault, or zero for a single-tranche pool.
+    /// @param queue Redemption queue. Never zero.
+    /// @param rewardDistributor Reward distributor, or zero in ACCUMULATING mode.
+    /// @param idleVault ERC-4626 idle strategy, or zero when idle capital stays as cash.
+    /// @param creditModules Every credit module ever registered, in registration order, whatever its status.
+    /// @param rateModel Borrow-rate model, or zero when credit modules price without one.
+    ///        PROVISIONAL(G27): stored on PoolCore, read by credit modules.
+    struct Topology {
+        address asset;
+        address seniorVault;
+        address juniorVault;
+        address queue;
+        address rewardDistributor;
+        address idleVault;
+        address[] creditModules;
+        address rateModel;
+    }
+
+    /// @notice Values fixed at clone initialization (plan section 10, "Strictly Immutable").
+    /// @param maxNoticePeriod Upper bound of the queue's `noticePeriod`, in seconds.
+    /// @param maxFeeBps Upper bound of every bps fee of this pool (entry, exit, idle performance).
+    /// @param minJuniorRatioFloor Lower bound of `minJuniorRatioBps`.
+    /// @param riskTransferBps The plan's `k`: share of the Senior tranche's credit interest paid to
+    ///        Junior for first-loss cover. 0 for a single-tranche pool. PROVISIONAL(G5): the plan does
+    ///        not say whether `k` can change; it is immutable here.
+    struct ImmutableBounds {
+        uint64 maxNoticePeriod;
+        uint16 maxFeeBps;
+        uint16 minJuniorRatioFloor;
+        uint16 riskTransferBps;
+    }
+
+    // ------------------------------------------------------------------
+    // Errors (shared errors: IV3Errors)
+    // ------------------------------------------------------------------
+
+    /// @notice The credit module is not in a status that allows the call.
+    error CreditModuleNotActive(address module, CreditModuleStatus status);
+
+    /// @notice The credit module's activation timelock has not elapsed.
+    error CreditModuleTimelocked(address module, uint64 activatableAt, uint64 nowTs);
+
+    /// @notice The address is not a clone of a DAO-allowlisted implementation (or, for an idle vault,
+    ///         not a DAO-allowlisted vault).
+    error NotAllowlisted(address implementation);
+
+    /// @notice A credit module tried to return or write off more principal than it has deployed.
+    error ExceedsDeployedPrincipal(address module, uint256 amount, uint256 deployed);
+
+    /// @notice ACCUMULATING pools take interest only in the pool asset; DISTRIBUTING pools only in
+    ///         the distributor's interest token.
+    error InterestTokenMismatch(address expected, address actual);
+
+    /// @notice The idle vault still holds a position, so it cannot be replaced.
+    error IdleVaultNotEmpty(address idleVault, uint256 remainingShares);
+
+    /// @notice The proposed idle vault's `asset()` is not the pool asset.
+    error IdleVaultAssetMismatch(address idleVault, address expected, address actual);
+
+    /// @notice The tranche has shares outstanding but zero capital, so a deposit cannot be priced.
+    error TrancheWipedOut(Tranche tranche);
+
+    /// @notice The pool has no vault for this tranche.
+    error TrancheNotConfigured(Tranche tranche);
+
+    // ------------------------------------------------------------------
+    // Events (indexed by the subgraph; catalog: docs/v3/errors-and-events.md)
+    // ------------------------------------------------------------------
+
+    /// @notice Emitted once, at clone initialization.
+    event PoolCoreInitialized(
+        address indexed asset,
+        address indexed seniorVault,
+        address indexed juniorVault,
+        address queue,
+        address rewardDistributor,
+        YieldMode yieldMode,
+        ImmutableBounds bounds
+    );
+
+    /// @notice Emitted on every change of a tranche's capital, whatever the cause. `capitalAfter`
+    ///         with the vault's `totalSupply` gives the realized share price after the change.
+    event TrancheCapitalChanged(
+        Tranche indexed tranche, CapitalChangeReason indexed reason, int256 delta, uint256 capitalAfter
+    );
+
+    /// @notice A credit module drew principal.
+    event CapitalDrawn(address indexed module, uint256 principal, uint256 expectedMaturity);
+
+    /// @notice A credit module returned principal and realized interest.
+    /// @param seniorInterest Part of `realizedInterest` allocated to Senior by the waterfall.
+    /// @param juniorInterest Part allocated to Junior. `seniorInterest + juniorInterest == realizedInterest`.
+    event CapitalReturned(
+        address indexed module,
+        uint256 principal,
+        address indexed interestToken,
+        uint256 realizedInterest,
+        uint256 seniorInterest,
+        uint256 juniorInterest
+    );
+
+    /// @notice A credit module wrote off principal. `juniorLoss + seniorLoss == principalLoss`.
+    event LossRealized(address indexed module, uint256 principalLoss, uint256 juniorLoss, uint256 seniorLoss);
+
+    /// @notice A credit module paid in recovery proceeds.
+    ///         `seniorRestored + juniorRestored + surplus == recoveredAssets`.
+    event LossRecovered(
+        address indexed module, uint256 recoveredAssets, uint256 seniorRestored, uint256 juniorRestored, uint256 surplus
+    );
+
+    /// @notice Locked shares of a redemption request were burned and their value moved into the
+    ///         request's pull claim.
+    /// @param feeShares Shares kept by the fee recipient instead of being burned (exit fee); 0 when
+    ///        `exitFeeBps == 0`.
+    event RedemptionSettled(
+        uint256 indexed requestId,
+        Tranche indexed tranche,
+        address indexed owner,
+        uint256 sharesBurned,
+        uint256 feeShares,
+        uint256 assets
+    );
+
+    /// @notice A pull claim was paid out.
+    event ClaimPaid(uint256 indexed requestId, address indexed receiver, uint256 assets);
+
+    event CreditModuleProposed(address indexed module, uint64 activatableAt);
+    event CreditModuleStatusChanged(address indexed module, CreditModuleStatus status);
+    event IdleVaultChanged(address indexed oldIdleVault, address indexed newIdleVault);
+    event CashBufferTargetChanged(uint256 oldTarget, uint256 newTarget);
+
+    /// @notice Cash was parked in (`assetsIn`) or pulled from (`assetsOut`) the idle vault.
+    event IdleRebalanced(uint256 assetsIn, uint256 assetsOut, uint256 idleAssetsBooked);
+
+    /// @notice Idle-vault yield (or loss) since the last harvest was booked.
+    /// @param grossYield Change in the idle position's value; negative on a loss.
+    /// @param feeAssets Performance fee, in assets, taken from a positive `grossYield`.
+    event IdleYieldHarvested(int256 grossYield, uint256 feeAssets, uint256 idleAssetsBooked);
+
+    event RateModelChanged(address indexed oldRateModel, address indexed newRateModel);
+    event MinJuniorRatioBpsChanged(uint16 oldBps, uint16 newBps);
+    event IdlePerformanceFeeBpsChanged(uint16 oldBps, uint16 newBps);
+    event AdminFeeRecipientChanged(address indexed oldRecipient, address indexed newRecipient);
+    event ProtocolFeeRecipientChanged(address indexed oldRecipient, address indexed newRecipient);
+    event BullaDaoChanged(address indexed oldBullaDao, address indexed newBullaDao);
+
+    // ------------------------------------------------------------------
+    // Discovery and configuration views
+    // ------------------------------------------------------------------
+
+    /// @notice All wired module addresses in one call (plan section 11.2).
+    function getTopology() external view returns (Topology memory);
+
+    /// @notice The underlying principal token. Immutable.
+    function asset() external view returns (address);
+
+    /// @notice ACCUMULATING or DISTRIBUTING. Immutable.
+    function yieldMode() external view returns (YieldMode);
+
+    /// @notice Token realized interest is paid in: `asset()` in ACCUMULATING mode, the distributor's
+    ///         `interestToken()` in DISTRIBUTING mode. Immutable.
+    function interestToken() external view returns (address);
+
+    /// @notice The vault of `tranche`, or zero if the pool has no such tranche. Immutable.
+    function trancheVault(Tranche tranche) external view returns (address);
+
+    /// @notice The immutable safety bounds.
+    function immutableBounds() external view returns (ImmutableBounds memory);
+
+    /// @notice Pool owner. Every V3 module of the pool authorizes "owner" calls against this address.
+    /// @dev Same semantics as OpenZeppelin `Ownable` in V2.2, including `transferOwnership` and
+    ///      `renounceOwnership`, which the implementation exposes. PROVISIONAL(G20): the plan does
+    ///      not say where roles are stored; they are stored once, here.
+    function owner() external view returns (address);
+
+    /// @notice Bulla DAO multisig. Every V3 module of the pool authorizes "DAO" calls against this address.
+    function bullaDao() external view returns (address);
+
+    /// @notice Recipient of admin-side fees: tranche entry / exit fee shares and the idle performance
+    ///         fee here, and admin fees and spread gains in credit modules. Owner-editable.
+    function adminFeeRecipient() external view returns (address);
+
+    /// @notice Recipient of protocol fees collected by credit modules. DAO-editable.
+    function protocolFeeRecipient() external view returns (address);
+
+    /// @notice Contract holding the DAO allowlists that `proposeCreditModule` and `setIdleVault`
+    ///         check. Immutable. Its interface is defined with the PoolFactory (DEV-3257).
+    ///         PROVISIONAL(G21).
+    function registry() external view returns (address);
+
+    /// @notice Display name of the pool, set at initialization.
+    function poolName() external view returns (string memory);
+
+    /// @notice Block timestamp of initialization.
+    function creationTimestamp() external view returns (uint256);
+
+    // ------------------------------------------------------------------
+    // Accounting views
+    // ------------------------------------------------------------------
+
+    /// @notice Realized capital of `tranche`, in assets: deposits plus realized gains, minus settled
+    ///         redemptions and realized losses. `previewRedeem` prices against this figure.
+    function trancheCapital(Tranche tranche) external view returns (uint256);
+
+    /// @notice The tranche's share of interest accrued but not yet realized across all credit
+    ///         modules, in assets. Always 0 in DISTRIBUTING mode. `previewDeposit` and `previewMint`
+    ///         price against `trancheCapital + trancheAccruedProfits`.
+    function trancheAccruedProfits(Tranche tranche) external view returns (uint256);
+
+    /// @notice Principal written off against `tranche` and not yet restored by `recoverLoss`.
+    function unrecoveredLoss(Tranche tranche) external view returns (uint256);
+
+    /// @notice Principal currently deployed by all credit modules.
+    function deployedPrincipal() external view returns (uint256);
+
+    /// @notice Principal currently deployed by one credit module.
+    function deployedPrincipalOf(address module) external view returns (uint256);
+
+    /// @notice Assets owed to one settled, unclaimed redemption request. Ring-fenced: excluded from
+    ///         tranche capital and from `availableLiquidity`.
+    function pendingClaims(uint256 requestId) external view returns (uint256);
+
+    /// @notice Sum of `pendingClaims` over all requests.
+    function totalPendingClaims() external view returns (uint256);
+
+    /// @notice Book value of the idle-vault position: assets parked minus assets pulled, plus
+    ///         harvested yield, minus harvested losses.
+    function idleAssetsBooked() external view returns (uint256);
+
+    /// @notice Assets the pool can pay out now: cash net of `totalPendingClaims`, plus what the idle
+    ///         vault lets PoolCore withdraw now (`idleVault.maxWithdraw`).
+    function availableLiquidity() external view returns (uint256);
+
+    /// @notice Lower bound on tranche capital that will still be in the pool at `targetTimestamp`:
+    ///         total tranche capital minus the current value of every redemption request maturing on
+    ///         or before `targetTimestamp` (plan section 4.3).
+    /// @dev A request submitted after this call cannot mature before `now + noticePeriod`, so for
+    ///      `targetTimestamp <= now + noticePeriod` the figure can only be raised by later calls
+    ///      (cancellations), never lowered by new requests. Losses can still lower it.
+    function projectedAvailableCapital(uint64 targetTimestamp) external view returns (uint256);
+
+    /// @notice Minimum Junior first-loss cover, in bps of deployed principal. See `drawCapital`.
+    function minJuniorRatioBps() external view returns (uint16);
+
+    /// @notice Share of positive idle yield taken as a performance fee, in bps.
+    function idlePerformanceFeeBps() external view returns (uint16);
+
+    /// @notice Cash the pool tries to keep outside the idle vault.
+    function cashBufferTarget() external view returns (uint256);
+
+    /// @notice Status of a credit module, and when a PENDING module becomes activatable.
+    function creditModuleStatus(address module)
+        external
+        view
+        returns (CreditModuleStatus status, uint64 activatableAt);
+
+    // ------------------------------------------------------------------
+    // Credit module calls
+    // ------------------------------------------------------------------
+
+    /// @notice Draws `principal` assets to the calling credit module.
+    /// @dev Caller must be an ACTIVE credit module (`CreditModuleNotActive` otherwise).
+    ///
+    ///      Reverts `InsufficientLiquidity(principal, available, nextMaturityDay)` when `principal`
+    ///      exceeds `availableLiquidity()` minus the current value of every redemption request
+    ///      maturing on or before `expectedMaturity`. PROVISIONAL(G3): the plan names a
+    ///      "maturity-aware funding guardrail" without a formula; this is the conservative reading.
+    ///      A request that matures after `expectedMaturity` does not restrict the draw.
+    ///
+    ///      Reverts `SubordinationBreached(currentBps, minBps)` when, after the draw,
+    ///      `juniorCapital * 10_000 < minJuniorRatioBps * deployedPrincipal`. PROVISIONAL(G4):
+    ///      the ratio is Junior capital over deployed principal, the reading of plan section 7C.
+    ///
+    ///      Effects: pulls from the idle vault if cash is short; `deployedPrincipalOf(msg.sender)`
+    ///      and `deployedPrincipal` rise by `principal`; transfers `principal` assets to the caller.
+    /// @param principal Assets to draw. For the invoice module this is the invoice's
+    ///        `fundedAmountGross`.
+    /// @param expectedMaturity Timestamp by which the module expects the principal back.
+    function drawCapital(uint256 principal, uint256 expectedMaturity) external;
+
+    /// @notice Returns `principal` of deployed principal together with `realizedInterest`.
+    /// @dev Caller must be a registered credit module in status ACTIVE or PAUSED.
+    ///
+    ///      PoolCore pulls `principal` of `asset()` and `realizedInterest` of `interestToken_` from
+    ///      the caller, which must have approved PoolCore. `interestToken_` must equal
+    ///      `interestToken()` (`InterestTokenMismatch` otherwise). `principal` must not exceed
+    ///      `deployedPrincipalOf(msg.sender)` (`ExceedsDeployedPrincipal`). Either amount may be 0.
+    ///
+    ///      Interest routing (plan section 5):
+    ///      - ACCUMULATING: the interest is split between the tranches by WaterfallMath and added to
+    ///        tranche capital.
+    ///      - DISTRIBUTING: the same split is computed and the interest is transferred to the reward
+    ///        distributor with `notifyReward(seniorAmount, juniorAmount)`. Tranche capital is unchanged.
+    ///
+    ///      Ends by settling matured redemption requests, as `processRedemptions` does.
+    ///      PROVISIONAL(G28): a failure in that settlement does not revert this call (the same holds
+    ///      for `recoverLoss` and `recordDeposit`), so a repayment made from a payment callback
+    ///      cannot be blocked by the queue, the idle vault or a permissions contract.
+    /// @param principal Principal being returned, in assets.
+    /// @param interestToken_ Token the interest is paid in.
+    /// @param realizedInterest Interest realized on this repayment, in `interestToken_` units.
+    function returnCapital(uint256 principal, address interestToken_, uint256 realizedInterest) external;
+
+    /// @notice Writes off `principalLoss` of the caller's deployed principal.
+    /// @dev Caller must be a registered credit module in status ACTIVE or PAUSED. No tokens move.
+    ///      `deployedPrincipalOf(msg.sender)` falls by `principalLoss`. The loss is taken from Junior
+    ///      capital down to zero, then from Senior capital, and recorded in `unrecoveredLoss`.
+    ///
+    ///      PROVISIONAL(D1): PoolCore has no insurer role and no insurance reserve; the Junior
+    ///      tranche is the only first-loss layer. Who may make the credit module call this, and
+    ///      when, is the credit module's rule (docs/v3/decisions.md, decision 1).
+    /// @param principalLoss Principal written off, in assets.
+    function realizeLoss(uint256 principalLoss) external;
+
+    /// @notice Pays recovery proceeds on previously written-off principal into the pool.
+    /// @dev Caller must be a registered credit module in status ACTIVE or PAUSED. PoolCore pulls
+    ///      `recoveredAssets` of `asset()` from the caller. The proceeds restore Senior
+    ///      `unrecoveredLoss` first, then Junior. PROVISIONAL(G6): proceeds beyond both recorded
+    ///      losses are treated as realized interest paid in `asset()` and split by the waterfall into
+    ///      tranche capital in both yield modes.
+    ///
+    ///      Ends by settling matured redemption requests, as `processRedemptions` does.
+    /// @param recoveredAssets Recovery proceeds, in assets.
+    function recoverLoss(uint256 recoveredAssets) external;
+
+    // ------------------------------------------------------------------
+    // TrancheVault calls
+    // ------------------------------------------------------------------
+
+    /// @notice Books a deposit the calling TrancheVault has just transferred into PoolCore.
+    /// @dev Caller must be one of the pool's TrancheVaults (`Unauthorized(caller, TRANCHE_VAULT)`).
+    ///      The vault transfers `assets` from the depositor to PoolCore, then calls this. The
+    ///      vault's tranche capital rises by `assets`. Reverts `TrancheWipedOut` when the tranche
+    ///      has shares outstanding and zero capital (PROVISIONAL(G19)). Ends by settling matured
+    ///      redemption requests.
+    /// @param assets Assets deposited.
+    function recordDeposit(uint256 assets) external;
+
+    // ------------------------------------------------------------------
+    // Redemption queue calls
+    // ------------------------------------------------------------------
+
+    /// @notice Settles up to `shares` locked shares of one matured request: burns them at the
+    ///         realized share price and moves their value into `pendingClaims[requestId]`.
+    /// @dev Caller must be the pool's redemption queue. PoolCore does not check maturity: the queue
+    ///      is responsible for calling this only for matured requests (invariant NTC-3).
+    ///
+    ///      - If `owner` fails the vault's `redeemPermissions`, nothing is settled, PoolCore releases
+    ///        the lock on all `shares` and returns `ownerBlocked == true`; the queue cancels the
+    ///        request (PROVISIONAL(G15)).
+    ///      - Otherwise PoolCore settles as many of `shares` as `availableLiquidity()` covers, and for
+    ///        the Junior tranche as many as keep `juniorCapital * 10_000 >= minJuniorRatioBps *
+    ///        deployedPrincipal`. `sharesSettled < shares` tells the queue the request stays partly
+    ///        queued (PROVISIONAL(G14)).
+    ///      - Settlement calls the vault to burn the shares (the vault keeps `exitFeeBps` of them for
+    ///        the fee recipient), lowers tranche capital by `assets` and raises
+    ///        `pendingClaims[requestId]` and `totalPendingClaims` by `assets`. `assets` leaves the
+    ///        idle vault if cash is short, so cash always covers `totalPendingClaims`.
+    /// @return sharesSettled Shares taken out of the request, including any fee shares.
+    /// @return assets Assets added to the request's pull claim.
+    /// @return ownerBlocked True when the owner failed the redeem permission check.
+    function settleRequest(uint256 requestId, Tranche tranche, address owner, uint256 shares)
+        external
+        returns (uint256 sharesSettled, uint256 assets, bool ownerBlocked);
+
+    /// @notice Pays the whole of `pendingClaims[requestId]` to `receiver` and zeroes it.
+    /// @dev Caller must be the pool's redemption queue, which has already established that the
+    ///      claimant may claim to `receiver`. Reverts `NothingToClaim` when the claim is zero.
+    ///      A transfer failure (for example a blocklisted receiver) reverts this call only; it
+    ///      cannot affect any other request (invariant NTC-9).
+    /// @return assets Assets transferred.
+    function payClaim(uint256 requestId, address receiver) external returns (uint256 assets);
+
+    // ------------------------------------------------------------------
+    // Permissionless keeper entrypoints (idempotent: a no-op returns zero, never reverts)
+    // ------------------------------------------------------------------
+
+    /// @notice Settles matured redemption requests with available liquidity, visiting at most
+    ///         `maxRequests` requests.
+    /// @dev Calls the queue's `settleMatured(availableLiquidity(), maxRequests)`. Returns (0, 0)
+    ///      when nothing is due or no liquidity is available (plan section 11.5). PROVISIONAL(G18):
+    ///      the plan writes `processRedemptions()` with no argument; the bound replaces the V2.2
+    ///      queue's `maxQueueSize`, which capped the loop's gas by capping the queue.
+    /// @return assetsSettled Assets moved into pull claims.
+    /// @return sharesBurned Shares taken out of requests, including fee shares.
+    function processRedemptions(uint256 maxRequests) external returns (uint256 assetsSettled, uint256 sharesBurned);
+
+    /// @notice Moves cash above `cashBufferTarget` into the idle vault, or pulls from the idle vault
+    ///         to restore the buffer. No-op when `idleVault == address(0)` or nothing needs to move.
+    /// @return assetsIn Assets parked in the idle vault.
+    /// @return assetsOut Assets pulled from the idle vault.
+    function rebalanceIdle() external returns (uint256 assetsIn, uint256 assetsOut);
+
+    /// @notice Books idle-vault yield since the last harvest and takes the performance fee.
+    /// @dev A positive yield, net of `idlePerformanceFeeBps`, is split between the tranches pro rata
+    ///      to capital. ACCUMULATING: the net yield raises tranche capital and the fee is paid by
+    ///      minting tranche fee shares to `adminFeeRecipient`. DISTRIBUTING: the fee is withdrawn to
+    ///      `adminFeeRecipient`; the net yield goes to the reward distributor when `interestToken()
+    ///      == asset()` and otherwise raises tranche capital. PROVISIONAL(G7): the plan does not say
+    ///      who receives this fee, nor how a loss in the idle vault is treated; a negative yield
+    ///      here goes through the loss waterfall (Junior first).
+    /// @return grossYield Change in the idle position's value since the last harvest.
+    function harvestIdleYield() external returns (int256 grossYield);
+
+    // ------------------------------------------------------------------
+    // Owner and DAO configuration (plan section 10)
+    // ------------------------------------------------------------------
+
+    /// @notice Proposes a credit module. Owner only.
+    /// @dev `module` must be a clone of a DAO-allowlisted implementation (`NotAllowlisted`) whose
+    ///      `poolCore()` is this contract. The module becomes activatable after a timelock equal to
+    ///      the queue's `noticePeriod` at the time of this call, so any LP can give notice and
+    ///      mature before the module can draw (PROVISIONAL(G21)).
+    function proposeCreditModule(address module) external;
+
+    /// @notice Activates a PENDING credit module once its timelock has elapsed. Owner only.
+    function activateCreditModule(address module) external;
+
+    /// @notice Pauses (immediately) or unpauses an ACTIVE / PAUSED credit module. Owner or DAO.
+    function setCreditModulePaused(address module, bool paused) external;
+
+    /// @notice Replaces the idle vault. Owner only.
+    /// @dev The current idle position must be fully withdrawn (`IdleVaultNotEmpty`). `newIdleVault`
+    ///      must be zero or a DAO-allowlisted ERC-4626 vault (`NotAllowlisted`) whose `asset()` is
+    ///      the pool asset (`IdleVaultAssetMismatch`).
+    function setIdleVault(address newIdleVault) external;
+
+    /// @notice Sets the cash buffer target. Owner only.
+    function setCashBufferTarget(uint256 newTarget) external;
+
+    /// @notice Sets the rate model credit modules read. Owner only. Zero disables it.
+    function setRateModel(address newRateModel) external;
+
+    /// @notice Sets the minimum Junior ratio. Owner only. Bounded below by `minJuniorRatioFloor`
+    ///         and above by 10_000 (`ParameterOutOfBounds`).
+    function setMinJuniorRatioBps(uint16 newBps) external;
+
+    /// @notice Sets the idle performance fee. Owner only. Bounded by `maxFeeBps`.
+    function setIdlePerformanceFeeBps(uint16 newBps) external;
+
+    /// @notice Sets the admin fee recipient. Owner only. Non-zero.
+    function setAdminFeeRecipient(address newRecipient) external;
+
+    /// @notice Sets the protocol fee recipient. DAO only. Non-zero.
+    function setProtocolFeeRecipient(address newRecipient) external;
+
+    /// @notice Hands the DAO role to a new address. DAO only. Non-zero.
+    function setBullaDao(address newBullaDao) external;
+}

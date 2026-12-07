@@ -1,0 +1,1180 @@
+{
+  "_preamble": [
+    "Every state variable and every external or public function of the three V2.2 contracts on `main`, each assigned to the V3 module that owns it or listed as removed with the reason. This is the input to the carve in DEV-3250.",
+    "",
+    "**How the list was built and checked.** `docs/v3/tools/ownership_map.py` compiles the three contracts with `forge build --ast` and walks each contract's linearized inheritance chain in the compiler AST, so inherited OpenZeppelin symbols (`ERC20`, `ERC4626`, `Ownable`), private variables, immutables and constructors are included. It then cross-checks the result against two independent compiler outputs: every selector in `forge inspect <contract> methodIdentifiers` must be an extracted function or public-variable getter and the reverse, and every label in `forge inspect <contract> storageLayout` must be an extracted variable and the reverse. Finally it requires `docs/v3/ownership-map.json` to assign every symbol and to hold no assignment for a symbol that no longer exists. Any mismatch is a non-zero exit. Re-run it after a forward merge from `release/v2.2`: a V2.2 hotfix that adds or renames a symbol fails the check until it is assigned.",
+    "",
+    "```",
+    "python3 docs/v3/tools/ownership_map.py --check",
+    "```",
+    "",
+    "**Reading the tables.** \"V3 symbol\" is the V3 function or state that takes over the job; a symbol on an interface in this PR is written `IPoolCore.x`. Events and errors are not symbols here; their V2.2 to V3 mapping is in `errors-and-events.md`. `PROVISIONAL(Dn)` marks an assignment that depends on decision *n* in `decisions.md`.",
+    "",
+    "**`InvoiceFactoringModule` has no interface file in this PR.** The carve derives it in place from `contracts/interfaces/IBullaFactoring.sol`, keeping the struct types the audited `FeeCalculations` and `ApprovalPacking` libraries compile against. Every function marked \"Moves unchanged\" keeps its V2.2 signature. The functions V3 adds to that module are listed in `README.md` (\"InvoiceFactoringModule surface\").",
+    "",
+    "**`FactoringLens` assignments.** The plan moves read-only views to a singleton lens (DEV-3257). The walking skeleton in DEV-3250 has no lens, so until it exists these views stay on the module whose state they read.",
+    "",
+    "**A V2.2 fact the map relies on.** `BullaFactoringV2_2`'s constructor creates its queue with `new RedemptionQueue(msg.sender, address(this))`, so for a pool created through `BullaFactoringFactoryV2_1` the queue's owner is the factory, which has no function that calls the queue. The queue's owner-only functions (`setFactoringContract`, `clearQueue`, `compactQueue`, `setMaxQueueSize`) are therefore unreachable on factory-created pools. All four are removed in V3."
+  ],
+  "BullaFactoringV2_2": {
+    "variables": {
+      "bullaDao": {
+        "to": [
+          "PoolCore"
+        ],
+        "v3": "IPoolCore.bullaDao()",
+        "note": "Stored once on PoolCore; every module authorizes DAO calls against it."
+      },
+      "protocolFeeBps": {
+        "to": [
+          "InvoiceFactoringModule"
+        ],
+        "v3": "protocolFeeBps",
+        "note": "Moves unchanged. Set by the DAO (read from PoolCore)."
+      },
+      "adminFeeBps": {
+        "to": [
+          "InvoiceFactoringModule"
+        ],
+        "v3": "adminFeeBps",
+        "note": "Moves unchanged."
+      },
+      "protocolFeeBalance": {
+        "to": [
+          "InvoiceFactoringModule"
+        ],
+        "v3": "protocolFeeBalance",
+        "note": "PROVISIONAL(D3). Kept as a pull balance; withdrawn to IPoolCore.protocolFeeRecipient()."
+      },
+      "adminFeeBalance": {
+        "to": [
+          "InvoiceFactoringModule"
+        ],
+        "v3": "adminFeeBalance",
+        "note": "PROVISIONAL(D3). Kept as a pull balance; withdrawn to IPoolCore.adminFeeRecipient()."
+      },
+      "assetAddress": {
+        "to": [
+          "PoolCore",
+          "TrancheVault"
+        ],
+        "v3": "IPoolCore.asset(), ITrancheVault.asset()",
+        "note": "PoolCore holds the tokens; the vault reports the same address for ERC-4626."
+      },
+      "invoiceProviderAdapter": {
+        "to": [
+          "InvoiceFactoringModule"
+        ],
+        "v3": "invoiceProviderAdapter",
+        "note": "Type becomes IInvoiceProviderAdapterV3."
+      },
+      "totalDeposits": {
+        "to": [
+          "PoolCore"
+        ],
+        "v3": "IPoolCore.trancheCapital(tranche)",
+        "note": "The capital account is stored per tranche instead of being derived from four counters."
+      },
+      "totalWithdrawals": {
+        "to": [
+          "PoolCore"
+        ],
+        "v3": "IPoolCore.trancheCapital(tranche)",
+        "note": "As totalDeposits."
+      },
+      "underwriter": {
+        "to": [
+          "InvoiceFactoringModule"
+        ],
+        "v3": "underwriter",
+        "note": "Moves unchanged. The underwriter is per credit module."
+      },
+      "creationTimestamp": {
+        "to": [
+          "PoolCore"
+        ],
+        "v3": "IPoolCore.creationTimestamp()",
+        "note": ""
+      },
+      "poolName": {
+        "to": [
+          "PoolCore"
+        ],
+        "v3": "IPoolCore.poolName()",
+        "note": ""
+      },
+      "targetYieldBps": {
+        "to": [
+          "InvoiceFactoringModule"
+        ],
+        "v3": "targetYieldBps",
+        "note": "Moves unchanged. Informational default; each approval carries its own rate."
+      },
+      "gracePeriodDays": {
+        "to": [
+          "REMOVED"
+        ],
+        "v3": "",
+        "note": "Dead state in V2.2: written by setGracePeriodDays and read nowhere. An invoice's impairment date is dueDate plus the claim's own impairmentGracePeriod."
+      },
+      "depositPermissions": {
+        "to": [
+          "TrancheVault"
+        ],
+        "v3": "ITrancheVault.depositPermissions()",
+        "note": "One pointer per vault. The permissions contract now sees the vault address as the pool (plan gap G9)."
+      },
+      "redeemPermissions": {
+        "to": [
+          "TrancheVault"
+        ],
+        "v3": "ITrancheVault.redeemPermissions()",
+        "note": "As depositPermissions."
+      },
+      "factoringPermissions": {
+        "to": [
+          "InvoiceFactoringModule"
+        ],
+        "v3": "factoringPermissions",
+        "note": "Moves unchanged."
+      },
+      "redemptionQueue": {
+        "to": [
+          "PoolCore",
+          "TrancheVault"
+        ],
+        "v3": "IPoolCore.getTopology().queue, ITrancheVault.queue()",
+        "note": "Immutable per pool (plan section 10)."
+      },
+      "paidInvoicesGain": {
+        "to": [
+          "PoolCore"
+        ],
+        "v3": "IPoolCore.trancheCapital(tranche)",
+        "note": "Realized interest is added to tranche capital (ACCUMULATING) or sent to the distributor (DISTRIBUTING); the running total is the sum of CapitalReturned events."
+      },
+      "impairmentLosses": {
+        "to": [
+          "PoolCore"
+        ],
+        "v3": "IPoolCore.trancheCapital(tranche), IPoolCore.unrecoveredLoss(tranche)",
+        "note": "PROVISIONAL(D1). Losses lower tranche capital through the waterfall and are tracked for recovery."
+      },
+      "originalCreditors": {
+        "to": [
+          "InvoiceFactoringModule"
+        ],
+        "v3": "originalCreditors",
+        "note": "Moves unchanged."
+      },
+      "approvedInvoices": {
+        "to": [
+          "InvoiceFactoringModule"
+        ],
+        "v3": "approvedInvoices",
+        "note": "Moves unchanged. The insurance fields of InvoiceApproval become unused (PROVISIONAL(D1))."
+      },
+      "approvalDuration": {
+        "to": [
+          "InvoiceFactoringModule"
+        ],
+        "v3": "approvalDuration",
+        "note": "Moves unchanged."
+      },
+      "_activeInvoices": {
+        "to": [
+          "InvoiceFactoringModule"
+        ],
+        "v3": "_activeInvoices",
+        "note": "Moves unchanged."
+      },
+      "activeInvoicesVersion": {
+        "to": [
+          "InvoiceFactoringModule"
+        ],
+        "v3": "activeInvoicesVersion",
+        "note": "Moves unchanged."
+      },
+      "totalPerSecondInterestRateRay": {
+        "to": [
+          "InvoiceFactoringModule"
+        ],
+        "v3": "totalPerSecondInterestRateRay",
+        "note": "Moves unchanged."
+      },
+      "lastCheckpointTimestamp": {
+        "to": [
+          "InvoiceFactoringModule"
+        ],
+        "v3": "lastCheckpointTimestamp",
+        "note": "Moves unchanged."
+      },
+      "accruedProfitsAtCheckpointRay": {
+        "to": [
+          "InvoiceFactoringModule"
+        ],
+        "v3": "accruedProfitsAtCheckpointRay",
+        "note": "Moves unchanged. Read through ICreditModule.accruedProfits()."
+      },
+      "capitalAtRiskPlusWithheldFees": {
+        "to": [
+          "InvoiceFactoringModule",
+          "PoolCore"
+        ],
+        "v3": "ICreditModule.deployedPrincipal(), IPoolCore.deployedPrincipalOf(module)",
+        "note": "The sum of fundedAmountGross over active invoices. The module keeps it; PoolCore keeps the matching ledger entry (invariant INV-1)."
+      },
+      "withheldFees": {
+        "to": [
+          "InvoiceFactoringModule"
+        ],
+        "v3": "withheldFees",
+        "note": "Moves unchanged. The withheld cash sits in the module, not in PoolCore."
+      },
+      "insurer": {
+        "to": [
+          "REMOVED"
+        ],
+        "v3": "",
+        "note": "PROVISIONAL(D1). No insurer role in V3.0: the Junior tranche is the first-loss layer (plan section 1.5)."
+      },
+      "insuranceFeeBps": {
+        "to": [
+          "REMOVED"
+        ],
+        "v3": "",
+        "note": "PROVISIONAL(D1). No insurance premium is charged at funding."
+      },
+      "impairmentGrossGainBps": {
+        "to": [
+          "REMOVED"
+        ],
+        "v3": "",
+        "note": "PROVISIONAL(D1). There is no insurer purchase of an impaired invoice."
+      },
+      "recoveryProfitRatioBps": {
+        "to": [
+          "REMOVED"
+        ],
+        "v3": "",
+        "note": "PROVISIONAL(D1). Recoveries go to the pool through IPoolCore.recoverLoss, not to an insurer."
+      },
+      "insuranceBalance": {
+        "to": [
+          "REMOVED"
+        ],
+        "v3": "",
+        "note": "PROVISIONAL(D1). No insurance reserve."
+      },
+      "impairmentInfo": {
+        "to": [
+          "InvoiceFactoringModule"
+        ],
+        "v3": "writeOffInfo(invoiceId)",
+        "note": "PROVISIONAL(D1). Per-invoice record of a write-off (principal written off, amount paid at that time), needed to route a later payment to IPoolCore.recoverLoss."
+      },
+      "impairedInvoices": {
+        "to": [
+          "InvoiceFactoringModule"
+        ],
+        "v3": "_writtenOffInvoices",
+        "note": "PROVISIONAL(D1). Invoices written off and still open for recovery; an enumerable set instead of an array with a linear removal scan."
+      },
+      "_owner": {
+        "to": [
+          "PoolCore"
+        ],
+        "v3": "IPoolCore.owner()",
+        "note": "One owner per pool, stored on PoolCore; other modules read it."
+      },
+      "_asset": {
+        "to": [
+          "TrancheVault",
+          "PoolCore"
+        ],
+        "v3": "ITrancheVault.asset(), IPoolCore.asset()",
+        "note": "Write-once storage set at clone initialization; a clone cannot carry a constructor immutable."
+      },
+      "_underlyingDecimals": {
+        "to": [
+          "TrancheVault"
+        ],
+        "v3": "decimals()",
+        "note": "Write-once storage set at clone initialization."
+      },
+      "_balances": {
+        "to": [
+          "TrancheVault"
+        ],
+        "v3": "balanceOf(address)",
+        "note": "ERC-20 share ledger."
+      },
+      "_allowances": {
+        "to": [
+          "TrancheVault"
+        ],
+        "v3": "allowance(address,address)",
+        "note": "ERC-20 share ledger."
+      },
+      "_totalSupply": {
+        "to": [
+          "TrancheVault"
+        ],
+        "v3": "totalSupply()",
+        "note": "ERC-20 share ledger."
+      },
+      "_name": {
+        "to": [
+          "TrancheVault"
+        ],
+        "v3": "name()",
+        "note": "Set at clone initialization."
+      },
+      "_symbol": {
+        "to": [
+          "TrancheVault"
+        ],
+        "v3": "symbol()",
+        "note": "Set at clone initialization."
+      }
+    },
+    "functions": {
+      "constructor": {
+        "to": [
+          "PoolFactory"
+        ],
+        "v3": "PoolFactory.createPool(PoolConfig) and each module's initialize",
+        "note": "Pools are EIP-1167 clones wired atomically by the factory."
+      },
+      "decimals()": {
+        "to": [
+          "TrancheVault"
+        ],
+        "v3": "decimals()",
+        "note": "Same value: the asset's decimals."
+      },
+      "approveInvoices((uint256,uint16,uint16,uint16,uint256)[])": {
+        "to": [
+          "InvoiceFactoringModule"
+        ],
+        "v3": "approveInvoices",
+        "note": "Moves unchanged."
+      },
+      "calculateKickbackAmount(uint256)": {
+        "to": [
+          "FactoringLens"
+        ],
+        "v3": "FactoringLens.calculateKickbackAmount(module, invoiceId)",
+        "note": "View; reads approvedInvoices and the adapter."
+      },
+      "calculateCapitalAccount()": {
+        "to": [
+          "PoolCore"
+        ],
+        "v3": "IPoolCore.trancheCapital(tranche)",
+        "note": ""
+      },
+      "pricePerShare()": {
+        "to": [
+          "FactoringLens"
+        ],
+        "v3": "FactoringLens (ITrancheVault.previewRedeem(10 ** decimals))",
+        "note": "View."
+      },
+      "calculateAccruedProfits()": {
+        "to": [
+          "InvoiceFactoringModule",
+          "PoolCore"
+        ],
+        "v3": "ICreditModule.accruedProfits(), IPoolCore.trancheAccruedProfits(tranche)",
+        "note": "The module computes it; PoolCore allocates it per tranche for deposit pricing."
+      },
+      "previewDeposit(uint256)": {
+        "to": [
+          "TrancheVault"
+        ],
+        "v3": "previewDeposit",
+        "note": "Same formula in ACCUMULATING mode; excludes accrued profits in DISTRIBUTING mode."
+      },
+      "deposit(uint256,address)": {
+        "to": [
+          "TrancheVault"
+        ],
+        "v3": "ITrancheVault.deposit(assets, receiver), then IPoolCore.recordDeposit(assets)",
+        "note": "Same permission checks; assets go to PoolCore."
+      },
+      "calculateTargetFees(uint256,uint16)": {
+        "to": [
+          "FactoringLens"
+        ],
+        "v3": "FactoringLens.calculateTargetFees(module, invoiceId, factorerUpfrontBps)",
+        "note": "View. The insurancePremium return value is dropped (PROVISIONAL(D1))."
+      },
+      "fundInvoices((uint256,uint16,uint8)[],address[])": {
+        "to": [
+          "InvoiceFactoringModule"
+        ],
+        "v3": "fundInvoices, drawing through IPoolCore.drawCapital",
+        "note": "Logic moves unchanged, except that the RedemptionQueueNotEmpty freeze and the totalAssets check become IPoolCore.drawCapital's liquidity guardrail."
+      },
+      "getActiveInvoices()": {
+        "to": [
+          "InvoiceFactoringModule"
+        ],
+        "v3": "getActiveInvoices",
+        "note": "Moves unchanged."
+      },
+      "getActiveInvoicesCount()": {
+        "to": [
+          "InvoiceFactoringModule"
+        ],
+        "v3": "getActiveInvoicesCount",
+        "note": "Moves unchanged."
+      },
+      "getActiveInvoiceAt(uint256)": {
+        "to": [
+          "InvoiceFactoringModule"
+        ],
+        "v3": "getActiveInvoiceAt",
+        "note": "Moves unchanged."
+      },
+      "viewPoolStatus(uint256,uint256)": {
+        "to": [
+          "FactoringLens"
+        ],
+        "v3": "FactoringLens.viewPoolStatus(module, offset, limit)",
+        "note": "View; pages over getActiveInvoiceAt."
+      },
+      "reconcileSingleInvoice(uint256)": {
+        "to": [
+          "InvoiceFactoringModule"
+        ],
+        "v3": "reconcileSingleInvoice, returning through IPoolCore.returnCapital",
+        "note": "Stays the BullaClaimV2 paid-callback target, now on the module's address. The impaired branch pays into IPoolCore.recoverLoss (PROVISIONAL(D1))."
+      },
+      "previewUnfactor(uint256)": {
+        "to": [
+          "FactoringLens"
+        ],
+        "v3": "FactoringLens.previewUnfactor(module, invoiceId)",
+        "note": "View."
+      },
+      "unfactorInvoice(uint256)": {
+        "to": [
+          "InvoiceFactoringModule"
+        ],
+        "v3": "unfactorInvoice",
+        "note": "Logic moves unchanged; also returns any seized collateral NFT (plan section 3B)."
+      },
+      "totalAssets()": {
+        "to": [
+          "TrancheVault"
+        ],
+        "v3": "ITrancheVault.totalAssets()",
+        "note": "Meaning changes: V2.2 returned liquid assets (capital account minus capital at risk); V3 returns the tranche's realized capital, as ERC-4626 defines it. The liquid figure is IPoolCore.availableLiquidity()."
+      },
+      "maxRedeem()": {
+        "to": [
+          "FactoringLens"
+        ],
+        "v3": "FactoringLens (IPoolCore.availableLiquidity() converted to shares)",
+        "note": "The no-argument pool-wide overload is a view."
+      },
+      "maxRedeem(address)": {
+        "to": [
+          "TrancheVault"
+        ],
+        "v3": "ITrancheVault.maxRedeem(owner)",
+        "note": "Largest instant redemption; 0 whenever noticePeriod != 0 (plan gap G2)."
+      },
+      "maxWithdraw(address)": {
+        "to": [
+          "TrancheVault"
+        ],
+        "v3": "ITrancheVault.maxWithdraw(owner)",
+        "note": "As maxRedeem(address)."
+      },
+      "setGracePeriodDays(uint256)": {
+        "to": [
+          "REMOVED"
+        ],
+        "v3": "",
+        "note": "Sets gracePeriodDays, which nothing reads."
+      },
+      "setApprovalDuration(uint256)": {
+        "to": [
+          "InvoiceFactoringModule"
+        ],
+        "v3": "setApprovalDuration",
+        "note": "Moves unchanged."
+      },
+      "setUnderwriter(address)": {
+        "to": [
+          "InvoiceFactoringModule"
+        ],
+        "v3": "setUnderwriter",
+        "note": "Moves unchanged."
+      },
+      "withdrawProtocolFees()": {
+        "to": [
+          "InvoiceFactoringModule"
+        ],
+        "v3": "withdrawProtocolFees",
+        "note": "PROVISIONAL(D3). Kept; pays IPoolCore.protocolFeeRecipient()."
+      },
+      "withdrawAdminFeesAndSpreadGains()": {
+        "to": [
+          "InvoiceFactoringModule"
+        ],
+        "v3": "withdrawAdminFeesAndSpreadGains",
+        "note": "PROVISIONAL(D3). Kept; pays IPoolCore.adminFeeRecipient() instead of msg.sender."
+      },
+      "setBullaDaoAddress(address)": {
+        "to": [
+          "PoolCore"
+        ],
+        "v3": "IPoolCore.setBullaDao(address)",
+        "note": ""
+      },
+      "setProtocolFeeBps(uint16)": {
+        "to": [
+          "InvoiceFactoringModule"
+        ],
+        "v3": "setProtocolFeeBps",
+        "note": "Moves unchanged. DAO only."
+      },
+      "setAdminFeeBps(uint16)": {
+        "to": [
+          "InvoiceFactoringModule"
+        ],
+        "v3": "setAdminFeeBps",
+        "note": "Moves unchanged."
+      },
+      "mint(uint256,address)": {
+        "to": [
+          "TrancheVault"
+        ],
+        "v3": "ITrancheVault.mint",
+        "note": "PROVISIONAL(D4). Still disabled: reverts FunctionNotSupported(selector)."
+      },
+      "setDepositPermissions(address)": {
+        "to": [
+          "TrancheVault"
+        ],
+        "v3": "ITrancheVault.setDepositPermissions",
+        "note": "Adds the non-zero check plan section 10 requires."
+      },
+      "setRedeemPermissions(address)": {
+        "to": [
+          "TrancheVault"
+        ],
+        "v3": "ITrancheVault.setRedeemPermissions",
+        "note": "Adds the non-zero check."
+      },
+      "setFactoringPermissions(address)": {
+        "to": [
+          "InvoiceFactoringModule"
+        ],
+        "v3": "setFactoringPermissions",
+        "note": "Adds the non-zero check."
+      },
+      "setTargetYield(uint16)": {
+        "to": [
+          "InvoiceFactoringModule"
+        ],
+        "v3": "setTargetYield",
+        "note": "Moves unchanged."
+      },
+      "setInsurer(address)": {
+        "to": [
+          "REMOVED"
+        ],
+        "v3": "",
+        "note": "PROVISIONAL(D1). No insurer role."
+      },
+      "setInsuranceParams(uint16,uint16,uint16)": {
+        "to": [
+          "REMOVED"
+        ],
+        "v3": "",
+        "note": "PROVISIONAL(D1). No insurance parameters."
+      },
+      "withdrawInsuranceBalance()": {
+        "to": [
+          "REMOVED"
+        ],
+        "v3": "",
+        "note": "PROVISIONAL(D1). No insurance reserve."
+      },
+      "previewImpair(uint256)": {
+        "to": [
+          "FactoringLens"
+        ],
+        "v3": "FactoringLens.previewWriteOff(module, invoiceId)",
+        "note": "PROVISIONAL(D1). Returns the principal loss a write-off would realize; the insurer cost fields are gone."
+      },
+      "impairInvoice(uint256)": {
+        "to": [
+          "InvoiceFactoringModule"
+        ],
+        "v3": "writeOffInvoice(invoiceId), realizing through IPoolCore.realizeLoss",
+        "note": "PROVISIONAL(D1). Underwriter or owner once the invoice is past its impairment date; anyone after a further backstop period."
+      },
+      "getFundInfo()": {
+        "to": [
+          "FactoringLens"
+        ],
+        "v3": "FactoringLens.getFundInfo(pool) / getPoolSnapshot(pool)",
+        "note": "View."
+      },
+      "redeem(uint256,address,address)": {
+        "to": [
+          "TrancheVault"
+        ],
+        "v3": "ITrancheVault.redeem (instant path), or requestRedeem then claimRedeem",
+        "note": "V2.2 redeemed what liquidity allowed and queued the rest. V3 redeem is all-or-revert at zero notice; queueing is the explicit requestRedeem (plan gap G2)."
+      },
+      "withdraw(uint256,address,address)": {
+        "to": [
+          "TrancheVault"
+        ],
+        "v3": "ITrancheVault.withdraw (instant path)",
+        "note": "As redeem. Asset-denominated queued withdrawals are removed: requests are in shares."
+      },
+      "processRedemptionQueue()": {
+        "to": [
+          "PoolCore"
+        ],
+        "v3": "IPoolCore.processRedemptions(maxRequests)",
+        "note": "Still called after deposits, repayments and recoveries, and by keepers. Pays into pull claims instead of pushing to receivers."
+      },
+      "getRedemptionQueue()": {
+        "to": [
+          "PoolCore",
+          "TrancheVault"
+        ],
+        "v3": "IPoolCore.getTopology().queue, ITrancheVault.queue()",
+        "note": ""
+      },
+      "setRedemptionQueue(address)": {
+        "to": [
+          "REMOVED"
+        ],
+        "v3": "",
+        "note": "The queue is immutable per pool (plan section 10): swapping it could strand locked shares and unclaimed proceeds."
+      },
+      "owner()": {
+        "to": [
+          "PoolCore"
+        ],
+        "v3": "IPoolCore.owner()",
+        "note": ""
+      },
+      "renounceOwnership()": {
+        "to": [
+          "PoolCore"
+        ],
+        "v3": "renounceOwnership",
+        "note": "OpenZeppelin Ownable, as V2.2."
+      },
+      "transferOwnership(address)": {
+        "to": [
+          "PoolCore"
+        ],
+        "v3": "transferOwnership",
+        "note": "OpenZeppelin Ownable, as V2.2."
+      },
+      "asset()": {
+        "to": [
+          "TrancheVault",
+          "PoolCore"
+        ],
+        "v3": "ITrancheVault.asset(), IPoolCore.asset()",
+        "note": ""
+      },
+      "convertToShares(uint256)": {
+        "to": [
+          "TrancheVault"
+        ],
+        "v3": "convertToShares",
+        "note": "Realized share price, as V2.2."
+      },
+      "convertToAssets(uint256)": {
+        "to": [
+          "TrancheVault"
+        ],
+        "v3": "convertToAssets",
+        "note": "Realized share price, as V2.2."
+      },
+      "maxDeposit(address)": {
+        "to": [
+          "TrancheVault"
+        ],
+        "v3": "maxDeposit",
+        "note": "0 for a receiver that fails depositPermissions or a wiped-out tranche."
+      },
+      "maxMint(address)": {
+        "to": [
+          "TrancheVault"
+        ],
+        "v3": "maxMint",
+        "note": "PROVISIONAL(D4). Returns 0 while mint is disabled."
+      },
+      "previewMint(uint256)": {
+        "to": [
+          "TrancheVault"
+        ],
+        "v3": "previewMint",
+        "note": "Changed: priced like previewDeposit and rounded up (plan section 8.4). V2.2 inherited the realized-price version."
+      },
+      "previewWithdraw(uint256)": {
+        "to": [
+          "TrancheVault"
+        ],
+        "v3": "previewWithdraw",
+        "note": "Realized price, rounded up, after the exit fee."
+      },
+      "previewRedeem(uint256)": {
+        "to": [
+          "TrancheVault"
+        ],
+        "v3": "previewRedeem",
+        "note": "Realized price, rounded down, after the exit fee."
+      },
+      "name()": {
+        "to": [
+          "TrancheVault"
+        ],
+        "v3": "name",
+        "note": ""
+      },
+      "symbol()": {
+        "to": [
+          "TrancheVault"
+        ],
+        "v3": "symbol",
+        "note": ""
+      },
+      "totalSupply()": {
+        "to": [
+          "TrancheVault"
+        ],
+        "v3": "totalSupply",
+        "note": ""
+      },
+      "balanceOf(address)": {
+        "to": [
+          "TrancheVault"
+        ],
+        "v3": "balanceOf",
+        "note": "Includes shares locked for redemption."
+      },
+      "transfer(address,uint256)": {
+        "to": [
+          "TrancheVault"
+        ],
+        "v3": "transfer",
+        "note": "Adds the lockedShares check to the V2.2 permission check on both sides."
+      },
+      "allowance(address,address)": {
+        "to": [
+          "TrancheVault"
+        ],
+        "v3": "allowance",
+        "note": ""
+      },
+      "approve(address,uint256)": {
+        "to": [
+          "TrancheVault"
+        ],
+        "v3": "approve",
+        "note": "Also settable by signature: permit."
+      },
+      "transferFrom(address,address,uint256)": {
+        "to": [
+          "TrancheVault"
+        ],
+        "v3": "transferFrom",
+        "note": "As transfer."
+      }
+    }
+  },
+  "RedemptionQueue": {
+    "variables": {
+      "queue": {
+        "to": [
+          "NoticeFifoQueue"
+        ],
+        "v3": "requests by id, per-day FIFO buckets",
+        "note": "One flat array becomes a request map plus daily maturity buckets per tranche."
+      },
+      "head": {
+        "to": [
+          "NoticeFifoQueue"
+        ],
+        "v3": "per-bucket head pointer and the day occupancy bitmap",
+        "note": ""
+      },
+      "factoringContract": {
+        "to": [
+          "NoticeFifoQueue"
+        ],
+        "v3": "IRedemptionQueueV3.poolCore()",
+        "note": "Immutable instead of owner-settable."
+      },
+      "maxQueueSize": {
+        "to": [
+          "REMOVED"
+        ],
+        "v3": "",
+        "note": "The cap existed to bound the gas of the processing loop. V3 bounds the loop per call (maxRequests) and has no per-owner overwrite scan."
+      },
+      "activeQueueLength": {
+        "to": [
+          "REMOVED"
+        ],
+        "v3": "",
+        "note": "Only enforced maxQueueSize. Per-owner counts are activeRequestCount(owner); pool-wide pressure is totalPendingShares(tranche)."
+      },
+      "_owner": {
+        "to": [
+          "PoolCore"
+        ],
+        "v3": "IPoolCore.owner()",
+        "note": "The queue has no owner of its own; setNoticePeriod authorizes against the pool owner."
+      }
+    },
+    "functions": {
+      "constructor": {
+        "to": [
+          "PoolFactory"
+        ],
+        "v3": "PoolFactory.createPool(PoolConfig) and the queue's initialize",
+        "note": ""
+      },
+      "setFactoringContract(address)": {
+        "to": [
+          "REMOVED"
+        ],
+        "v3": "",
+        "note": "The queue's PoolCore link is immutable."
+      },
+      "queueRedemption(address,address,uint256,uint256)": {
+        "to": [
+          "NoticeFifoQueue"
+        ],
+        "v3": "IRedemptionQueueV3.requestRedeem(owner, controller, shares, minUnlockAt)",
+        "note": "Shares only; no receiver (chosen at claim); a new request no longer cancels the owner's earlier ones."
+      },
+      "cancelQueuedRedemption(uint256)": {
+        "to": [
+          "TrancheVault",
+          "NoticeFifoQueue"
+        ],
+        "v3": "ITrancheVault.cancelRedeemRequest(requestId), then IRedemptionQueueV3.cancelRedeemRequest",
+        "note": "By request id, through the vault; unlocks the shares at once."
+      },
+      "removeAmountFromFirstOwner(uint256)": {
+        "to": [
+          "NoticeFifoQueue",
+          "PoolCore"
+        ],
+        "v3": "IRedemptionQueueV3.settleMatured, then IPoolCore.settleRequest",
+        "note": "Partial settlement of the request at the front is kept."
+      },
+      "clearQueue()": {
+        "to": [
+          "REMOVED"
+        ],
+        "v3": "",
+        "note": "An owner must not be able to erase investors' exit requests. V3 requests can only be cancelled by their controller or settled."
+      },
+      "isQueueEmpty()": {
+        "to": [
+          "NoticeFifoQueue"
+        ],
+        "v3": "IRedemptionQueueV3.nextMaturityDay() == 0",
+        "note": ""
+      },
+      "getQueueLength()": {
+        "to": [
+          "REMOVED"
+        ],
+        "v3": "",
+        "note": "No pool-wide request count is kept. See activeQueueLength."
+      },
+      "getQueuedRedemption(uint256)": {
+        "to": [
+          "NoticeFifoQueue"
+        ],
+        "v3": "IRedemptionQueueV3.getRequest(requestId)",
+        "note": ""
+      },
+      "getQueuedRedemptionsForOwner(address)": {
+        "to": [
+          "NoticeFifoQueue"
+        ],
+        "v3": "IRedemptionQueueV3.activeRequestIds(owner, offset, limit)",
+        "note": "Paged, from a per-owner set instead of a scan of the whole queue."
+      },
+      "getTotalQueuedForOwner(address)": {
+        "to": [
+          "TrancheVault"
+        ],
+        "v3": "ITrancheVault.lockedShares(owner)",
+        "note": ""
+      },
+      "getNextRedemption()": {
+        "to": [
+          "REMOVED"
+        ],
+        "v3": "",
+        "note": "There is no single head: requests are ordered per maturity day and tranche. nextMaturityDay() gives the earliest day."
+      },
+      "getQueueStats()": {
+        "to": [
+          "NoticeFifoQueue"
+        ],
+        "v3": "IRedemptionQueueV3.totalPendingShares(tranche)",
+        "note": "O(1) instead of a scan."
+      },
+      "compactQueue()": {
+        "to": [
+          "REMOVED"
+        ],
+        "v3": "",
+        "note": "No array to compact."
+      },
+      "setMaxQueueSize(uint256)": {
+        "to": [
+          "REMOVED"
+        ],
+        "v3": "",
+        "note": "See maxQueueSize."
+      },
+      "getMaxQueueSize()": {
+        "to": [
+          "REMOVED"
+        ],
+        "v3": "",
+        "note": "See maxQueueSize."
+      },
+      "owner()": {
+        "to": [
+          "PoolCore"
+        ],
+        "v3": "IPoolCore.owner()",
+        "note": ""
+      },
+      "renounceOwnership()": {
+        "to": [
+          "PoolCore"
+        ],
+        "v3": "renounceOwnership",
+        "note": "On PoolCore only."
+      },
+      "transferOwnership(address)": {
+        "to": [
+          "PoolCore"
+        ],
+        "v3": "transferOwnership",
+        "note": "On PoolCore only."
+      }
+    }
+  },
+  "BullaFactoringFactoryV2_1": {
+    "variables": {
+      "invoiceProviderAdapter": {
+        "to": [
+          "PoolFactory"
+        ],
+        "v3": "invoiceProviderAdapter",
+        "note": "The V3 adapter new pools are wired to."
+      },
+      "bullaClaimV2": {
+        "to": [
+          "PoolFactory"
+        ],
+        "v3": "bullaClaimV2",
+        "note": "For callback whitelisting."
+      },
+      "rolesModifier": {
+        "to": [
+          "PoolFactory"
+        ],
+        "v3": "rolesModifier",
+        "note": "Moves unchanged."
+      },
+      "roleKey": {
+        "to": [
+          "PoolFactory"
+        ],
+        "v3": "roleKey",
+        "note": "Moves unchanged."
+      },
+      "protocolFeeBps": {
+        "to": [
+          "PoolFactory"
+        ],
+        "v3": "protocolFeeBps",
+        "note": "Default written into each new InvoiceFactoringModule."
+      },
+      "poolNonce": {
+        "to": [
+          "PoolFactory"
+        ],
+        "v3": "poolNonce",
+        "note": "Salt for the clones."
+      },
+      "allowedAssets": {
+        "to": [
+          "PoolFactory"
+        ],
+        "v3": "allowedAssets",
+        "note": "Moves unchanged."
+      },
+      "poolCreationFee": {
+        "to": [
+          "PoolFactory"
+        ],
+        "v3": "poolCreationFee",
+        "note": "Moves unchanged."
+      },
+      "initBytecodeLength": {
+        "to": [
+          "REMOVED"
+        ],
+        "v3": "",
+        "note": "Bytecode-hash verification of caller-supplied creation code is replaced by cloning DAO-allowlisted implementations."
+      },
+      "expectedInitBytecodeHash": {
+        "to": [
+          "REMOVED"
+        ],
+        "v3": "",
+        "note": "As initBytecodeLength."
+      },
+      "_owner": {
+        "to": [
+          "PoolFactory"
+        ],
+        "v3": "owner()",
+        "note": "The factory owner is the Bulla DAO, as V2.2."
+      }
+    },
+    "functions": {
+      "constructor": {
+        "to": [
+          "PoolFactory"
+        ],
+        "v3": "constructor",
+        "note": ""
+      },
+      "createPool(bytes,address,string,string,string,address,address,address)": {
+        "to": [
+          "PoolFactory"
+        ],
+        "v3": "createPool(PoolConfig)",
+        "note": "Clones and wires the modules, whitelists the invoice module's callback through Zodiac Roles, emits PoolCreated. No creation bytecode from the caller."
+      },
+      "setInvoiceProviderAdapter(address)": {
+        "to": [
+          "PoolFactory"
+        ],
+        "v3": "setInvoiceProviderAdapter",
+        "note": "Moves unchanged."
+      },
+      "setZodiacRolesConfig(address,bytes32)": {
+        "to": [
+          "PoolFactory"
+        ],
+        "v3": "setZodiacRolesConfig",
+        "note": "Moves unchanged."
+      },
+      "setProtocolFeeBps(uint16)": {
+        "to": [
+          "PoolFactory"
+        ],
+        "v3": "setProtocolFeeBps",
+        "note": "Moves unchanged."
+      },
+      "setInitBytecodeConfig(uint256,bytes32)": {
+        "to": [
+          "REMOVED"
+        ],
+        "v3": "",
+        "note": "See initBytecodeLength. Replaced by the DAO's implementation allowlist."
+      },
+      "allowAsset(address)": {
+        "to": [
+          "PoolFactory"
+        ],
+        "v3": "allowAsset",
+        "note": "Moves unchanged."
+      },
+      "disallowAsset(address)": {
+        "to": [
+          "PoolFactory"
+        ],
+        "v3": "disallowAsset",
+        "note": "Moves unchanged."
+      },
+      "isAssetAllowed(address)": {
+        "to": [
+          "PoolFactory"
+        ],
+        "v3": "isAssetAllowed",
+        "note": "Moves unchanged."
+      },
+      "setPoolCreationFee(uint256)": {
+        "to": [
+          "PoolFactory"
+        ],
+        "v3": "setPoolCreationFee",
+        "note": "Moves unchanged."
+      },
+      "withdrawFees()": {
+        "to": [
+          "PoolFactory"
+        ],
+        "v3": "withdrawFees",
+        "note": "Moves unchanged."
+      },
+      "collectedFees()": {
+        "to": [
+          "PoolFactory"
+        ],
+        "v3": "collectedFees",
+        "note": "Moves unchanged."
+      },
+      "computeAddress(bytes,address,uint256)": {
+        "to": [
+          "PoolFactory"
+        ],
+        "v3": "predictPoolAddresses(creator, nonce)",
+        "note": "Clone addresses are deterministic from the implementation and salt."
+      },
+      "owner()": {
+        "to": [
+          "PoolFactory"
+        ],
+        "v3": "owner()",
+        "note": ""
+      },
+      "renounceOwnership()": {
+        "to": [
+          "PoolFactory"
+        ],
+        "v3": "renounceOwnership",
+        "note": ""
+      },
+      "transferOwnership(address)": {
+        "to": [
+          "PoolFactory"
+        ],
+        "v3": "transferOwnership",
+        "note": ""
+      }
+    }
+  }
+}
