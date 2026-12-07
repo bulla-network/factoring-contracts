@@ -59,6 +59,8 @@ function main(): void {
     console.log(`Merged ${SOURCE} into ${branch}. Next steps:`);
     console.log(`  git push -u origin ${branch}`);
     console.log(`  Open a PR into main: https://github.com/bulla-network/factoring-contracts/compare/main...${branch}?expand=1`);
+    console.log('  Merge that PR with "Create a merge commit", never squash or rebase: a squash drops the link to');
+    console.log('  release/v2.2, so every later forward merge would replay these commits and conflict.');
 }
 
 try {
