@@ -6,3 +6,13 @@
 - Use `make test` / `make build` which set `FOUNDRY_PROFILE=test` automatically (lower optimizer_runs to avoid "Tag too large" errors)
 - Default profile uses `optimizer_runs = 200` for production deployments
 - Windows environment: do not use `VAR=value command` syntax in shell commands — it's not cross-platform
+
+## Branches & Deploys
+
+- `release/v2.2` builds V2.2. Every V2.2 pool is deployed from it, and every change to the deploy tooling (`scripts/`, `script/`, `bulla_registry_export/`) lands on it first.
+- `main` builds V3 (in development). Pools are not deployed from `main`: the deploy scripts refuse (`scripts/utils/deploy-branch.ts`).
+- `release/v2.1` is frozen. Do not deploy from it or merge it anywhere.
+- Merge forward, one direction: after every deploy or tooling change, merge `release/v2.2` into `main` with `yarn sync:forward` and open the PR it prints. Never merge `main` into `release/v2.2`.
+- bulla-registry is notified only on a push to `main`, so a deployed pool reaches the backend, frontend, subgraph and CLI when the forward-merge PR is merged.
+- To deploy a V2.2 pool: branch from `release/v2.2`, follow "Deploying a pool" in `FORGE_DEPLOYMENT.md`, PR into `release/v2.2`, then run `yarn sync:forward`.
+- Forward-merge conflicts: keep `main`'s `CURRENT_POOL_VERSION` and `POOL_DEPLOYS_ENABLED_ON_THIS_BRANCH`; keep `main`'s `contracts/`, `script/` and `test/`, and open a ticket if the release side was a contract fix.
