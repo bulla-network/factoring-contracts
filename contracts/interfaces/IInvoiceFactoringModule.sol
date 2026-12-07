@@ -89,9 +89,6 @@ interface IInvoiceFactoringModule is ICreditModule, IV3Errors, IPayeeSource {
     /// @notice The module holds no seized collateral for this invoice.
     error NoSeizedCollateral(uint256 invoiceId);
 
-    /// @notice The collateral sale would bring in less than the owner's minimum.
-    error ProceedsBelowMinimum(uint256 invoiceId, uint256 proceeds, uint256 minProceeds);
-
     // ------------------------------------------------------------------
     // Events
     // ------------------------------------------------------------------
@@ -158,14 +155,14 @@ interface IInvoiceFactoringModule is ICreditModule, IV3Errors, IPayeeSource {
     /// @notice Collateral NFT the module holds for a defaulted invoice; `token` is zero if none.
     function seizedCollateral(uint256 invoiceId) external view returns (IInvoiceProviderAdapterV3.CollateralInfo memory);
 
-    /// @notice Sells the seized collateral of `invoiceId` to `buyer`. Pool owner only.
-    /// @dev Pulls the price from `buyer`, which must be at least `minProceeds`
-    ///      (`ProceedsBelowMinimum`), pays it into `IPoolCore.recoverLoss` and transfers the NFT to
-    ///      `buyer`, in one call.
-    /// @return proceeds Assets paid into the pool.
-    function settleSeizedCollateral(uint256 invoiceId, address buyer, uint256 minProceeds)
-        external
-        returns (uint256 proceeds);
+    /// @notice Sells the seized collateral of `invoiceId` to `buyer` for `proceeds`. Pool owner only.
+    /// @dev Pulls `proceeds` from the caller, pays it into `IPoolCore.recoverLoss` and transfers
+    ///      the NFT to `buyer`, in one call. Reverts `ZeroAmount` for zero proceeds.
+    ///      PROVISIONAL(G29): the plan writes `settleSeizedCollateral(invoiceId, buyer, minProceeds)`
+    ///      without saying who pays; pulling from a buyer the owner names would let the owner spend
+    ///      any allowance granted to this module (the insurer's, a factorer's), so the caller pays
+    ///      and settles with the buyer outside this call.
+    function settleSeizedCollateral(uint256 invoiceId, address buyer, uint256 proceeds) external;
 
     /// @notice Hands the seized collateral of `invoiceId` to an auction house. Pool owner only.
     /// @dev `auctionHouse` must be allowlisted by the Bulla DAO in the pool's registry, else the
