@@ -161,14 +161,14 @@ A pool is created with or without a reward distributor, for good. The V3.0 spec 
 - **ACL-20.** No state-changing entrypoint of PoolCore, a vault, the queue or the distributor can be re-entered from a token transfer, a reward hook, a permissions check or the idle vault. `[T]`
 - **ACL-21.** PoolCore makes no call to a RETIRED credit module and reads nothing from it, and `deployedPrincipalOf` of a RETIRED module is zero for ever: a retired module cannot affect a deposit, a preview, a settlement or any other call of the pool. `[S]`
 
-## 7. V3.1 modules
+## 7. Later modules
 
-These bind V3.1 code. The V3.0 interfaces must not prevent them; DEV-3258 checks that with the mock modules.
+Rules the V3.0 interfaces impose on a credit module or a rate model added later; DEV-3258 checks them with the mock modules. Rules about the inside of a V3.1 module are withdrawn: the ticket that builds the module states them.
 
-- **V31-1.** A Tap Credit offer nonce cannot be used twice. `[T]`
-- **V31-2.** An expired Tap Credit offer always reverts. `[T]`
-- **V31-3.** Tap Credit offers are verified with `SignatureChecker` against the module's underwriter. `[A]`
-- **V31-4.** `AdaptiveSpreadRateModel` output stays inside `[r_aave + s_min, R_cap]`. `[S]`
+- **V31-1.** Withdrawn: internal to the Tap Credit module, which the V3.0 spec does not define. DEV-3264 states it.
+- **V31-2.** Withdrawn: internal to the Tap Credit module. DEV-3264 states it.
+- **V31-3.** Withdrawn: internal to the Tap Credit module. DEV-3264 states it; ACL-17 already binds every signature a V3 contract verifies.
+- **V31-4.** Withdrawn: internal to the adaptive rate model. DEV-3263 states it; V31-5 already bounds what any rate model can do to a pool.
 - **V31-5.** Whatever an `IRateModel` returns, the credit module clamps it to its immutable bounds before use. `[T]` PROVISIONAL(G13)
 - **V31-6.** For every credit module `m` on a pool, `m.deployedPrincipal() == IPoolCore.deployedPrincipalOf(m)`, so SOL-5 holds with any number of modules. `[S]`
 - **V31-7.** A module whose interest token differs from the pool asset never passes interest as principal or principal as interest: `returnCapital` pulls `principal` in `asset()` and `realizedInterest` in `interestToken()` only. `[T]`
