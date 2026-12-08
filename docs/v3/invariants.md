@@ -50,6 +50,7 @@ A line that rests on a reading the plan does not settle carries the `PROVISIONAL
 - **SOL-14.** `availableLiquidity() <= cash - C + idleVault.maxWithdraw(PoolCore)`, and a successful draw, settlement or claim never needs more than that. `[S]`
 - **SOL-15.** PoolCore holds no token on behalf of fees or rewards: invoice fees, premiums and kickbacks go from the credit module to the fee escrow, the idle performance fee goes to the fee escrow or is paid in shares, tranche fees are shares, and reward tokens go to the distributor in the call that realizes them. `[S]`
 - **SOL-16.** Between calls PoolCore has granted no allowance on any token to any address. Inside a call it approves only the idle vault, for the exact amount it parks, and the fee escrow, for the exact amount it credits, and each allowance is zero again when the call returns. PoolCore calls `transferFrom` only with `from == msg.sender`, and only for a registered credit module in `returnCapital` and `recoverLoss`. `[S]`
+- **SOL-17.** Every tranche entry fee, exit fee and idle performance fee is split in two parts that add up to the fee: the protocol fee recipient receives `protocolTrancheFeeShareBps` of a tranche fee and `protocolPerformanceFeeShareBps` of a performance fee, rounded down, and the admin fee recipient the rest. `[T]`
 
 ## 2. Waterfall conservation (`WaterfallMath`, `PoolCore`)
 
@@ -57,7 +58,7 @@ A line that rests on a reading the plan does not settle carries the `PROVISIONAL
 - **WTF-2.** For every `realizeLoss`, `juniorLoss + seniorLoss == principalLoss`, to the wei. `[T]`
 - **WTF-3.** `seniorLoss > 0` only if `J == 0` after the call: Senior takes no principal loss while Junior capital remains. `[T]`
 - **WTF-4.** For every `recoverLoss`, `seniorRestored + juniorRestored + surplus == recoveredAssets`; `juniorRestored > 0` only if `unrecoveredLoss(SENIOR) == 0` after the call; `surplus > 0` only if both are zero after the call. The surplus is realized interest: it goes to the reward distributor when the pool has one whose interest token is the pool asset, and into tranche capital otherwise. `[T]`
-- **WTF-5.** `unrecoveredLoss(t)` rises only in `realizeLoss`, by the loss allocated to `t`, and falls only in `recoverLoss`, by the amount restored to `t`; a loss in the idle vault is not recorded in it. `[T]` PROVISIONAL(G7)
+- **WTF-5.** `unrecoveredLoss(t)` rises only in `realizeLoss`, by the loss allocated to `t`, and falls only in `recoverLoss`, by the amount restored to `t`; a loss in the idle vault is not recorded in it. `[T]`
 - **WTF-6.** After every successful `drawCapital`, `J * 10_000 >= minJuniorRatioBps * D`. `[T]` PROVISIONAL(G4)
 - **WTF-7.** After every settlement of a Junior request, `J * 10_000 >= minJuniorRatioBps * D`; when the inequality already fails, no Junior share settles. `[T]` PROVISIONAL(G4)
 - **WTF-8.** The subordination minimum never blocks a Senior deposit, a Senior settlement, a claim, a repayment, a write-off or a recovery. `[T]`
@@ -65,7 +66,7 @@ A line that rests on a reading the plan does not settle carries the `PROVISIONAL
 - **WTF-10.** In a single-tranche pool `juniorInterest == 0`, `juniorLoss == 0`, `juniorRestored == 0` and `J == 0` always. `[S]`
 - **WTF-11.** Pool without a reward distributor: `returnCapital` raises `S + J` by exactly `realizedInterest` and sends nothing to a distributor. `[T]`
 - **WTF-12.** Pool with a reward distributor: `returnCapital` leaves `S` and `J` unchanged by interest, raises the distributor's `interestToken` balance by exactly `realizedInterest`, and calls `notifyReward(seniorInterest, juniorInterest)` in the same call. `[T]`
-- **WTF-13.** Net idle yield is split pro rata to `S` and `J`; a negative idle harvest is taken from `J` down to zero, then from `S`. `[T]` PROVISIONAL(G7)
+- **WTF-13.** Net idle yield is split pro rata to `S` and `J`; a negative idle harvest is taken from `J` down to zero, then from `S`. `[T]`
 - **WTF-14.** `riskTransferBps` never changes; `minJuniorRatioFloor <= minJuniorRatioBps <= 10_000` after every `setMinJuniorRatioBps`. `[S]`
 - **WTF-15.** A tranche with shares outstanding and zero capital accepts no deposit (`TrancheWipedOut`). `[T]` PROVISIONAL(G19)
 - **WTF-16.** `WaterfallMath` functions are pure, never revert on inputs within `uint128` and never return more than they were given. `[T]`
@@ -136,7 +137,7 @@ A line that rests on a reading the plan does not settle carries the `PROVISIONAL
 
 ## 6. Access control and compliance
 
-- **ACL-1.** A share transfer requires `depositPermissions.isAllowed` for both `from` and `to`; a mint requires it for the receiver; a settlement burn requires it for neither. Fee shares issued to `adminFeeRecipient` are exempt. `[A]` PROVISIONAL(G8)
+- **ACL-1.** A share transfer requires `depositPermissions.isAllowed` for both `from` and `to`; a mint requires it for the receiver; a settlement burn requires it for neither. Fee shares issued to `adminFeeRecipient` and `protocolFeeRecipient` are exempt. `[A]`
 - **ACL-2.** `deposit` requires `depositPermissions.isAllowed` for the caller and the receiver. `[A]`
 - **ACL-3.** `redeemPermissions.isAllowed` is required of the caller and the owner at request, of the owner at settlement, and of the controller and the receiver at claim. `[A]` PROVISIONAL(G15)
 - **ACL-4.** `IPoolCore.recordDeposit` is callable only by the pool's vaults. `[A]`
@@ -148,7 +149,7 @@ A line that rests on a reading the plan does not settle carries the `PROVISIONAL
 - **ACL-10.** Every setter is callable only by the role its NatSpec names (pool owner, or Bulla DAO), and both roles are read from PoolCore. `[A]` PROVISIONAL(G20)
 - **ACL-11.** The underwriter is a role of a credit module only. The insurer is named once, on PoolCore, for the whole pool. Neither grants anything on PoolCore, the vaults, the queue or the distributor: the insurer can only impair invoices on a credit module and be paid by the fee escrow. `[A]`
 - **ACL-12.** Every module initializes once; an implementation contract cannot be initialized; `asset`, the vaults, the queue, the distributor, the fee escrow, `interestToken`, `registry` and the immutable bounds never change afterwards. `[S]`
-- **ACL-13.** After every setter: `noticePeriod <= maxNoticePeriod`, entry, exit and idle performance fees `<= maxFeeBps`, `minJuniorRatioBps >= minJuniorRatioFloor`. `[S]`
+- **ACL-13.** After every setter: `noticePeriod <= maxNoticePeriod`, entry, exit and idle performance fees `<= maxFeeBps`, both protocol fee shares `<= maxProtocolFeeShareBps`, `minJuniorRatioBps >= minJuniorRatioFloor`. `[S]`
 - **ACL-14.** A credit module's status moves only NONE to PENDING (owner, allowlisted implementation), PENDING to ACTIVE (owner, not before `activatableAt`), and between ACTIVE and PAUSED (owner or DAO); `activatableAt >=` proposal time plus the notice period at proposal. `[T]` PROVISIONAL(G21)
 - **ACL-15.** The idle vault is zero or a DAO-allowlisted ERC-4626 vault whose `asset()` is the pool asset. `[S]` PROVISIONAL(G21)
 - **ACL-16.** A module accepts privileged calls only from the modules of its own pool: no contract of pool A can move capital, shares, claims or rewards of pool B. `[A]`

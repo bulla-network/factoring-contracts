@@ -140,9 +140,10 @@ interface IPayeeSource {
 
 /// @notice Role ids the V3.0 contracts credit. A later module may define its own.
 library Payees {
-    /// @dev Pool role. Bulla protocol fee. Payee: `IPoolCore.protocolFeeRecipient()`.
+    /// @dev Pool role. Bulla protocol fee and the protocol's share of the idle performance fee.
+    ///      Payee: `IPoolCore.protocolFeeRecipient()`.
     bytes32 internal constant PROTOCOL_FEE = "PROTOCOL_FEE";
-    /// @dev Pool role. Admin fee, spread gains and the idle performance fee. Payee:
+    /// @dev Pool role. Admin fee, spread gains and the admin's part of the idle performance fee. Payee:
     ///      `IPoolCore.adminFeeRecipient()`.
     bytes32 internal constant ADMIN_FEE = "ADMIN_FEE";
     /// @dev Pool role. Insurance premiums and the insurer's share of recoveries, from every credit

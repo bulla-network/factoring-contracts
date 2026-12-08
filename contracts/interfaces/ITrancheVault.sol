@@ -316,10 +316,11 @@ interface ITrancheVault is IERC4626, IERC20Permit, IERC5267, IERC165, IV3Errors 
     function isRedeemAllowed(address account) external view returns (bool);
 
     /// @notice Entry and exit fees in bps. Both default to 0 and are bounded by the pool's `maxFeeBps`.
-    /// @dev Fees are paid in shares to `IPoolCore.adminFeeRecipient` and move no assets: the entry
-    ///      fee is minted out of the depositor's shares, the exit fee is kept from the settlement
-    ///      burn. PROVISIONAL(G8): the plan does not name the recipient of entry and exit fees;
-    ///      the admin fee recipient is this interface's choice.
+    /// @dev Fees are paid in shares and move no assets: the entry fee is minted out of the
+    ///      depositor's shares, the exit fee is kept from the settlement burn. The fee shares are
+    ///      split: `IPoolCore.protocolTrancheFeeShareBps` of them, rounded down, go to
+    ///      `IPoolCore.protocolFeeRecipient` and the rest to `IPoolCore.adminFeeRecipient`. Both
+    ///      recipients are exempt from the deposit permission check, so a fee can always be issued.
     function feeConfig() external view returns (uint16 entryFeeBps, uint16 exitFeeBps);
 
     /// @notice Sets the entry and exit fees. Pool owner only. Each bounded by `maxFeeBps`
@@ -337,12 +338,12 @@ interface ITrancheVault is IERC4626, IERC20Permit, IERC5267, IERC165, IV3Errors 
     // ------------------------------------------------------------------
 
     /// @notice Burns locked shares of `owner` at settlement. PoolCore only.
-    /// @dev Lowers `lockedShares[owner]` by `shares`. Transfers `exitFeeBps` of them to
-    ///      `adminFeeRecipient` and burns the rest. This is the only path that reduces
-    ///      `balanceOf(owner)` below what the lock check would allow (invariant NTC-2). Notifies the
-    ///      reward hook like any other burn or transfer.
+    /// @dev Lowers `lockedShares[owner]` by `shares`. Transfers `exitFeeBps` of them to the two
+    ///      fee recipients (split as in `feeConfig`) and burns the rest. This is the only path
+    ///      that reduces `balanceOf(owner)` below what the lock check would allow (invariant
+    ///      NTC-2). Notifies the reward hook like any other burn or transfer.
     /// @return sharesBurned Shares burned.
-    /// @return feeShares Shares transferred to the fee recipient. `sharesBurned + feeShares == shares`.
+    /// @return feeShares Shares transferred to the fee recipients. `sharesBurned + feeShares == shares`.
     function burnForSettlement(address owner, uint256 shares)
         external
         returns (uint256 sharesBurned, uint256 feeShares);
@@ -351,7 +352,8 @@ interface ITrancheVault is IERC4626, IERC20Permit, IERC5267, IERC165, IV3Errors 
     ///         request at settlement because the owner lost redeem permission. PoolCore only.
     function releaseLocked(address owner, uint256 shares) external;
 
-    /// @notice Mints fee shares to `recipient` for the idle performance fee. PoolCore only.
+    /// @notice Mints fee shares to `recipient`, the admin or the protocol fee recipient, for its part
+    ///         of the idle performance fee. PoolCore only.
     function mintFeeShares(address recipient, uint256 shares) external;
 }
 

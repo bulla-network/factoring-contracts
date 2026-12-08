@@ -58,6 +58,9 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     /// @param maxNoticePeriod Upper bound of the queue's `noticePeriod`, in seconds.
     /// @param maxFeeBps Upper bound of every bps fee of this pool (entry, exit, idle performance).
     /// @param minJuniorRatioFloor Lower bound of `minJuniorRatioBps`.
+    /// @param maxProtocolFeeShareBps Upper bound of the protocol's share of the tranche fees and of
+    ///        the idle performance fee (`protocolTrancheFeeShareBps`,
+    ///        `protocolPerformanceFeeShareBps`), in bps of the fee.
     /// @param riskTransferBps The plan's `k`: share of the Senior tranche's credit interest paid to
     ///        Junior for first-loss cover. 0 for a single-tranche pool. Fixed for the life of the
     ///        pool: Junior's yield already rises as Junior shrinks relative to Senior, so capital
@@ -66,6 +69,7 @@ interface IPoolCore is IV3Errors, IPayeeSource {
         uint64 maxNoticePeriod;
         uint16 maxFeeBps;
         uint16 minJuniorRatioFloor;
+        uint16 maxProtocolFeeShareBps;
         uint16 riskTransferBps;
     }
 
@@ -182,7 +186,7 @@ interface IPoolCore is IV3Errors, IPayeeSource {
 
     /// @notice Locked shares of a redemption request were burned and their value moved into the
     ///         request's pull claim.
-    /// @param feeShares Shares kept by the fee recipient instead of being burned (exit fee); 0 when
+    /// @param feeShares Shares kept by the fee recipients instead of being burned (exit fee); 0 when
     ///        `exitFeeBps == 0`.
     event RedemptionSettled(
         uint256 indexed requestId,
@@ -207,11 +211,15 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     /// @notice Idle-vault yield (or loss) since the last harvest was booked.
     /// @param grossYield Change in the idle position's value; negative on a loss.
     /// @param feeAssets Performance fee, in assets, taken from a positive `grossYield`.
-    event IdleYieldHarvested(int256 grossYield, uint256 feeAssets, uint256 idleAssetsBooked);
+    /// @param protocolFeeAssets Part of `feeAssets` that went to the protocol fee recipient.
+    event IdleYieldHarvested(
+        int256 grossYield, uint256 feeAssets, uint256 protocolFeeAssets, uint256 idleAssetsBooked
+    );
 
     event RateModelChanged(address indexed oldRateModel, address indexed newRateModel);
     event MinJuniorRatioBpsChanged(uint16 oldBps, uint16 newBps);
     event IdlePerformanceFeeBpsChanged(uint16 oldBps, uint16 newBps);
+    event ProtocolFeeSharesChanged(uint16 trancheFeeShareBps, uint16 performanceFeeShareBps);
     event AdminFeeRecipientChanged(address indexed oldRecipient, address indexed newRecipient);
     event ProtocolFeeRecipientChanged(address indexed oldRecipient, address indexed newRecipient);
     event InsurerChanged(address indexed oldInsurer, address indexed newInsurer);
@@ -246,15 +254,28 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     /// @notice Bulla DAO multisig. Every V3 module of the pool authorizes "DAO" calls against this address.
     function bullaDao() external view returns (address);
 
-    /// @notice Recipient of admin-side fees. Receives tranche entry / exit fee shares directly, and is
-    ///         the payee of the pool role `Payees.ADMIN_FEE` in the fee escrow (idle performance
-    ///         fee credited by PoolCore; admin fees and spread gains credited by credit modules).
-    ///         Owner-editable; a new recipient also receives what the previous one had not claimed.
+    /// @notice Recipient of admin-side fees. Receives its part of the tranche entry / exit fee
+    ///         shares directly, and is the payee of the pool role `Payees.ADMIN_FEE` in the fee
+    ///         escrow (its part of the idle performance fee, credited by PoolCore; admin fees and
+    ///         spread gains, credited by credit modules). Owner-editable; a new recipient also
+    ///         receives what the previous one had not claimed.
     function adminFeeRecipient() external view returns (address);
 
-    /// @notice Payee of the pool role `Payees.PROTOCOL_FEE` in the fee escrow, credited by credit modules.
-    ///         DAO-editable; a new recipient also receives what the previous one had not claimed.
+    /// @notice Recipient of the protocol's fees. Receives the protocol's share of the tranche entry
+    ///         / exit fee shares directly, and is the payee of the pool role `Payees.PROTOCOL_FEE`
+    ///         in the fee escrow (protocol fees credited by credit modules; the protocol's share of
+    ///         the idle performance fee, credited by PoolCore). DAO-editable; a new recipient also
+    ///         receives what the previous one had not claimed.
     function protocolFeeRecipient() external view returns (address);
+
+    /// @notice The protocol's share of every tranche entry and exit fee, in bps of the fee. The
+    ///         protocol fee recipient receives this share of the fee shares, rounded down, and the
+    ///         admin fee recipient the rest. DAO-editable, bounded by `maxProtocolFeeShareBps`.
+    function protocolTrancheFeeShareBps() external view returns (uint16);
+
+    /// @notice The protocol's share of the idle performance fee, in bps of the fee, split the same
+    ///         way. DAO-editable, bounded by `maxProtocolFeeShareBps`.
+    function protocolPerformanceFeeShareBps() external view returns (uint16);
 
     /// @notice The pool's insurer, or zero when the pool has no insurance. Payee of the pool role
     ///         `Payees.INSURER` in the fee escrow, and the only address a credit module lets impair.
@@ -451,7 +472,7 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///        queued. PROVISIONAL(G14): the plan is silent on a matured request larger than the
     ///        available cash; it is settled in part and keeps its place, as V2.2 does.
     ///      - Settlement calls the vault to burn the shares (the vault keeps `exitFeeBps` of them for
-    ///        the fee recipient), lowers tranche capital by `assets` and raises
+    ///        the fee recipients), lowers tranche capital by `assets` and raises
     ///        `pendingClaims[requestId]` and `totalPendingClaims` by `assets`. `assets` leaves the
     ///        idle vault if cash is short, so cash always covers `totalPendingClaims`.
     /// @return sharesSettled Shares taken out of the request, including any fee shares.
@@ -491,14 +512,17 @@ interface IPoolCore is IV3Errors, IPayeeSource {
 
     /// @notice Books idle-vault yield since the last harvest and takes the performance fee.
     /// @dev A positive yield, net of `idlePerformanceFeeBps`, is split between the tranches pro rata
-    ///      to capital. No reward distributor: the net yield raises tranche capital and the fee is
-    ///      paid by minting tranche fee shares to `adminFeeRecipient`. With one: the fee is credited
-    ///      to the pool role `Payees.ADMIN_FEE` in the fee escrow, which PoolCore approves for
-    ///      exactly that amount; the net yield goes to the reward distributor when `interestToken()
-    ///      == asset()` and otherwise raises tranche capital. PROVISIONAL(G7): the plan does not say
-    ///      who receives the idle performance fee, nor how a loss in the idle vault is treated; the
-    ///      fee goes to `adminFeeRecipient` and a negative yield goes through the loss waterfall
-    ///      (Junior first).
+    ///      to capital. The fee is split: `protocolPerformanceFeeShareBps` of it, rounded down, to
+    ///      the protocol fee recipient and the rest to the admin fee recipient. No reward
+    ///      distributor: the net yield raises tranche capital and the fee is paid by minting tranche
+    ///      fee shares to the two recipients. With one: the two parts are credited to the pool roles
+    ///      `Payees.PROTOCOL_FEE` and `Payees.ADMIN_FEE` in the fee escrow, which PoolCore approves
+    ///      for exactly their sum; the net yield goes to the reward distributor when
+    ///      `interestToken() == asset()` and otherwise raises tranche capital.
+    ///
+    ///      A negative yield is a loss of the idle vault. It goes through the loss waterfall: it is
+    ///      taken from Junior capital down to zero, then from Senior. It is not recorded in
+    ///      `unrecoveredLoss`, which holds credit losses only.
     /// @return grossYield Change in the idle position's value since the last harvest.
     function harvestIdleYield() external returns (int256 grossYield);
 
@@ -546,6 +570,10 @@ interface IPoolCore is IV3Errors, IPayeeSource {
 
     /// @notice Sets the protocol fee recipient. DAO only. Non-zero.
     function setProtocolFeeRecipient(address newRecipient) external;
+
+    /// @notice Sets the protocol's share of the tranche fees and of the idle performance fee. DAO
+    ///         only. Each bounded by `maxProtocolFeeShareBps` (`ParameterOutOfBounds`).
+    function setProtocolFeeShares(uint16 trancheFeeShareBps, uint16 performanceFeeShareBps) external;
 
     /// @notice Sets the pool's insurer. Owner only, as V2.2. Zero means the pool has no insurance.
     function setInsurer(address newInsurer) external;
