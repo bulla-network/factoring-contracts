@@ -183,7 +183,13 @@ Rules the V3.0 interfaces impose on a credit module or a rate model added later;
 
 A V3 pool is in the V2-equivalence configuration when it has a Senior vault only (`riskTransferBps == 0`, `minJuniorRatioBps == 0`), no reward distributor, `noticePeriod == 0`, no idle vault, zero entry, exit and idle performance fees, no rate model, one `InvoiceFactoringModule` active from creation, `adminFeeRecipient` the owner and the registry's `protocolFeeRecipient` the DAO, and the same insurer, invoice parameters and permissions contracts as the V2.2 pool it is compared with (the deposit permissions contract behind the `IDepositPermissions` adapter).
 
-For any sequence of deposits, approvals, fundings, debtor payments, reconciliations, unfactorings, insurer impairments, share transfers and exits that both pools accept and in which no impairment leaves an admin fee shortfall (V2.2 forgoes it, V3 records it, INV-21), after every step:
+The claims hold for any sequence of deposits, approvals, fundings, debtor payments, reconciliations, unfactorings, insurer impairments, share transfers and exits that both pools accept, under three conditions:
+
+1. Protocol fee. Every invoice is funded exactly `d` days before its due date, and the registry's `protocolFeeAprBps` and the V2.2 pool's flat `protocolFeeBps` are chosen so that `protocolFeeAprBps * d / 365 == protocolFeeBps` exactly: for example 730 bps a year over 30 days against 60 bps flat. The two fees are then equal to the wei (INV-23), so the protocol fee is compared, not switched off.
+2. Admin fee shortfall. No impairment leaves an admin fee shortfall: V2.2 forgoes it and V3 records it (INV-21).
+3. Kickbacks. V2.2 pays a kickback when the invoice is paid; V3 books it on the module. Balances outside the pools (EQV-8, EQV-9) are compared once every kickback balance has been withdrawn.
+
+After every step:
 
 - **EQV-1.** Every share balance and the total supply are equal. `[S]`
 - **EQV-2.** V2.2 `calculateCapitalAccount()` equals `trancheCapital(SENIOR)`. `[S]`
