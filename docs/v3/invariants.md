@@ -142,7 +142,7 @@ A line that rests on a reading the plan does not settle carries the `PROVISIONAL
 - **ACL-3.** `redeemPermissions.isAllowed` is required of the caller and the owner at request, of the owner at settlement, and of the controller and the receiver at claim. `[A]` PROVISIONAL(G15)
 - **ACL-4.** `IPoolCore.recordDeposit` is callable only by the pool's vaults. `[A]`
 - **ACL-5.** `IPoolCore.settleRequest` and `payClaim` are callable only by the pool's queue. `[A]`
-- **ACL-6.** `drawCapital` is callable only by an ACTIVE credit module; `returnCapital`, `realizeLoss` and `recoverLoss` only by an ACTIVE or PAUSED one. `[A]`
+- **ACL-6.** `drawCapital` is callable only by an ACTIVE credit module; `returnCapital` and `realizeLoss` only by an ACTIVE or PAUSED one; `recoverLoss` only by an ACTIVE, PAUSED or RETIRED one. Pausing a module stops its draws and nothing else. `[A]`
 - **ACL-7.** `ITrancheVault.burnForSettlement`, `releaseLocked` and `mintFeeShares` are callable only by PoolCore. `[A]`
 - **ACL-8.** The queue's `requestRedeem`, `cancelRedeemRequest` and `claim` are callable only by the pool's vaults, each only for requests of its own tranche; `settleMatured` only by PoolCore. `[A]`
 - **ACL-9.** `IRewardDistributor.notifyReward` is callable only by PoolCore, and `onShareBalanceChanged` only by the pool's vaults. `[A]`
@@ -150,13 +150,14 @@ A line that rests on a reading the plan does not settle carries the `PROVISIONAL
 - **ACL-11.** The underwriter is a role of a credit module only. The insurer is named once, on PoolCore, for the whole pool. Neither grants anything on PoolCore, the vaults, the queue or the distributor: the insurer can only impair invoices on a credit module and be paid by the fee escrow. `[A]`
 - **ACL-12.** Every module initializes once; an implementation contract cannot be initialized; `asset`, the vaults, the queue, the distributor, the fee escrow, `interestToken`, `registry` and the immutable bounds never change afterwards. `[S]`
 - **ACL-13.** After every setter: `noticePeriod <= maxNoticePeriod`, entry, exit and idle performance fees `<= maxFeeBps`, both protocol fee shares `<= maxProtocolFeeShareBps`, `minJuniorRatioBps >= minJuniorRatioFloor`. `[S]`
-- **ACL-14.** A credit module's status moves only NONE to PENDING (owner, allowlisted implementation), PENDING to ACTIVE (owner, not before `activatableAt`), and between ACTIVE and PAUSED (owner or DAO); `activatableAt >=` proposal time plus the notice period at proposal. `[T]` PROVISIONAL(G21)
+- **ACL-14.** A credit module's status moves only NONE to PENDING (owner, allowlisted implementation), PENDING to ACTIVE (owner, not before `activatableAt`), between ACTIVE and PAUSED (owner or DAO), and from PENDING or PAUSED to RETIRED (owner or DAO, only while `deployedPrincipalOf(module) == 0`). RETIRED is final. `activatableAt ==` proposal time plus 3 days plus the notice period at proposal. `[T]` PROVISIONAL(G21)
 - **ACL-15.** The idle vault is zero or a DAO-allowlisted ERC-4626 vault whose `asset()` is the pool asset. `[S]` PROVISIONAL(G21)
 - **ACL-16.** A module accepts privileged calls only from the modules of its own pool: no contract of pool A can move capital, shares, claims or rewards of pool B. `[A]`
 - **ACL-17.** Every signature a V3 contract verifies goes through `SignatureChecker` against an address named in the message, never a recovered one, at the moment of use; every signature-taking function has a `bytes` form; a nonce is used once; the EIP-712 domain binds the chain id and the clone's own address. `[A]`
 - **ACL-18.** No V3 contract reads `tx.origin`, and none allows or refuses a call because the caller has or lacks code; the only code-length test is the one inside `SignatureChecker` that picks the verification method. `[S]`
 - **ACL-19.** Only an account itself can set its operators and payout sinks; an operator cannot add operators or sinks for its principal. `[A]`
 - **ACL-20.** No state-changing entrypoint of PoolCore, a vault, the queue or the distributor can be re-entered from a token transfer, a reward hook, a permissions check or the idle vault. `[T]`
+- **ACL-21.** PoolCore makes no call to a RETIRED credit module and reads nothing from it, and `deployedPrincipalOf` of a RETIRED module is zero for ever: a retired module cannot affect a deposit, a preview, a settlement or any other call of the pool. `[S]`
 
 ## 7. V3.1 modules
 

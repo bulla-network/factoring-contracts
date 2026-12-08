@@ -38,7 +38,7 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     /// @param idleVault ERC-4626 idle strategy, or zero when idle capital stays as cash.
     /// @param feeEscrow The pool's `IFeeEscrow`: holds fees, insurance premiums and kickbacks until
     ///        their payees claim them. Never zero. PoolCore and the credit modules credit it.
-    /// @param creditModules Every credit module ever registered, in registration order, whatever its status.
+    /// @param creditModules Every registered credit module that is not RETIRED, in registration order.
     /// @param rateModel Borrow-rate model, or zero when credit modules price without one.
     ///        PROVISIONAL(G27): the plan lists `rateModel` in the topology yet clamps its output
     ///        "inside credit module"; the pointer is stored on PoolCore and read by credit modules.
@@ -74,13 +74,17 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     }
 
     /// @notice Lifecycle of a credit module on this PoolCore (plan section 10).
-    /// @dev NONE -> PENDING (proposed, timelocked) -> ACTIVE <-> PAUSED. A PAUSED module cannot draw
-    ///      but can still return capital, realize losses and recover losses. A module is never removed.
+    /// @dev NONE -> PENDING (proposed, timelocked) -> ACTIVE <-> PAUSED, and PENDING or PAUSED ->
+    ///      RETIRED. Pausing stops new draws only: a PAUSED module can still return capital, realize
+    ///      losses and recover losses, so money on its way back is never held up. RETIRED is final
+    ///      and requires that the module has no principal deployed. PoolCore no longer calls or
+    ///      reads a RETIRED module, which can still pay a late recovery in with `recoverLoss`.
     enum CreditModuleStatus {
         NONE,
         PENDING,
         ACTIVE,
-        PAUSED
+        PAUSED,
+        RETIRED
     }
 
     /// @notice Why capital of a tranche changed; carried by `TrancheCapitalChanged`.
@@ -312,8 +316,9 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     function trancheCapital(Tranche tranche) external view returns (uint256);
 
     /// @notice The tranche's share of interest accrued but not yet realized across all credit
-    ///         modules, in assets. Always 0 in a pool with a reward distributor. `previewDeposit` and `previewMint`
-    ///         price against `trancheCapital + trancheAccruedProfits`.
+    ///         modules that are not RETIRED, in assets. Always 0 in a pool with a reward
+    ///         distributor. `previewDeposit` and `previewMint` price against `trancheCapital +
+    ///         trancheAccruedProfits`.
     function trancheAccruedProfits(Tranche tranche) external view returns (uint256);
 
     /// @notice Principal written off against `tranche` and not yet restored by `recoverLoss`.
@@ -428,8 +433,8 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     function realizeLoss(uint256 principalLoss) external;
 
     /// @notice Pays recovery proceeds on previously written-off principal into the pool.
-    /// @dev Caller must be a registered credit module in status ACTIVE or PAUSED. PoolCore pulls
-    ///      `recoveredAssets` of `asset()` from the caller. The proceeds restore Senior
+    /// @dev Caller must be a registered credit module in status ACTIVE, PAUSED or RETIRED. PoolCore
+    ///      pulls `recoveredAssets` of `asset()` from the caller. The proceeds restore Senior
     ///      `unrecoveredLoss` first, then Junior. Proceeds beyond both recorded losses are realized
     ///      interest paid in `asset()`: they are split by the waterfall and routed as `returnCapital`
     ///      routes interest. In a pool with a reward distributor whose `interestToken()` is `asset()`
@@ -532,19 +537,28 @@ interface IPoolCore is IV3Errors, IPayeeSource {
 
     /// @notice Proposes a credit module. Owner only.
     /// @dev `module` must be a clone of a DAO-allowlisted implementation (`NotAllowlisted`) whose
-    ///      `poolCore()` is this contract. The module becomes activatable after a timelock equal to
-    ///      the queue's `noticePeriod` at the time of this call, so any LP can give notice and
-    ///      mature before the module can draw. PROVISIONAL(G21): the plan asks for a DAO allowlist
-    ///      and a "timelock >= `noticePeriod`" without an interface for the first or a value for the
-    ///      second; the allowlist is read from `registry()` and the timelock is the notice period at
-    ///      proposal.
+    ///      `poolCore()` is this contract. The module becomes activatable after a timelock of 3
+    ///      days plus the queue's `noticePeriod` at the time of this call: an LP has 3 days to see
+    ///      the proposal and give notice, and that notice matures before the module can draw. The
+    ///      number of modules is not capped; the timelock and `retireCreditModule` bound it.
+    ///      PROVISIONAL(G21): the plan asks for a DAO allowlist without an interface for it; the
+    ///      allowlist is read from `registry()`.
     function proposeCreditModule(address module) external;
 
     /// @notice Activates a PENDING credit module once its timelock has elapsed. Owner only.
     function activateCreditModule(address module) external;
 
     /// @notice Pauses (immediately) or unpauses an ACTIVE / PAUSED credit module. Owner or DAO.
+    /// @dev Pausing stops `drawCapital` only. It never stops a repayment, a write-off or a recovery.
     function setCreditModulePaused(address module, bool paused) external;
+
+    /// @notice Retires a PENDING or PAUSED credit module for good. Owner or DAO.
+    /// @dev Reverts `ExceedsDeployedPrincipal` while `deployedPrincipalOf(module) != 0`. The module
+    ///      leaves `getTopology().creditModules`, and PoolCore stops calling and reading it (for
+    ///      `trancheAccruedProfits` in particular), so a module that reverts can no longer affect
+    ///      a deposit or a preview. A retired module cannot be proposed again; it can still call
+    ///      `recoverLoss`.
+    function retireCreditModule(address module) external;
 
     /// @notice Replaces the idle vault. Owner only.
     /// @dev The current idle position must be fully withdrawn (`IdleVaultNotEmpty`). `newIdleVault`
