@@ -30,7 +30,8 @@ import {Tranche} from "./V3Types.sol";
 ///      `previewMint(s)`      Assets needed for `s` shares at the same price as `previewDeposit`,
 ///                            rounded up. This is the marketplace ceiling (plan section 8.4).
 ///      `convertToShares` / `convertToAssets`  Realized share price, no fees, rounded down.
-///      `deposit(a, r)`       Synchronous. Caller and receiver must pass `depositPermissions`
+///      `deposit(a, r)`       Synchronous. The deposit must pass
+///                            `depositPermissions.isDepositAllowed(caller, r, a)`
 ///                            (`ComplianceRejected`). Transfers `a` assets from the caller to PoolCore.
 ///      `mint(s, r)`          Disabled, as in V2.2. Reverts
 ///                            `FunctionNotSupported(mint.selector)`; `maxMint` returns 0.
@@ -48,7 +49,7 @@ import {Tranche} from "./V3Types.sol";
 ///      `maxRedeem(o)` / `maxWithdraw(o)`
 ///                            The largest amount the instant path accepts for `o` now; 0 whenever
 ///                            `noticePeriod != 0` or `o` fails `redeemPermissions`.
-///      `maxDeposit(r)`       0 when `r` fails `depositPermissions` or the pool is closed
+///      `maxDeposit(r)`       0 when `depositPermissions.isAllowed(r)` is false or the pool is closed
 ///                            (`IPoolCore.closed`), otherwise `type(uint256).max`.
 ///
 ///      ---- Relation to ERC-7540 ---------------------------------------------------------------
@@ -69,11 +70,11 @@ interface ITrancheVault is IERC4626, IERC20Permit, IERC5267, IERC165, IV3Errors 
     // ------------------------------------------------------------------
 
     /// @notice `account` failed a permissions check.
-    /// @param account The rejected account.
+    /// @param account The rejected account. For a refused deposit, the receiver.
     /// @param reasonCode A `VaultComplianceReason` code: which gate failed and in which role.
-    ///        PROVISIONAL(G9): the plan asks for compliance reason codes, but the existing
-    ///        `Permissions.isAllowed(address) returns (bool)` gives no reason, so the code names
-    ///        the failed gate and cannot tell a sanctions hit from a missing KYC.
+    ///        PROVISIONAL(G9): the plan asks for compliance reason codes, but a permissions
+    ///        contract answers with a bool and no reason, so the code names the failed gate
+    ///        and cannot tell a sanctions hit from a missing KYC or an amount over a cap.
     /// @param requiredDocVersion The agreement version the permissions contract requires for this
     ///        vault, when the contract exposes `poolDocumentVersion(address)`; otherwise 0.
     error ComplianceRejected(address account, uint8 reasonCode, uint256 requiredDocVersion);
@@ -277,8 +278,8 @@ interface ITrancheVault is IERC4626, IERC20Permit, IERC5267, IERC165, IV3Errors 
     ///      exactly as a deposit of the same amount would be: at the Junior deposit price, less
     ///      the Junior entry fee (the Junior vault's `previewDeposit`).
     ///
-    ///      Checks. The caller and `receiver` must pass the Junior vault's deposit permissions
-    ///      (`ComplianceRejected`). Reverts `InsufficientUnlockedShares` when the caller holds
+    ///      Checks. The switch must pass the Junior vault's deposit permissions for the value
+    ///      moved, `isDepositAllowed(caller, receiver, assets)` (`ComplianceRejected`). Reverts `InsufficientUnlockedShares` when the caller holds
     ///      fewer unlocked shares, `SlippageExceeded` when fewer than `minJuniorSharesOut` would
     ///      be minted, `IPoolCore.PoolIsClosed` in a closed pool,
     ///      `IPoolCore.TrancheNotConfigured` in a single-tranche pool, and
@@ -312,16 +313,22 @@ interface ITrancheVault is IERC4626, IERC20Permit, IERC5267, IERC165, IV3Errors 
     // Compliance and fees
     // ------------------------------------------------------------------
 
-    /// @notice Permissions contract checked on deposits and on both sides of every transfer.
+    /// @notice Permissions contract (`IDepositPermissions`) asked about every deposit and every
+    ///         switch into this vault, with the amount, and about both sides of every transfer.
     function depositPermissions() external view returns (address);
 
     /// @notice Permissions contract checked on requests, settlements and claims.
     function redeemPermissions() external view returns (address);
 
-    /// @notice `depositPermissions.isAllowed(account)`, called as this vault. Permissions contracts
-    ///         that key their rules by caller (the agreement version of ComplianceDepositPermissions)
-    ///         see this vault's address as the pool.
-    function isDepositAllowed(address account) external view returns (bool);
+    /// @notice `depositPermissions.isDepositAllowed(caller, receiver, assets)`, called as this
+    ///         vault: whether a deposit of `assets` by `caller` for `receiver` would pass.
+    ///         Permissions contracts that key their rules by caller see this vault's address as
+    ///         the pool.
+    function isDepositAllowed(address caller, address receiver, uint256 assets) external view returns (bool);
+
+    /// @notice `depositPermissions.isAllowed(account)`, called as this vault: what a share
+    ///         transfer checks for each of its two sides.
+    function isHolderAllowed(address account) external view returns (bool);
 
     /// @notice `redeemPermissions.isAllowed(account)`, called as this vault.
     function isRedeemAllowed(address account) external view returns (bool);
@@ -341,7 +348,9 @@ interface ITrancheVault is IERC4626, IERC20Permit, IERC5267, IERC165, IV3Errors 
     ///         (`ParameterOutOfBounds`).
     function setFees(uint16 entryFeeBps, uint16 exitFeeBps) external;
 
-    /// @notice Replaces the deposit permissions contract. Pool owner only. Non-zero.
+    /// @notice Replaces the deposit permissions contract. Pool owner only. Non-zero. It must
+    ///         implement `IDepositPermissions`; a V2.2 `Permissions` contract goes behind the
+    ///         adapter described there.
     function setDepositPermissions(address newDepositPermissions) external;
 
     /// @notice Replaces the redeem permissions contract. Pool owner only. Non-zero.
@@ -377,13 +386,13 @@ interface ITrancheVault is IERC4626, IERC20Permit, IERC5267, IERC165, IV3Errors 
 ///         role of the rejected account. Another module that raises compliance errors declares its
 ///         own codes.
 library VaultComplianceReason {
-    uint8 internal constant DEPOSIT_CALLER = 1;
-    uint8 internal constant DEPOSIT_RECEIVER = 2;
-    uint8 internal constant REDEEM_CALLER = 3;
-    uint8 internal constant REDEEM_OWNER = 4;
-    uint8 internal constant REDEEM_RECEIVER = 5;
-    uint8 internal constant TRANSFER_FROM = 6;
-    uint8 internal constant TRANSFER_TO = 7;
+    /// @dev The deposit or the switch as a whole (caller, receiver, amount) was refused.
+    uint8 internal constant DEPOSIT = 1;
+    uint8 internal constant REDEEM_CALLER = 2;
+    uint8 internal constant REDEEM_OWNER = 3;
+    uint8 internal constant REDEEM_RECEIVER = 4;
+    uint8 internal constant TRANSFER_FROM = 5;
+    uint8 internal constant TRANSFER_TO = 6;
 }
 
 /// @notice Role ids the vault names in `IV3Errors.Unauthorized`.

@@ -144,8 +144,8 @@ A pool is created with or without a reward distributor, for good. The V3.0 spec 
 
 ## 6. Access control and compliance
 
-- **ACL-1.** A share transfer requires `depositPermissions.isAllowed` for both `from` and `to`; a mint requires it for the receiver; a settlement burn requires it for neither. `[A]`
-- **ACL-2.** `deposit` requires `depositPermissions.isAllowed` for the caller and the receiver; `switchToJunior` requires the same of the Junior vault's `depositPermissions`. `[A]`
+- **ACL-1.** A share transfer requires `depositPermissions.isAllowed` for both `from` and `to`, and passes no amount. A settlement burn requires it for neither. Shares are minted only by a deposit or a tranche switch, under ACL-2. `[A]`
+- **ACL-2.** `deposit` requires `depositPermissions.isDepositAllowed(caller, receiver, assets)`, with the assets deposited, entry fee included. `switchToJunior` requires the same of the Junior vault's `depositPermissions`, with the value moved. `[A]`
 - **ACL-3.** `redeemPermissions.isAllowed` is required of the caller and the owner at request, of the owner at settlement, and of the controller and the receiver at claim. `[A]`
 - **ACL-4.** `IPoolCore.recordDeposit` is callable only by the pool's vaults, and `switchTranche` only by the Senior vault. `[A]`
 - **ACL-5.** `IPoolCore.settleRequest` and `payClaim` are callable only by the pool's queue. `[A]`
@@ -181,7 +181,7 @@ Rules the V3.0 interfaces impose on a credit module or a rate model added later;
 
 ## 8. V2-equivalence (differential suite, DEV-3251)
 
-A V3 pool is in the V2-equivalence configuration when it has a Senior vault only (`riskTransferBps == 0`, `minJuniorRatioBps == 0`), no reward distributor, `noticePeriod == 0`, no idle vault, zero entry, exit and idle performance fees, no rate model, one `InvoiceFactoringModule` active from creation, `adminFeeRecipient` the owner and the registry's `protocolFeeRecipient` the DAO, and the same insurer, invoice parameters and permissions contracts as the V2.2 pool it is compared with.
+A V3 pool is in the V2-equivalence configuration when it has a Senior vault only (`riskTransferBps == 0`, `minJuniorRatioBps == 0`), no reward distributor, `noticePeriod == 0`, no idle vault, zero entry, exit and idle performance fees, no rate model, one `InvoiceFactoringModule` active from creation, `adminFeeRecipient` the owner and the registry's `protocolFeeRecipient` the DAO, and the same insurer, invoice parameters and permissions contracts as the V2.2 pool it is compared with (the deposit permissions contract behind the `IDepositPermissions` adapter).
 
 For any sequence of deposits, approvals, fundings, debtor payments, reconciliations, unfactorings, insurer impairments, share transfers and exits that both pools accept and in which no impairment leaves an admin fee shortfall (V2.2 forgoes it, V3 records it, INV-21), after every step:
 
