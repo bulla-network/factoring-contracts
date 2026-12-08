@@ -50,7 +50,7 @@ A line that rests on a reading the plan does not settle carries the `PROVISIONAL
 - **SOL-14.** `availableLiquidity() <= cash - C + idleVault.maxWithdraw(PoolCore)`, and a successful draw, settlement or claim never needs more than that. `[S]`
 - **SOL-15.** PoolCore holds no token on behalf of fees or rewards: invoice fees and premiums go from the credit module to the fee escrow, tranche entry and exit fees and the idle performance fee go from PoolCore to the fee escrow in the call that charges them, and reward tokens go to the distributor in the call that realizes them. `[S]`
 - **SOL-16.** Between calls PoolCore has granted no allowance on any token to any address. Inside a call it approves only the idle vault, for the exact amount it parks, and the fee escrow, for the exact amount it credits, and each allowance is zero again when the call returns. PoolCore calls `transferFrom` only with `from == msg.sender`, and only for a registered credit module in `returnCapital` and `recoverLoss`. `[S]`
-- **SOL-17.** Every tranche entry fee, exit fee and idle performance fee is paid in the pool asset, to the fee escrow, in the call that charges it, in two parts that add up to the fee: `protocolTrancheFeeShareBps` of a tranche fee and `protocolPerformanceFeeShareBps` of a performance fee, rounded down, to the pool role `Payees.PROTOCOL_FEE`, and the rest to `Payees.ADMIN_FEE`. No share is ever minted, or kept from a burn, for a fee. `[T]`
+- **SOL-17.** Every tranche entry fee, exit fee and idle performance fee is paid in the pool asset, to the fee escrow, in the call that charges it, in two parts that add up to the fee: the registry's `protocolTrancheFeeShareBps` of a tranche fee and `protocolPerformanceFeeShareBps` of a performance fee, read in that call, applied as at most 10_000 and rounded down, to the pool role `Payees.PROTOCOL_FEE`, and the rest to `Payees.ADMIN_FEE`. No share is ever minted, or kept from a burn, for a fee. `[T]`
 
 ## 2. Waterfall conservation (`WaterfallMath`, `PoolCore`)
 
@@ -149,18 +149,19 @@ A pool is created with or without a reward distributor, for good. The V3.0 spec 
 - **ACL-7.** `ITrancheVault.burnForSettlement` and `releaseLocked` are callable only by PoolCore. `[A]`
 - **ACL-8.** The queue's `requestRedeem`, `cancelRedeemRequest` and `claim` are callable only by the pool's vaults, each only for requests of its own tranche; `settleMatured` only by PoolCore. `[A]`
 - **ACL-9.** `IRewardDistributor.notifyReward` is callable only by PoolCore, and `onShareBalanceChanged` only by the pool's vaults. `[A]`
-- **ACL-10.** Every setter is callable only by the role its NatSpec names (pool owner, or Bulla DAO), and both roles are read from PoolCore. `[A]` PROVISIONAL(G20)
+- **ACL-10.** Every setter is callable only by the role its NatSpec names (pool owner, or Bulla DAO). The owner is read from PoolCore and the DAO from the protocol registry (`IProtocolRegistry.bullaDao()`), each at the moment of the call; no other module stores either. `[A]`
 - **ACL-11.** The underwriter is a role of a credit module only. The insurer is named once, on PoolCore, for the whole pool. Neither grants anything on PoolCore, the vaults, the queue or the distributor: the insurer can only impair invoices on a credit module and be paid by the fee escrow. `[A]`
 - **ACL-12.** Every module initializes once; an implementation contract cannot be initialized; `asset`, the vaults, the queue, the distributor, the fee escrow, `interestToken`, `registry` and the immutable bounds never change afterwards. `[S]`
-- **ACL-13.** After every setter: `noticePeriod <= maxNoticePeriod`, entry, exit and idle performance fees `<= maxFeeBps`, both protocol fee shares `<= maxProtocolFeeShareBps`, `minJuniorRatioBps >= minJuniorRatioFloor`. `[S]`
-- **ACL-14.** A credit module's status moves only NONE to PENDING (owner, allowlisted implementation), PENDING to ACTIVE (owner, not before `activatableAt`), between ACTIVE and PAUSED (owner or DAO), and from PENDING or PAUSED to RETIRED (owner or DAO, only while `drawnCapitalOf(module) == 0`). RETIRED is final. `activatableAt ==` proposal time plus 3 days plus the notice period at proposal. `[T]` PROVISIONAL(G21)
-- **ACL-15.** The idle vault is zero or a DAO-allowlisted ERC-4626 vault whose `asset()` is the pool asset. `[S]` PROVISIONAL(G21)
+- **ACL-13.** After every setter: `noticePeriod <= maxNoticePeriod`, entry, exit and idle performance fees `<= maxFeeBps`, `minJuniorRatioBps >= minJuniorRatioFloor`. Whatever the registry returns, a pool applies protocol fee shares of at most 10_000 bps (`ProtocolLimits`). `[S]`
+- **ACL-14.** A credit module's status moves only NONE to PENDING (owner, a clone of an implementation the registry allows), PENDING to ACTIVE (owner, not before `activatableAt`), between ACTIVE and PAUSED (owner or DAO), and from PENDING or PAUSED to RETIRED (owner or DAO, only while `drawnCapitalOf(module) == 0`). RETIRED is final. `activatableAt ==` proposal time plus 3 days plus the notice period at proposal. `[T]`
+- **ACL-15.** The idle vault is zero or an ERC-4626 vault whose `asset()` is the pool asset and which the registry allowed (`isIdleVaultAllowed`) when it was set. `[S]`
 - **ACL-16.** A module accepts privileged calls only from the modules of its own pool: no contract of pool A can move capital, shares, claims or rewards of pool B. `[A]`
 - **ACL-17.** Every signature a V3 contract verifies goes through `SignatureChecker` against an address named in the message, never a recovered one, at the moment of use; every signature-taking function has a `bytes` form; a nonce is used once; the EIP-712 domain binds the chain id and the clone's own address. `[A]`
 - **ACL-18.** No V3 contract reads `tx.origin`, and none allows or refuses a call because the caller has or lacks code; the only code-length test is the one inside `SignatureChecker` that picks the verification method. `[S]`
 - **ACL-19.** Only an account itself can set its operators and payout sinks; an operator cannot add operators or sinks for its principal. `[A]`
 - **ACL-20.** No state-changing entrypoint of PoolCore, a vault, the queue or the distributor can be re-entered from a token transfer, a reward hook, a permissions check or the idle vault. `[T]`
 - **ACL-21.** PoolCore makes no call to a RETIRED credit module and reads nothing from it, and `drawnCapitalOf` of a RETIRED module is zero for ever: a retired module cannot affect a deposit, a preview, a settlement or any other call of the pool. `[S]`
+- **ACL-22.** A pool stores no protocol-wide value. The Bulla DAO address, the protocol fee recipient, the protocol's fee rates and the DAO's allowlists are read from `registry()` in the call that uses them, and `registry()` never changes. `IPoolCore.payeeOf(Payees.PROTOCOL_FEE)` is the registry's `protocolFeeRecipient()` at the moment of the call. `[S]`
 
 ## 7. Later modules
 
@@ -176,7 +177,7 @@ Rules the V3.0 interfaces impose on a credit module or a rate model added later;
 
 ## 8. V2-equivalence (differential suite, DEV-3251)
 
-A V3 pool is in the V2-equivalence configuration when it has a Senior vault only (`riskTransferBps == 0`, `minJuniorRatioBps == 0`), no reward distributor, `noticePeriod == 0`, no idle vault, zero entry, exit and idle performance fees, no rate model, one `InvoiceFactoringModule` active from creation, `adminFeeRecipient` the owner and `protocolFeeRecipient` the DAO, and the same insurer, invoice parameters and permissions contracts as the V2.2 pool it is compared with.
+A V3 pool is in the V2-equivalence configuration when it has a Senior vault only (`riskTransferBps == 0`, `minJuniorRatioBps == 0`), no reward distributor, `noticePeriod == 0`, no idle vault, zero entry, exit and idle performance fees, no rate model, one `InvoiceFactoringModule` active from creation, `adminFeeRecipient` the owner and the registry's `protocolFeeRecipient` the DAO, and the same insurer, invoice parameters and permissions contracts as the V2.2 pool it is compared with.
 
 For any sequence of deposits, approvals, fundings, debtor payments, reconciliations, unfactorings, insurer impairments, share transfers and exits that both pools accept and in which no impairment leaves an admin fee shortfall (V2.2 forgoes it, V3 records it, INV-21), after every step:
 

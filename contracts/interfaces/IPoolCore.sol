@@ -58,9 +58,6 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     /// @param maxNoticePeriod Upper bound of the queue's `noticePeriod`, in seconds.
     /// @param maxFeeBps Upper bound of every bps fee of this pool (entry, exit, idle performance).
     /// @param minJuniorRatioFloor Lower bound of `minJuniorRatioBps`.
-    /// @param maxProtocolFeeShareBps Upper bound of the protocol's share of the tranche fees and of
-    ///        the idle performance fee (`protocolTrancheFeeShareBps`,
-    ///        `protocolPerformanceFeeShareBps`), in bps of the fee.
     /// @param riskTransferBps The plan's `k`: share of the Senior tranche's credit interest paid to
     ///        Junior for first-loss cover. 0 for a single-tranche pool. Fixed for the life of the
     ///        pool: Junior's yield already rises as Junior shrinks relative to Senior, so capital
@@ -69,7 +66,6 @@ interface IPoolCore is IV3Errors, IPayeeSource {
         uint64 maxNoticePeriod;
         uint16 maxFeeBps;
         uint16 minJuniorRatioFloor;
-        uint16 maxProtocolFeeShareBps;
         uint16 riskTransferBps;
     }
 
@@ -245,11 +241,8 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     event RateModelChanged(address indexed oldRateModel, address indexed newRateModel);
     event MinJuniorRatioBpsChanged(uint16 oldBps, uint16 newBps);
     event IdlePerformanceFeeBpsChanged(uint16 oldBps, uint16 newBps);
-    event ProtocolFeeSharesChanged(uint16 trancheFeeShareBps, uint16 performanceFeeShareBps);
     event AdminFeeRecipientChanged(address indexed oldRecipient, address indexed newRecipient);
-    event ProtocolFeeRecipientChanged(address indexed oldRecipient, address indexed newRecipient);
     event InsurerChanged(address indexed oldInsurer, address indexed newInsurer);
-    event BullaDaoChanged(address indexed oldBullaDao, address indexed newBullaDao);
 
     // ------------------------------------------------------------------
     // Discovery and configuration views
@@ -273,34 +266,16 @@ interface IPoolCore is IV3Errors, IPayeeSource {
 
     /// @notice Pool owner. Every V3 module of the pool authorizes "owner" calls against this address.
     /// @dev Same semantics as OpenZeppelin `Ownable` in V2.2, including `transferOwnership` and
-    ///      `renounceOwnership`, which the implementation exposes. PROVISIONAL(G20): the plan does
-    ///      not say where roles are stored; owner and DAO are stored once, on PoolCore.
+    ///      `renounceOwnership`, which the implementation exposes. The owner is stored once per
+    ///      pool, here. The Bulla DAO is not stored on a pool: every module authorizes "DAO" calls
+    ///      against `IProtocolRegistry.bullaDao()`, read from `registry()` at the moment of the call.
     function owner() external view returns (address);
-
-    /// @notice Bulla DAO multisig. Every V3 module of the pool authorizes "DAO" calls against this address.
-    function bullaDao() external view returns (address);
 
     /// @notice Recipient of admin-side fees: the payee of the pool role `Payees.ADMIN_FEE` in the
     ///         fee escrow (its part of the tranche entry and exit fees and of the idle performance
     ///         fee, credited by PoolCore; admin fees and spread gains, credited by credit modules).
     ///         Owner-editable; a new recipient also receives what the previous one had not claimed.
     function adminFeeRecipient() external view returns (address);
-
-    /// @notice Recipient of the protocol's fees: the payee of the pool role `Payees.PROTOCOL_FEE`
-    ///         in the fee escrow (protocol fees credited by credit modules; the protocol's share of
-    ///         the tranche entry and exit fees and of the idle performance fee, credited by
-    ///         PoolCore). DAO-editable; a new recipient also receives what the previous one had not
-    ///         claimed.
-    function protocolFeeRecipient() external view returns (address);
-
-    /// @notice The protocol's share of every tranche entry and exit fee, in bps of the fee. This
-    ///         share of the fee, rounded down, is credited to `Payees.PROTOCOL_FEE` and the rest to
-    ///         `Payees.ADMIN_FEE`. DAO-editable, bounded by `maxProtocolFeeShareBps`.
-    function protocolTrancheFeeShareBps() external view returns (uint16);
-
-    /// @notice The protocol's share of the idle performance fee, in bps of the fee, split the same
-    ///         way. DAO-editable, bounded by `maxProtocolFeeShareBps`.
-    function protocolPerformanceFeeShareBps() external view returns (uint16);
 
     /// @notice The pool's insurer, or zero when the pool has no insurance. Payee of the pool role
     ///         `Payees.INSURER` in the fee escrow, and the only address a credit module lets impair.
@@ -312,14 +287,19 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///      in the escrow.
     function insurer() external view returns (address);
 
-    /// @notice The pool's fee escrow. Immutable. For it, PoolCore answers `payeeOf` with
-    ///         `protocolFeeRecipient()` for `Payees.PROTOCOL_FEE`, `adminFeeRecipient()` for
-    ///         `Payees.ADMIN_FEE`, `insurer()` for `Payees.INSURER`, and zero for every other role.
+    /// @notice The pool's fee escrow. Immutable. For it, PoolCore answers `payeeOf` with the
+    ///         registry's `protocolFeeRecipient()`, read in that call, for `Payees.PROTOCOL_FEE`,
+    ///         with `adminFeeRecipient()` for `Payees.ADMIN_FEE`, with `insurer()` for
+    ///         `Payees.INSURER`, and with zero for every other role.
     function feeEscrow() external view returns (address);
 
-    /// @notice Contract holding the DAO allowlists that `proposeCreditModule` and `setIdleVault`
-    ///         check. Immutable. Its interface is defined with the PoolFactory (DEV-3257); see
-    ///         PROVISIONAL(G21) on `proposeCreditModule`.
+    /// @notice The protocol registry (`IProtocolRegistry`). Immutable.
+    /// @dev Holds what is the same for every pool and is stored on none: the Bulla DAO address,
+    ///      the protocol fee recipient, the protocol's share of the tranche fees and of the idle
+    ///      performance fee, and the DAO's allowlists of credit module implementations, idle
+    ///      vaults and collateral managers. PoolCore and the other modules of the pool read a
+    ///      value in the call that uses it. A fee share above
+    ///      `ProtocolLimits.MAX_PROTOCOL_FEE_SHARE_BPS` is applied as that cap.
     function registry() external view returns (address);
 
     /// @notice Display name of the pool, set at initialization.
@@ -485,9 +465,9 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     /// @dev Caller must be one of the pool's TrancheVaults (`Unauthorized(caller, PoolRoles.TRANCHE_VAULT)`).
     ///      The vault transfers `assets` from the depositor to PoolCore, then calls this. The
     ///      vault's tranche capital rises by `assets - feeAssets`, and PoolCore credits `feeAssets`
-    ///      to the fee escrow, `protocolTrancheFeeShareBps` of it (rounded down) to
-    ///      `Payees.PROTOCOL_FEE` and the rest to `Payees.ADMIN_FEE`, approving the escrow for
-    ///      exactly that amount. Reverts `TrancheWipedOut` when the tranche
+    ///      to the fee escrow, the registry's `protocolTrancheFeeShareBps` of it (read in this
+    ///      call, rounded down) to `Payees.PROTOCOL_FEE` and the rest to `Payees.ADMIN_FEE`,
+    ///      approving the escrow for exactly that amount. Reverts `TrancheWipedOut` when the tranche
     ///      has shares outstanding and zero capital. PROVISIONAL(G19): the plan is silent on a
     ///      wiped-out tranche; a deposit cannot be priced there (V2.2 reverts with a division by zero).
     ///      Ends by settling matured redemption requests.
@@ -560,8 +540,9 @@ interface IPoolCore is IV3Errors, IPayeeSource {
 
     /// @notice Books idle-vault yield since the last harvest and takes the performance fee.
     /// @dev A positive yield, net of `idlePerformanceFeeBps`, is split between the tranches pro rata
-    ///      to capital. The fee is paid in the asset: `protocolPerformanceFeeShareBps` of it,
-    ///      rounded down, is credited to the pool role `Payees.PROTOCOL_FEE` in the fee escrow and
+    ///      to capital. The fee is paid in the asset: the registry's
+    ///      `protocolPerformanceFeeShareBps` of it, read in this call and rounded down, is
+    ///      credited to the pool role `Payees.PROTOCOL_FEE` in the fee escrow and
     ///      the rest to `Payees.ADMIN_FEE`; PoolCore approves the escrow for exactly their sum and
     ///      pulls from the idle vault if cash is short. The net yield raises tranche capital, except
     ///      in a pool with a reward distributor whose `interestToken()` is `asset()`, where it goes
@@ -574,17 +555,16 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     function harvestIdleYield() external returns (int256 grossYield);
 
     // ------------------------------------------------------------------
-    // Owner and DAO configuration (plan section 10)
+    // Owner and DAO configuration (plan section 10). The DAO is `IProtocolRegistry.bullaDao()`.
     // ------------------------------------------------------------------
 
     /// @notice Proposes a credit module. Owner only.
-    /// @dev `module` must be a clone of a DAO-allowlisted implementation (`NotAllowlisted`) whose
+    /// @dev `module` must be a clone of an implementation the registry allows
+    ///      (`IProtocolRegistry.isCreditModuleImplementationAllowed`, else `NotAllowlisted`) whose
     ///      `poolCore()` is this contract. The module becomes activatable after a timelock of 3
     ///      days plus the queue's `noticePeriod` at the time of this call: an LP has 3 days to see
     ///      the proposal and give notice, and that notice matures before the module can draw. The
     ///      number of modules is not capped; the timelock and `retireCreditModule` bound it.
-    ///      PROVISIONAL(G21): the plan asks for a DAO allowlist without an interface for it; the
-    ///      allowlist is read from `registry()`.
     function proposeCreditModule(address module) external;
 
     /// @notice Activates a PENDING credit module once its timelock has elapsed. Owner only.
@@ -604,8 +584,9 @@ interface IPoolCore is IV3Errors, IPayeeSource {
 
     /// @notice Replaces the idle vault. Owner only.
     /// @dev The current idle position must be fully withdrawn (`IdleVaultNotEmpty`). `newIdleVault`
-    ///      must be zero or a DAO-allowlisted ERC-4626 vault (`NotAllowlisted`) whose `asset()` is
-    ///      the pool asset (`IdleVaultAssetMismatch`).
+    ///      must be zero or an ERC-4626 vault the registry allows
+    ///      (`IProtocolRegistry.isIdleVaultAllowed`, else `NotAllowlisted`) whose `asset()` is the
+    ///      pool asset (`IdleVaultAssetMismatch`).
     function setIdleVault(address newIdleVault) external;
 
     /// @notice Sets the cash buffer target. Owner only.
@@ -624,16 +605,6 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     /// @notice Sets the admin fee recipient. Owner only. Non-zero.
     function setAdminFeeRecipient(address newRecipient) external;
 
-    /// @notice Sets the protocol fee recipient. DAO only. Non-zero.
-    function setProtocolFeeRecipient(address newRecipient) external;
-
-    /// @notice Sets the protocol's share of the tranche fees and of the idle performance fee. DAO
-    ///         only. Each bounded by `maxProtocolFeeShareBps` (`ParameterOutOfBounds`).
-    function setProtocolFeeShares(uint16 trancheFeeShareBps, uint16 performanceFeeShareBps) external;
-
     /// @notice Sets the pool's insurer. Owner only, as V2.2. Zero means the pool has no insurance.
     function setInsurer(address newInsurer) external;
-
-    /// @notice Hands the DAO role to a new address. DAO only. Non-zero.
-    function setBullaDao(address newBullaDao) external;
 }

@@ -37,7 +37,7 @@ interface IV3Errors {
 library PoolRoles {
     /// @dev The pool owner, stored on PoolCore.
     bytes32 internal constant OWNER = "OWNER";
-    /// @dev The Bulla DAO multisig, stored on PoolCore.
+    /// @dev The Bulla DAO multisig: `IProtocolRegistry.bullaDao()`, read from the pool's registry.
     bytes32 internal constant BULLA_DAO = "BULLA_DAO";
     /// @dev The pool's PoolCore.
     bytes32 internal constant POOL_CORE = "POOL_CORE";

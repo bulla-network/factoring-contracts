@@ -43,8 +43,9 @@ import {IInvoiceProviderAdapterV3} from "./IInvoiceProviderAdapterV3.sol";
 ///      - on a recovery the insurer shares in: the insurer's share to `Payees.INSURER`.
 ///      The V2.2 balances (`protocolFeeBalance`, `adminFeeBalance`, `insuranceBalance`) and their
 ///      withdrawal functions do not exist here; payees claim from the escrow. The three roles are
-///      pool-wide and PoolCore names their payees (`protocolFeeRecipient`, `adminFeeRecipient`,
-///      `insurer`); a new payee also receives what the previous one had not claimed.
+///      pool-wide and PoolCore names their payees (`IPoolCore.payeeOf`: the registry's protocol
+///      fee recipient, `adminFeeRecipient`, `insurer`); a new payee also receives what the
+///      previous one had not claimed.
 ///
 ///      Kickbacks. A kickback is owed to the invoice's receiver when the invoice is paid. V2.2
 ///      transfers it inside the payment callback. V3 books it on `kickbackBalance(receiver)` and
@@ -246,8 +247,9 @@ interface IInvoiceFactoringModule is ICreditModule, IV3Errors {
     function seizedCollateral(uint256 invoiceId) external view returns (IInvoiceProviderAdapterV3.CollateralInfo memory);
 
     /// @notice Hands the seized collateral of `invoiceId` to a collateral manager. Pool owner only.
-    /// @dev `collateralManager` must be allowlisted by the Bulla DAO in the pool's registry, else
-    ///      the call reverts `IPoolCore.NotAllowlisted`. Transfers the NFT and nothing else: the
+    /// @dev `collateralManager` must be allowed by the pool's registry
+    ///      (`IProtocolRegistry.isCollateralManagerAllowed`), else the call reverts
+    ///      `IPoolCore.NotAllowlisted`. Transfers the NFT and nothing else: the
     ///      module takes no payment in this call. The collateral manager sells the NFT under its
     ///      own rules and pays the proceeds back with `payRecovery`.
     function transferSeizedCollateral(uint256 invoiceId, address collateralManager) external;

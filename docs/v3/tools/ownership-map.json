@@ -10,10 +10,10 @@
     "variables": {
       "bullaDao": {
         "to": [
-          "PoolCore"
+          "ProtocolRegistry"
         ],
-        "v3": "IPoolCore.bullaDao()",
-        "note": "Stored once on PoolCore; every module authorizes DAO calls against it."
+        "v3": "IProtocolRegistry.bullaDao()",
+        "note": "Stored once for the whole protocol, in the registry every pool points to (IPoolCore.registry()). No pool stores it; every module authorizes DAO calls against the registry's value at the moment of the call."
       },
       "protocolFeeBps": {
         "to": [
@@ -34,7 +34,7 @@
           "FeeEscrow"
         ],
         "v3": "IFeeEscrow.poolRoleBalance(Payees.PROTOCOL_FEE)",
-        "note": "The module credits the protocol fee to the fee escrow at funding and keeps no balance. One balance per pool. Paid to IPoolCore.protocolFeeRecipient() at claim."
+        "note": "The module credits the protocol fee to the fee escrow at funding and keeps no balance. One balance per pool. Paid to IProtocolRegistry.protocolFeeRecipient() at claim."
       },
       "adminFeeBalance": {
         "to": [
@@ -510,7 +510,7 @@
           "FeeEscrow"
         ],
         "v3": "IFeeEscrow.claimPoolRole(Payees.PROTOCOL_FEE)",
-        "note": "Callable by anyone; pays IPoolCore.protocolFeeRecipient()."
+        "note": "Callable by anyone; pays IProtocolRegistry.protocolFeeRecipient()."
       },
       "withdrawAdminFeesAndSpreadGains()": {
         "to": [
@@ -521,10 +521,10 @@
       },
       "setBullaDaoAddress(address)": {
         "to": [
-          "PoolCore"
+          "ProtocolRegistry"
         ],
-        "v3": "IPoolCore.setBullaDao(address)",
-        "note": ""
+        "v3": "The registry's DAO setter (DEV-3257)",
+        "note": "One call for the whole protocol instead of one per pool. IProtocolRegistry fixes the read side only; the setter is defined with the registry's implementation."
       },
       "setProtocolFeeBps(uint16)": {
         "to": [
@@ -826,10 +826,10 @@
       },
       "BullaDaoAddressChanged": {
         "to": [
-          "PoolCore"
+          "ProtocolRegistry"
         ],
-        "v3": "IPoolCore.BullaDaoChanged",
-        "note": ""
+        "v3": "The registry's event for its DAO setter (DEV-3257)",
+        "note": "Emitted once by the registry, not by each pool."
       },
       "Deposit": {
         "to": [

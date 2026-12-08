@@ -45,6 +45,7 @@ const MODULES = [
     'FeeEscrow',
     'FactoringLens',
     'PoolFactory',
+    'ProtocolRegistry',
     'REMOVED',
 ];
 
