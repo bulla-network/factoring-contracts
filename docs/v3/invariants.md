@@ -76,9 +76,9 @@ A line that rests on a reading the plan does not settle carries the `PROVISIONAL
 - **NTC-1.** `locked[v][u] <= v.balanceOf(u)` for every vault and account. `[S]`
 - **NTC-2.** No transfer or burn leaves `v.balanceOf(u) < locked[v][u]`; only `burnForSettlement` removes locked shares from an account, and it lowers `locked[v][u]` by the same amount. `[T]`
 - **NTC-3.** No share of a request settles before the request's `matureAt`. `[T]`
-- **NTC-4.** For every request, `matureAt >= submittedAt + noticePeriod` (the notice period at submission), `matureAt >= minUnlockAt`, and `matureAt <= submittedAt + max(noticePeriod, maxUnlockHorizon)`. `[S]` PROVISIONAL(G17)
+- **NTC-4.** For every request, with `wait = max(noticePeriod, minDelay)` (the notice period at submission, the `minDelay` the caller passed, `minDelay <= maxUnlockHorizon`): if `wait == 0`, `matureAt == submittedAt`; otherwise `matureAt` is a multiple of `1 days` and `submittedAt + wait <= matureAt < submittedAt + wait + 1 days`. A request never settles before its whole wait has elapsed. `[S]`
 - **NTC-5.** `locked[v][u] ==` the sum of `pendingShares` over `u`'s active requests on `v`'s tranche, and `v.totalLockedShares() == queue.totalPendingShares(tranche) ==` the sum of `locked[v][u]` over `u`. `[S]`
-- **NTC-6.** `totalPendingShares(t) ==` the sum of `scheduledSharesByDay(t, d)` over `d`; for each tranche, the bitmap bit of day `d` is set exactly when some request of that tranche with `matureAt / 1 days == d` is active. `[S]` PROVISIONAL(G16)
+- **NTC-6.** `totalPendingShares(t) ==` the sum of `scheduledSharesByDay(t, d)` over `d`; for each tranche, the bitmap bit of day `d` is set exactly when some request of that tranche with `matureAt / 1 days == d` is active. `[S]`
 - **NTC-7.** `noticePeriod <= maxNoticePeriod` always, and `setNoticePeriod` changes no existing request. `[T]`
 - **NTC-8.** `cancelRedeemRequest` unlocks exactly the request's `pendingShares`, changes no balance and no claim, and never lowers `projectedAvailableCapital(T)` for any `T`. `[T]`
 - **NTC-9.** `payClaim` transfers exactly `C[id]` and zeroes it, so a claim pays once; a failed transfer for one request reverts that call only and leaves settlement and claims of every other request unaffected. `[T]`
@@ -87,7 +87,7 @@ A line that rests on a reading the plan does not settle carries the `PROVISIONAL
 - **NTC-12.** For every request, shares requested `== pendingShares + settledShares +` shares cancelled; `pendingShares` never rises. `[S]`
 - **NTC-13.** `settleRequest` burns every share it settles, lowers tranche capital by their realized value rounded down, credits the exit fee (rounded up) out of that value to the fee escrow, and raises `C[id]` by the rest: capital lowered `==` claim raised `+` fee credited. `[T]`
 - **NTC-14.** A matured request is never left unsettled, while liquidity is available, because another request is unmatured, blocked by compliance, cancelled, held back by the subordination minimum or part of a tranche with zero capital. `[T]`
-- **NTC-15.** Among matured requests of one tranche, an earlier day bucket settles before a later one and, within a bucket, an earlier request before a later one; a partly settled request keeps its place; matured Senior requests settle before matured Junior requests. `[T]` PROVISIONAL(G16)
+- **NTC-15.** Among matured requests of one tranche, an earlier day bucket settles before a later one and, within a bucket, an earlier request before a later one; a partly settled request keeps its place; matured Senior requests settle before matured Junior requests. `[T]`
 - **NTC-16.** For `T < block.timestamp + noticePeriod`, a new request never raises `pendingSharesMaturingBy(t, T)`. `[T]`
 - **NTC-17.** `processRedemptions`, `rebalanceIdle`, `harvestIdleYield` and `reconcileSingleInvoice` return zero and change no state when there is nothing to do; they do not revert. `[T]`
 - **NTC-18.** A request whose owner fails `redeemPermissions` at settlement is cancelled: its shares are unlocked, nothing is burned, no claim is created. `[T]`

@@ -1066,7 +1066,7 @@
         "to": [
           "NoticeFifoQueue"
         ],
-        "v3": "IRedemptionQueueV3.requestRedeem(owner, controller, shares, minUnlockAt)",
+        "v3": "IRedemptionQueueV3.requestRedeem(owner, controller, shares, minDelay)",
         "note": "Shares only; no receiver (chosen at claim); a new request no longer cancels the owner's earlier ones."
       },
       "cancelQueuedRedemption(uint256)": {

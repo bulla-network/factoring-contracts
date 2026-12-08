@@ -175,7 +175,7 @@ interface ITrancheVault is IERC4626, IERC20Permit, IERC5267, IERC165, IV3Errors 
     // ------------------------------------------------------------------
 
     /// @notice ERC-7540. Requests redemption of `shares` of `owner`, maturing after the pool's
-    ///         notice period. Same as the five-argument overload with `minUnlockAt == 0` and no
+    ///         notice period. Same as the five-argument overload with `minDelay == 0` and no
     ///         idempotency key.
     function requestRedeem(uint256 shares, address controller, address owner) external returns (uint256 requestId);
 
@@ -187,16 +187,20 @@ interface ITrancheVault is IERC4626, IERC20Permit, IERC5267, IERC165, IV3Errors 
     ///      `redeemPermissions` (`ComplianceRejected`).
     ///
     ///      Effects: `lockedShares[owner] += shares` (reverts `InsufficientUnlockedShares` if `owner`
-    ///      has fewer unlocked shares); the queue records the request with
-    ///      `matureAt = max(block.timestamp + noticePeriod, minUnlockAt)`; emits `RedeemRequest`.
+    ///      has fewer unlocked shares); the queue records the request, which waits for the longer
+    ///      of the notice period and `minDelay` (`IRedemptionQueueV3.requestRedeem` gives the
+    ///      exact `matureAt`); emits `RedeemRequest`.
     ///      No reward hook call is made: balances do not change. The call then settles matured
     ///      requests, so with `noticePeriod == 0`, liquidity and nothing queued ahead, the request is
     ///      claimable when this returns.
     /// @param shares Shares to redeem. Non-zero.
     /// @param controller Account that will control the request: it can cancel and claim.
     /// @param owner Account whose shares are locked.
-    /// @param minUnlockAt Earliest maturity the caller wants (0 for none). Does not stack with the
-    ///        notice period. Reverts in the queue if beyond its maximum horizon.
+    /// @param minDelay Shortest time, in seconds from the block of this call, the caller wants
+    ///        the shares to stay locked before they can settle (0 for none). It does not add to
+    ///        the notice period: the request waits for the longer of the two. It is a duration,
+    ///        not a date, so a caller who wants 30 days passes 30 days whenever the transaction
+    ///        lands. Reverts in the queue if above its `maxUnlockHorizon`.
     /// @param idempotencyKey Client-chosen key, or zero for none. A non-zero key can be used once per
     ///        `owner` (`DuplicateRequest`), so a retried transaction cannot lock shares twice.
     ///        PROVISIONAL(G24): the plan asks for "idempotency keys / replay-safe EIP-712 nonces";
@@ -206,7 +210,7 @@ interface ITrancheVault is IERC4626, IERC20Permit, IERC5267, IERC165, IV3Errors 
         uint256 shares,
         address controller,
         address owner,
-        uint64 minUnlockAt,
+        uint64 minDelay,
         bytes32 idempotencyKey
     ) external returns (uint256 requestId);
 

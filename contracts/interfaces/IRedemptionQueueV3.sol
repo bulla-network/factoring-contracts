@@ -30,7 +30,8 @@ interface IRedemptionQueueV3 is IV3Errors {
     /// @param controller Account that may cancel and claim.
     /// @param tranche Tranche of the vault the request came from.
     /// @param submittedAt Block timestamp of the request.
-    /// @param matureAt Earliest timestamp at which the request may settle. Never changes.
+    /// @param matureAt Earliest timestamp at which the request may settle: a day boundary,
+    ///        unless the request had no wait. Never changes.
     /// @param pendingShares Shares still locked and unsettled.
     /// @param settledShares Shares settled whose proceeds have not been claimed.
     struct RedeemRequestInfo {
@@ -63,10 +64,10 @@ interface IRedemptionQueueV3 is IV3Errors {
     /// @notice Nothing is claimable on this request because it has not matured.
     error NoticeNotMatured(uint256 requestId, uint64 matureAt, uint64 nowTs);
 
-    /// @notice `minUnlockAt` is later than `block.timestamp + maxUnlockHorizon`.
-    /// @dev The plan says `minUnlockAt` is "bounded by maxUnlockHorizon"; the queue rejects rather
-    ///      than silently shortening a lockup the caller asked for.
-    error UnlockHorizonExceeded(uint64 minUnlockAt, uint64 maxUnlockAt);
+    /// @notice `minDelay` is longer than `maxUnlockHorizon`.
+    /// @dev The queue rejects the request rather than silently shortening a lockup the caller
+    ///      asked for.
+    error UnlockHorizonExceeded(uint64 minDelay, uint64 maxUnlockHorizon);
 
     /// @notice The request has no unsettled shares left to cancel.
     error NothingToCancel(uint256 requestId);
@@ -102,14 +103,20 @@ interface IRedemptionQueueV3 is IV3Errors {
 
     /// @notice Records a redemption request. TrancheVault only; the tranche is the caller's.
     /// @dev The vault has already authorized the caller and locked `shares` in `owner`'s balance.
-    ///      `matureAt = max(block.timestamp + noticePeriod(), minUnlockAt)`. Reverts
-    ///      `UnlockHorizonExceeded` when `minUnlockAt > block.timestamp + maxUnlockHorizon()`
-    ///      (PROVISIONAL(G17): the plan says `minUnlockAt` is "clamped" to the horizon; this reverts
-    ///      instead of shortening a lockup the caller asked for).
-    ///      Adds the request to `owner`'s active set and to the bucket of day `matureAt / 1 days`.
+    ///      Reverts `UnlockHorizonExceeded` when `minDelay > maxUnlockHorizon()`.
+    ///
+    ///      Maturity. The request waits `max(noticePeriod(), minDelay)` seconds.
+    ///      - A zero wait gives `matureAt = block.timestamp`: the request can settle at once.
+    ///      - Otherwise `matureAt` is `block.timestamp` plus the wait, rounded UP to the next
+    ///        day boundary (a multiple of `1 days`; unchanged when it already is one). A request
+    ///        therefore never settles before its whole wait has elapsed, and it can settle up
+    ///        to one day later than that. With a 30-day notice period, a request made on day 0
+    ///        at 12:00 matures on day 31 at 00:00, not on day 30 at 00:00.
+    ///      Adds the request to `owner`'s active set and to the bucket of day `matureAt / 1 days`,
+    ///      so every request of a bucket that had a wait matures at the same instant.
     /// @return requestId New request id; unique per pool, never zero.
     /// @return matureAt The request's maturity.
-    function requestRedeem(address owner, address controller, uint256 shares, uint64 minUnlockAt)
+    function requestRedeem(address owner, address controller, uint256 shares, uint64 minDelay)
         external
         returns (uint256 requestId, uint64 matureAt);
 
@@ -144,9 +151,9 @@ interface IRedemptionQueueV3 is IV3Errors {
     ///      when nothing is due (plan section 11.5).
     ///
     ///      Order is the implementation's. `NoticeFifoQueue`: matured day buckets oldest first,
-    ///      FIFO within a day, Senior requests before Junior requests. PROVISIONAL(G16): the plan
-    ///      buckets requests by `matureAt / 1 days`; a request still settles only at its exact
-    ///      `matureAt`, the day is only the bucket.
+    ///      FIFO within a day, Senior requests before Junior requests. Requests settle by day:
+    ///      `matureAt` is the start of the request's day (see `requestRedeem`), so the day bucket
+    ///      and the maturity agree.
     /// @param maxAssetsAvailable Liquidity PoolCore can commit to this pass.
     /// @param maxRequests Most requests to visit.
     /// @return assetsSettled Assets moved into pull claims.
@@ -168,7 +175,7 @@ interface IRedemptionQueueV3 is IV3Errors {
     /// @notice Upper bound of `noticePeriod`. Immutable; equals PoolCore's `maxNoticePeriod`.
     function maxNoticePeriod() external view returns (uint64);
 
-    /// @notice How far past `block.timestamp` a caller's `minUnlockAt` may reach. Immutable.
+    /// @notice Longest `minDelay` a caller may ask for, in seconds. Immutable.
     function maxUnlockHorizon() external view returns (uint64);
 
     /// @notice A request by id. Reverts `RequestNotFound` for an id never issued; a closed request
