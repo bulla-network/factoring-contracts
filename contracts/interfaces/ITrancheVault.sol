@@ -194,8 +194,8 @@ interface ITrancheVault is IERC4626, IERC20Permit, IERC5267, IERC165, IV3Errors 
     ///        lands. Reverts in the queue if above its `maxUnlockHorizon`.
     /// @param idempotencyKey Client-chosen key, or zero for none. A non-zero key can be used once per
     ///        `owner` (`DuplicateRequest`), so a retried transaction cannot lock shares twice.
-    ///        PROVISIONAL(G24): the plan asks for "idempotency keys / replay-safe EIP-712 nonces";
-    ///        V3.0 has no signed-request path, so only the key exists.
+    ///        V3.0 has no signed-request path, so the key is the only replay protection a
+    ///        request needs; there is no EIP-712 nonce for requests.
     /// @return requestId The new request's id. Ids are unique per pool and never zero.
     function requestRedeem(
         uint256 shares,

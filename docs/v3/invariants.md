@@ -35,13 +35,13 @@ A line that rests on a reading the plan does not settle carries the `PROVISIONAL
 ## 1. Physical solvency (`PoolCore`)
 
 - **SOL-1.** `cash + idle + D >= S + J + C`. `[S]`
-- **SOL-2.** No call to any contract of the pool changes `surplus`; only a token transfer made outside a pool call does. In a pool that never received such a transfer, SOL-1 holds with equality. `[T]` PROVISIONAL(G22): the plan writes SOL-1 as an exact equality on `idleVault.convertToAssets`, which fails between harvests, by a wei on idle deposits and after any direct transfer, so it is stated on book values.
+- **SOL-2.** No call to any contract of the pool changes `surplus`; only a token transfer made outside a pool call does. In a pool that never received such a transfer, SOL-1 holds with equality. `[T]` The idle position is counted at its book value, `idle`: an equality on `idleVault.convertToAssets` would fail between harvests, by a wei on idle deposits and after any direct transfer.
 - **SOL-3.** `cash >= C`: settled claims are backed by cash on PoolCore, never by the idle position or by drawn capital. `[S]`
 - **SOL-4.** A direct transfer of any token to any contract of the pool changes no capital figure (`S`, `J`, `D`, `C`, `idle`), no share price and no preview; it can only raise `availableLiquidity()`. `[T]`
 - **SOL-5.** `D == sum of D[m]` over every registered credit module. `[S]`
 - **SOL-6.** `C == sum of C[id]` over every request id. `[S]`
 - **SOL-7.** `C[id]` rises only in `settleRequest` for that id and falls only in `payClaim` for that id, to zero; no loss, fee, draw or idle movement changes it. `[T]`
-- **SOL-8.** Immediately after `harvestIdleYield()`, `idle == idleVault.convertToAssets(idleVault.balanceOf(PoolCore))`; between harvests `idle` changes only by the assets PoolCore parks in or pulls from the idle vault. `[T]` PROVISIONAL(G22)
+- **SOL-8.** Immediately after `harvestIdleYield()`, `idle == idleVault.convertToAssets(idleVault.balanceOf(PoolCore))`; between harvests `idle` changes only by the assets PoolCore parks in or pulls from the idle vault. `[T]`
 - **SOL-9.** `idleVault == address(0)` implies `idle == 0`, and `setIdleVault` succeeds only when PoolCore holds no shares of the current idle vault. `[S]`
 - **SOL-10.** `D <= S + J`: a write-off can never exceed tranche capital. `[S]`
 - **SOL-11.** `trancheCapital(t)` changes only in `recordDeposit`, `switchTranche`, `settleRequest`, `returnCapital`, `recoverLoss` and `harvestIdleYield`, and each change emits exactly one `TrancheCapitalChanged` whose `delta` is the change and whose `capitalAfter` is the new value. `[T]`
@@ -92,7 +92,7 @@ A line that rests on a reading the plan does not settle carries the `PROVISIONAL
 - **NTC-16.** For `T < noticeHorizon()`, a new request never raises `pendingSharesMaturingBy(t, T)`. `[T]`
 - **NTC-17.** `processRedemptions`, `rebalanceIdle`, `harvestIdleYield` and `reconcileSingleInvoice` return zero and change no state when there is nothing to do; they do not revert. `[T]`
 - **NTC-18.** A request whose owner fails `redeemPermissions` at settlement is cancelled: its shares are unlocked, nothing is burned, no claim is created. `[T]`
-- **NTC-19.** A non-zero idempotency key maps to at most one request per owner, for ever. `[S]` PROVISIONAL(G24)
+- **NTC-19.** A non-zero idempotency key maps to at most one request per owner, for ever. `[S]`
 - **NTC-20.** `redeem` and `withdraw` either complete in full (shares burned, assets at the receiver, no active request and no claim left behind) or revert; they revert whenever `noticePeriod != 0`. `[T]`
 - **NTC-21.** A failure while settling redemptions at the end of `recordDeposit`, `returnCapital` or `recoverLoss` does not revert the deposit, repayment or recovery. `[T]`
 - **NTC-22.** `requestRedeem`, `cancelRedeemRequest` and `releaseLocked` change no share balance and make no reward hook call. `[T]`

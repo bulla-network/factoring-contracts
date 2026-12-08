@@ -17,9 +17,8 @@ import {Tranche} from "./V3Types.sol";
 ///      holds no shares and no assets: shares stay locked in the owner's balance on the TrancheVault,
 ///      and settled proceeds are ring-fenced on PoolCore as `pendingClaims[requestId]`. Its mutating
 ///      functions are called only by the pool's TrancheVaults and PoolCore; investors go through
-///      the vault. PROVISIONAL(G10): the plan sketches `claim` and `cancelRedeemRequest` on the
-///      queue without saying who calls them; routing them through the vault keeps operator
-///      approvals and compliance checks in one place.
+///      the vault, `claim` and `cancelRedeemRequest` included, which keeps operator approvals
+///      and compliance checks in one place.
 interface IRedemptionQueueV3 is IV3Errors {
     // ------------------------------------------------------------------
     // Types
