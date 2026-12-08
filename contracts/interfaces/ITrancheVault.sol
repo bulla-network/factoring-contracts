@@ -112,9 +112,6 @@ interface ITrancheVault is IERC4626, IERC20Permit, IERC5267, IERC165, IV3Errors 
     /// @notice ERC-7540. `controller` approved or revoked `operator`.
     event OperatorSet(address indexed controller, address indexed operator, bool approved);
 
-    /// @notice `principal` allowed or disallowed `sink` as a payout receiver for its operators.
-    event PayoutSinkSet(address indexed principal, address indexed sink, bool allowed);
-
     event FeesChanged(uint16 entryFeeBps, uint16 exitFeeBps);
     event DepositPermissionsChanged(address newAddress);
     event RedeemPermissionsChanged(address newAddress);
@@ -151,24 +148,17 @@ interface ITrancheVault is IERC4626, IERC20Permit, IERC5267, IERC165, IV3Errors 
     function totalLockedShares() external view returns (uint256);
 
     // ------------------------------------------------------------------
-    // Operators and payout sinks (ERC-7540 operators; plan sections 8.2 and 11.1)
+    // Operators (ERC-7540; plan sections 8.2 and 11.1)
     // ------------------------------------------------------------------
 
     /// @notice ERC-7540. Whether `operator` may act for `controller`.
     function isOperator(address controller, address operator) external view returns (bool status);
 
     /// @notice ERC-7540. Approves or revokes `operator` for the caller. Always returns true.
-    /// @dev An operator can request, cancel and claim for the caller. It can never choose a receiver
-    ///      other than the caller or one of the caller's payout sinks, and never a controller other
-    ///      than the caller.
+    /// @dev An operator can request, cancel and claim for the caller. What it claims is paid to
+    ///      the caller and to no one else, and it can never name a controller other than the
+    ///      caller. There is no list of other addresses an operator may pay.
     function setOperator(address operator, bool approved) external returns (bool success);
-
-    /// @notice Whether `principal` allowlisted `sink` as a receiver its operators may pay out to.
-    function isPayoutSink(address principal, address sink) external view returns (bool);
-
-    /// @notice Allows or disallows `sink` (for example an AutoCompounder or CollateralPositionProxy)
-    ///         as a receiver for the caller's operators.
-    function setPayoutSink(address sink, bool allowed) external;
 
     // ------------------------------------------------------------------
     // Redemption requests
@@ -236,8 +226,8 @@ interface ITrancheVault is IERC4626, IERC20Permit, IERC5267, IERC165, IV3Errors 
 
     /// @notice Pulls the settled proceeds of a request to `receiver`.
     /// @dev Caller must be the request's controller or an operator of the controller. When the
-    ///      caller is not the controller, `receiver` must be the controller or one of the
-    ///      controller's payout sinks (`ReceiverNotAllowed`). The controller and `receiver` must pass
+    ///      caller is not the controller, `receiver` must be the controller
+    ///      (`ReceiverNotAllowed`). The controller and `receiver` must pass
     ///      `redeemPermissions` (`ComplianceRejected`); the proceeds stay claimable until they do.
     ///      V2.2 checks a redemption's owner and receiver at payout. V3 has no receiver until the
     ///      claim, so the owner is checked at settlement and the receiver at the claim.

@@ -28,8 +28,8 @@ interface IV3Errors {
     /// @param max Highest allowed value.
     error ParameterOutOfBounds(bytes32 parameter, uint256 value, uint256 min, uint256 max);
 
-    /// @notice A caller acting for `principal` named a `receiver` that is neither `principal` nor a
-    ///         payout sink `principal` allowlisted on the vault (plan section 11.1).
+    /// @notice A caller acting for `principal` named a `receiver` other than `principal`. An
+    ///         operator can only pay the account it acts for (plan section 11.1).
     error ReceiverNotAllowed(address caller, address principal, address receiver);
 }
 

@@ -82,7 +82,7 @@ A line that rests on a reading the plan does not settle carries the `PROVISIONAL
 - **NTC-7.** `noticePeriod <= maxNoticePeriod` always, and `setNoticePeriod` changes no existing request. `[T]`
 - **NTC-8.** `cancelRedeemRequest` unlocks exactly the request's `pendingShares`, changes no balance and no claim, and never lowers `projectedAvailableCapital(T)` for any `T`. `[T]`
 - **NTC-9.** `payClaim` transfers exactly `C[id]` and zeroes it, so a claim pays once; a failed transfer for one request reverts that call only and leaves settlement and claims of every other request unaffected. `[T]`
-- **NTC-10.** When the caller of `claimRedeem` is not the request's controller, `receiver` is the controller or one of the controller's payout sinks; when the caller of `requestRedeem` is not `owner`, `controller == owner`. `[A]`
+- **NTC-10.** When the caller of `claimRedeem` is not the request's controller, `receiver` is the controller; when the caller of `requestRedeem` is not `owner`, `controller == owner`. `[A]`
 - **NTC-11.** A request id is non-zero, unique across both tranches and never reused; a request's `owner`, `controller`, `tranche`, `submittedAt` and `matureAt` never change. `[S]`
 - **NTC-12.** For every request, shares requested `== pendingShares + settledShares +` shares cancelled; `pendingShares` never rises. `[S]`
 - **NTC-13.** `settleRequest` burns every share it settles, lowers tranche capital by their realized value rounded down, credits the exit fee (rounded up) out of that value to the fee escrow, and raises `C[id]` by the rest: capital lowered `==` claim raised `+` fee credited. `[T]`
@@ -159,7 +159,7 @@ A pool is created with or without a reward distributor, for good. The V3.0 spec 
 - **ACL-16.** A module accepts privileged calls only from the modules of its own pool: no contract of pool A can move capital, shares, claims or rewards of pool B. `[A]`
 - **ACL-17.** Every signature a V3 contract verifies goes through `SignatureChecker` against an address named in the message, never a recovered one, at the moment of use; every signature-taking function has a `bytes` form; a nonce is used once; the EIP-712 domain binds the chain id and the clone's own address. `[A]`
 - **ACL-18.** No V3 contract reads `tx.origin`, and none allows or refuses a call because the caller has or lacks code; the only code-length test is the one inside `SignatureChecker` that picks the verification method. `[S]`
-- **ACL-19.** Only an account itself can set its operators and payout sinks; an operator cannot add operators or sinks for its principal. `[A]`
+- **ACL-19.** Only an account itself can set its operators; an operator cannot add operators for its principal. `[A]`
 - **ACL-20.** No state-changing entrypoint of PoolCore, a vault, the queue or the distributor can be re-entered from a token transfer, a reward hook, a permissions check or the idle vault. `[T]`
 - **ACL-21.** PoolCore makes no call to a RETIRED credit module and reads nothing from it, and `drawnCapitalOf` of a RETIRED module is zero for ever: a retired module cannot affect a deposit, a preview, a settlement or any other call of the pool. `[S]`
 - **ACL-22.** A pool stores no protocol-wide value. The Bulla DAO address, the protocol fee recipient, the protocol's fee rates and the DAO's allowlists are read from `registry()` in the call that uses them, and `registry()` never changes. `IPoolCore.payeeOf(Payees.PROTOCOL_FEE)` is the registry's `protocolFeeRecipient()` at the moment of the call. `[S]`
