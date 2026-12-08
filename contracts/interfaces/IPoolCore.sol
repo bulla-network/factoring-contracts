@@ -36,8 +36,8 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     /// @param rewardDistributor Reward distributor, or zero when realized interest accumulates into
     ///        tranche capital.
     /// @param idleVault ERC-4626 idle strategy, or zero when idle capital stays as cash.
-    /// @param feeEscrow The pool's `IFeeEscrow`: holds fees, insurance premiums and kickbacks until
-    ///        their payees claim them. Never zero. PoolCore and the credit modules credit it.
+    /// @param feeEscrow The pool's `IFeeEscrow`: holds fees and insurance premiums until their
+    ///        payees claim them. Never zero. PoolCore and the credit modules credit it.
     /// @param creditModules Every registered credit module that is not RETIRED, in registration order.
     /// @param rateModel Borrow-rate model, or zero when credit modules price without one.
     ///        PROVISIONAL(G27): the plan lists `rateModel` in the topology yet clamps its output

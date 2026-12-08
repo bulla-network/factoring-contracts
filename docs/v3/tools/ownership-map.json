@@ -440,7 +440,7 @@
           "InvoiceFactoringModule"
         ],
         "v3": "reconcileSingleInvoice, returning through IPoolCore.returnCapital",
-        "note": "Stays the BullaClaimV2 paid-callback target, now on the module address. Returns without effect when nothing is due. Admin fee, spread and kickback go to the fee escrow in one credit call; nothing is transferred to a recipient. On an impaired invoice the V2.2 sharing is kept and the investor share is paid into IPoolCore.recoverLoss."
+        "note": "Stays the BullaClaimV2 paid-callback target, now on the module address. Returns without effect when nothing is due. Admin fee and spread go to the fee escrow in one credit call and the kickback is booked on the receiver's kickback balance on the module; nothing is transferred to a recipient. On an impaired invoice the V2.2 sharing is kept and the investor share is paid into IPoolCore.recoverLoss."
       },
       "previewUnfactor(uint256)": {
         "to": [
@@ -454,7 +454,7 @@
           "InvoiceFactoringModule"
         ],
         "v3": "unfactorInvoice",
-        "note": "Logic moves unchanged; also returns any seized collateral NFT (plan section 3B)."
+        "note": "Logic moves unchanged; also returns any seized collateral NFT (plan section 3B). A refund is paid to the original creditor when it is the caller, and booked on its kickback balance when the pool owner unfactors."
       },
       "totalAssets()": {
         "to": [
@@ -917,10 +917,10 @@
       },
       "InvoiceKickbackAmountSent": {
         "to": [
-          "FeeEscrow"
+          "InvoiceFactoringModule"
         ],
-        "v3": "IFeeEscrow.AccountCredited, IFeeEscrow.AccountClaimed",
-        "note": "The kickback is credited to the receiver's account in the fee escrow when the invoice is paid, and transferred when it is claimed. InvoicePaid still carries the amount and the receiver per invoice."
+        "v3": "IInvoiceFactoringModule.KickbackBooked, IInvoiceFactoringModule.KickbacksPaid",
+        "note": "The kickback is booked on the receiver's kickback balance on the module when the invoice is paid, and transferred with the next funding to that receiver or by withdrawKickbacks. InvoicePaid still carries the amount and the receiver per invoice."
       },
       "InvoicePaid": {
         "to": [
