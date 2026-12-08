@@ -701,7 +701,7 @@
           "TrancheVault"
         ],
         "v3": "maxDeposit",
-        "note": "0 for a receiver that fails depositPermissions or a wiped-out tranche."
+        "note": "0 for a receiver that fails depositPermissions, and in a closed pool."
       },
       "maxMint(address)": {
         "to": [

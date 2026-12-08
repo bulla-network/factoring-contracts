@@ -137,8 +137,8 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     /// @notice The proposed idle vault's `asset()` is not the pool asset.
     error IdleVaultAssetMismatch(address idleVault, address expected, address actual);
 
-    /// @notice The tranche has shares outstanding but zero capital, so a deposit cannot be priced.
-    error TrancheWipedOut(Tranche tranche);
+    /// @notice The pool is closed (`closed()`): it accepts no deposit and no draw, for good.
+    error PoolIsClosed();
 
     /// @notice The pool has no vault for this tranche.
     error TrancheNotConfigured(Tranche tranche);
@@ -217,6 +217,10 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     event TrancheFeeCharged(
         Tranche indexed tranche, bool indexed isExit, uint256 feeAssets, uint256 protocolFeeAssets
     );
+
+    /// @notice A loss left `wipedOutTranche` with shares outstanding and zero capital, and the
+    ///         pool closed for good. Emitted once in the life of a pool.
+    event PoolClosed(Tranche indexed wipedOutTranche);
 
     /// @notice A pull claim was paid out.
     event ClaimPaid(uint256 indexed requestId, address indexed receiver, uint256 assets);
@@ -302,6 +306,21 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///      `ProtocolLimits.MAX_PROTOCOL_FEE_SHARE_BPS` is applied as that cap.
     function registry() external view returns (address);
 
+    /// @notice True once a loss has wiped out a tranche. One-way: a closed pool never reopens.
+    /// @dev Set in the call that books the loss (`returnCapital`, or `harvestIdleYield` for a
+    ///      loss of the idle vault) when it leaves either tranche with shares outstanding and
+    ///      zero capital. Shares of a tranche without capital cannot be priced, so no deposit
+    ///      can be accepted there; V2.2 reverts with a division by zero and stays stuck. V3
+    ///      closes the pool instead:
+    ///      - `recordDeposit`, for both tranches, and `drawCapital` revert `PoolIsClosed`, for
+    ///        ever, including after a recovery has restored capital;
+    ///      - everything that brings money back or lets it out keeps working: `returnCapital`,
+    ///        `recoverLoss`, redemption requests, cancellations, settlements and claims, the idle
+    ///        vault and the fee escrow;
+    ///      - the owner can set the notice period to zero, so holders leave as cash comes back.
+    ///      To lend again, the owner creates a new pool.
+    function closed() external view returns (bool);
+
     /// @notice Display name of the pool, set at initialization.
     function poolName() external view returns (string memory);
 
@@ -377,7 +396,8 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     // ------------------------------------------------------------------
 
     /// @notice Draws `principal` assets to the calling credit module.
-    /// @dev Caller must be an ACTIVE credit module (`CreditModuleNotActive` otherwise).
+    /// @dev Caller must be an ACTIVE credit module (`CreditModuleNotActive` otherwise). Reverts
+    ///      `PoolIsClosed` in a closed pool.
     ///
     ///      Reverts `InsufficientLiquidity(principal, available, nextMaturityDay)` when `principal`
     ///      exceeds `availableLiquidity()` minus the current value of every redemption request
@@ -414,7 +434,8 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///      shortfall becoming a loss, and a loss cannot be recorded without closing the drawn
     ///      capital it belongs to, so the two never disagree. The loss is taken from Junior capital
     ///      down to zero, then from Senior capital, and recorded in `unrecoveredLoss`. A full
-    ///      repayment is `drawnClosed == principalReturned`.
+    ///      repayment is `drawnClosed == principalReturned`. A loss that leaves a tranche with
+    ///      shares outstanding and zero capital closes the pool in this call (`closed()`).
     ///
     ///      PoolCore takes no part in insurance; it only names the insurer (`insurer()`). A credit
     ///      module that offers insurance counts the insurer's payout in `principalReturned`; who may
@@ -467,10 +488,8 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///      vault's tranche capital rises by `assets - feeAssets`, and PoolCore credits `feeAssets`
     ///      to the fee escrow, the registry's `protocolTrancheFeeShareBps` of it (read in this
     ///      call, rounded down) to `Payees.PROTOCOL_FEE` and the rest to `Payees.ADMIN_FEE`,
-    ///      approving the escrow for exactly that amount. Reverts `TrancheWipedOut` when the tranche
-    ///      has shares outstanding and zero capital. PROVISIONAL(G19): the plan is silent on a
-    ///      wiped-out tranche; a deposit cannot be priced there (V2.2 reverts with a division by zero).
-    ///      Ends by settling matured redemption requests.
+    ///      approving the escrow for exactly that amount. Reverts `PoolIsClosed` in a closed
+    ///      pool, whichever the tranche. Ends by settling matured redemption requests.
     /// @param assets Assets the vault transferred in, entry fee included.
     /// @param feeAssets Entry fee inside `assets`, computed by the vault from its `feeConfig`,
     ///        rounded up. At most `assets`.
@@ -488,10 +507,10 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///      - If `owner` fails the vault's `redeemPermissions`, nothing is settled, PoolCore releases
     ///        the lock on all `shares` and returns `ownerBlocked == true`; the queue cancels the
     ///        request, and the owner stays invested.
-    ///      - If the tranche is wiped out (zero capital with shares outstanding), nothing is settled
-    ///        and the request stays queued: burning shares for zero assets would take from their
-    ///        holder the claim on a later recovery. The holder can cancel, or wait for a recovery
-    ///        to restore capital.
+    ///      - If the tranche has zero capital, which happens only in a closed pool, nothing is
+    ///        settled and the request stays queued: burning shares for zero assets would take from
+    ///        their holder the claim on a later recovery. The holder can cancel, or wait for a
+    ///        recovery to restore capital.
     ///      - Otherwise PoolCore settles as many of `shares` as `availableLiquidity()` covers, and for
     ///        the Junior tranche as many as keep `juniorCapital * 10_000 >= minJuniorRatioBps *
     ///        drawnCapital`. `sharesSettled < shares` tells the queue the request stays partly
@@ -550,7 +569,8 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///
     ///      A negative yield is a loss of the idle vault. It goes through the loss waterfall: it is
     ///      taken from Junior capital down to zero, then from Senior. It is not recorded in
-    ///      `unrecoveredLoss`, which holds credit losses only.
+    ///      `unrecoveredLoss`, which holds credit losses only. Like a credit loss, it closes the
+    ///      pool when it leaves a tranche with shares outstanding and zero capital.
     /// @return grossYield Change in the idle position's value since the last harvest.
     function harvestIdleYield() external returns (int256 grossYield);
 

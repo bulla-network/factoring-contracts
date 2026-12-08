@@ -48,8 +48,8 @@ import {Tranche} from "./V3Types.sol";
 ///      `maxRedeem(o)` / `maxWithdraw(o)`
 ///                            The largest amount the instant path accepts for `o` now; 0 whenever
 ///                            `noticePeriod != 0` or `o` fails `redeemPermissions`.
-///      `maxDeposit(r)`       0 when `r` fails `depositPermissions` or the tranche is wiped out,
-///                            otherwise `type(uint256).max`.
+///      `maxDeposit(r)`       0 when `r` fails `depositPermissions` or the pool is closed
+///                            (`IPoolCore.closed`), otherwise `type(uint256).max`.
 ///
 ///      ---- Relation to ERC-7540 ---------------------------------------------------------------
 ///      The request, operator and view functions below have the exact ERC-7540 signatures and
