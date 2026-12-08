@@ -138,7 +138,8 @@ import {IInvoiceProviderAdapterV3} from "./IInvoiceProviderAdapterV3.sol";
 ///      when nothing is due (V2.2 reverts `InvoiceNotPaid`).
 ///
 ///      Collateral (plan section 3B). A collateralized invoice is funded only when the adapter
-///      reports `collateral.isEscrowed` and `isBinding`. The NFT is rarely security in the
+///      reports `collateral.isEscrowed`; whether the claim is legally binding on the debtor is
+///      not a condition. The NFT is rarely security in the
 ///      lending sense: it is usually the title the invoice was created to transfer, and it goes
 ///      to the debtor when the debtor pays. While the provider holds it in escrow, the provider
 ///      does that. Once a default has released it to the module (`CollateralSeized`), the module
@@ -168,9 +169,6 @@ interface IInvoiceFactoringModule is ICreditModule, IV3Errors {
 
     /// @notice The invoice has collateral that the provider does not hold in escrow.
     error CollateralNotEscrowed(uint256 invoiceId);
-
-    /// @notice The invoice has collateral but is not binding on the debtor.
-    error InvoiceNotBinding(uint256 invoiceId);
 
     /// @notice The module holds no seized collateral for this invoice.
     error NoSeizedCollateral(uint256 invoiceId);

@@ -18,7 +18,7 @@ pragma solidity ^0.8.20;
 ///           paidAmount    = paidPrincipal + paidInterest
 ///         and the invoice module computes with those sums whenever `interestToken ==
 ///         principalToken`, which keeps V2.2 fee math unchanged in that case.
-///      2. `CollateralInfo` and `isBinding` describe an NFT escrowed against the invoice
+///      2. `CollateralInfo` describes an NFT escrowed against the invoice
 ///         (delivery-versus-payment).
 interface IInvoiceProviderAdapterV3 {
     /// @notice NFT collateral escrowed against an invoice.
@@ -44,8 +44,6 @@ interface IInvoiceProviderAdapterV3 {
     /// @param debtor Debtor.
     /// @param isCanceled True when the claim was rejected or rescinded.
     /// @param isPaid True when the provider reports the invoice fully paid.
-    /// @param isBinding True when the debtor has accepted the claim (BullaClaim `ClaimBinding.Bound`),
-    ///        so it can no longer be rejected.
     /// @param collateral Escrowed NFT collateral, if any.
     struct Invoice {
         address principalToken;
@@ -60,7 +58,6 @@ interface IInvoiceProviderAdapterV3 {
         address debtor;
         bool isCanceled;
         bool isPaid;
-        bool isBinding;
         CollateralInfo collateral;
     }
 
