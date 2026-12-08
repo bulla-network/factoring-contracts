@@ -76,8 +76,14 @@ import {IPayeeSource} from "./IFeeEscrow.sol";
 ///      when nothing is due (V2.2 reverts `InvoiceNotPaid`).
 ///
 ///      Collateral (plan section 3B). A collateralized invoice is funded only when the adapter
-///      reports `collateral.isEscrowed` and `isBinding`. `unfactorInvoice` returns a seized
-///      collateral NFT to the original creditor.
+///      reports `collateral.isEscrowed` and `isBinding`. The module holds a seized collateral
+///      NFT and does not sell it. The NFT leaves the module in two ways only: back to the original
+///      creditor in `unfactorInvoice`, or to a collateral manager the Bulla DAO has allowlisted
+///      (`transferSeizedCollateral`). A collateral manager is a separate contract: an auction
+///      house, or a contract through which the pool owner sells to a named buyer in one
+///      transaction. It takes the buyer's payment and pays it to this module with `payRecovery`.
+///      Its interface is defined with that contract, not here. The module therefore never pulls
+///      a sale price from anyone.
 ///
 ///      Errors. PROVISIONAL(G25): the carried members keep their V2.2 errors, unparameterized, so
 ///      the carried tests keep matching; plan section 11.4 asks for parameters everywhere, and
@@ -132,11 +138,8 @@ interface IInvoiceFactoringModule is ICreditModule, IV3Errors, IPayeeSource {
     /// @notice The module received the collateral NFT of a defaulted invoice.
     event CollateralSeized(uint256 indexed invoiceId, address indexed token, uint256 tokenId);
 
-    /// @notice Seized collateral was sold to `buyer` and the proceeds paid into the pool.
-    event SeizedCollateralSettled(uint256 indexed invoiceId, address indexed buyer, uint256 proceeds);
-
-    /// @notice Seized collateral was handed to an allowlisted auction house.
-    event SeizedCollateralTransferred(uint256 indexed invoiceId, address indexed auctionHouse);
+    /// @notice Seized collateral was handed to an allowlisted collateral manager.
+    event SeizedCollateralTransferred(uint256 indexed invoiceId, address indexed collateralManager);
 
     // ------------------------------------------------------------------
     // Write-off without the insurer
@@ -181,19 +184,12 @@ interface IInvoiceFactoringModule is ICreditModule, IV3Errors, IPayeeSource {
     /// @notice Collateral NFT the module holds for a defaulted invoice; `token` is zero if none.
     function seizedCollateral(uint256 invoiceId) external view returns (IInvoiceProviderAdapterV3.CollateralInfo memory);
 
-    /// @notice Sells the seized collateral of `invoiceId` to `buyer` for `proceeds`. Pool owner only.
-    /// @dev Pulls `proceeds` from the caller, pays it into `IPoolCore.recoverLoss` and transfers
-    ///      the NFT to `buyer`, in one call. Reverts `ZeroAmount` for zero proceeds.
-    ///      PROVISIONAL(G29): the plan writes `settleSeizedCollateral(invoiceId, buyer, minProceeds)`
-    ///      without saying who pays; pulling from a buyer the owner names would let the owner spend
-    ///      any allowance granted to this module (the insurer's, a factorer's), so the caller pays
-    ///      and settles with the buyer outside this call.
-    function settleSeizedCollateral(uint256 invoiceId, address buyer, uint256 proceeds) external;
-
-    /// @notice Hands the seized collateral of `invoiceId` to an auction house. Pool owner only.
-    /// @dev `auctionHouse` must be allowlisted by the Bulla DAO in the pool's registry, else the
-    ///      call reverts `IPoolCore.NotAllowlisted`. The proceeds come back through `payRecovery`.
-    function transferSeizedCollateral(uint256 invoiceId, address auctionHouse) external;
+    /// @notice Hands the seized collateral of `invoiceId` to a collateral manager. Pool owner only.
+    /// @dev `collateralManager` must be allowlisted by the Bulla DAO in the pool's registry, else
+    ///      the call reverts `IPoolCore.NotAllowlisted`. Transfers the NFT and nothing else: the
+    ///      module takes no payment in this call. The collateral manager sells the NFT under its
+    ///      own rules and pays the proceeds back with `payRecovery`.
+    function transferSeizedCollateral(uint256 invoiceId, address collateralManager) external;
 }
 
 /// @notice Role ids the invoice module names in `IV3Errors.Unauthorized`.
