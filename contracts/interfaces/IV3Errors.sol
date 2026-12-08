@@ -28,6 +28,13 @@ interface IV3Errors {
     /// @param max Highest allowed value.
     error ParameterOutOfBounds(bytes32 parameter, uint256 value, uint256 min, uint256 max);
 
+    /// @notice A delayed change of `parameter` cannot be applied before `applicableAt`.
+    /// @param parameter Short ASCII name of the parameter, as in `ParameterOutOfBounds`.
+    error ChangeTimelocked(bytes32 parameter, uint64 applicableAt, uint64 nowTs);
+
+    /// @notice There is no pending change of `parameter` to apply.
+    error NoPendingChange(bytes32 parameter);
+
     /// @notice A caller acting for `principal` named a `receiver` other than `principal`. An
     ///         operator can only pay the account it acts for (plan section 11.1).
     error ReceiverNotAllowed(address caller, address principal, address receiver);

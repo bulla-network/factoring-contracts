@@ -58,15 +58,14 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     /// @param maxNoticePeriod Upper bound of the queue's `noticePeriod`, in seconds.
     /// @param maxFeeBps Upper bound of every bps fee of this pool (entry, exit, idle performance).
     /// @param minJuniorRatioFloor Lower bound of `minJuniorRatioBps`.
-    /// @param riskTransferBps The plan's `k`: share of the Senior tranche's credit interest paid to
-    ///        Junior for first-loss cover. 0 for a single-tranche pool. Fixed for the life of the
-    ///        pool: Junior's yield already rises as Junior shrinks relative to Senior, so capital
-    ///        moving between the tranches sets the price, and a different `k` is a new pool.
+    /// @param maxRiskTransferBps Upper bound of `riskTransferBps`, the plan's `k`. 0 for a
+    ///        single-tranche pool. It caps what the owner can ever move from Senior's interest to
+    ///        Junior.
     struct ImmutableBounds {
         uint64 maxNoticePeriod;
         uint16 maxFeeBps;
         uint16 minJuniorRatioFloor;
-        uint16 riskTransferBps;
+        uint16 maxRiskTransferBps;
     }
 
     /// @notice Lifecycle of a credit module on this PoolCore (plan section 10).
@@ -244,6 +243,15 @@ interface IPoolCore is IV3Errors, IPayeeSource {
 
     event RateModelChanged(address indexed oldRateModel, address indexed newRateModel);
     event MinJuniorRatioBpsChanged(uint16 oldBps, uint16 newBps);
+    event RiskTransferBpsChanged(uint16 oldBps, uint16 newBps);
+
+    /// @notice The owner proposed a raise of `minJuniorRatioBps` to `newBps`, applicable from
+    ///         `applicableAt`. `applicableAt == 0` means the pending raise was dropped.
+    event MinJuniorRatioBpsRaiseProposed(uint16 newBps, uint64 applicableAt);
+
+    /// @notice The owner proposed a change of `riskTransferBps` to `newBps`, applicable from
+    ///         `applicableAt`. `applicableAt == 0` means the pending change was dropped.
+    event RiskTransferBpsChangeProposed(uint16 newBps, uint64 applicableAt);
     event IdlePerformanceFeeBpsChanged(uint16 oldBps, uint16 newBps);
     event AdminFeeRecipientChanged(address indexed oldRecipient, address indexed newRecipient);
     event InsurerChanged(address indexed oldInsurer, address indexed newInsurer);
@@ -317,7 +325,8 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///      - everything that brings money back or lets it out keeps working: `returnCapital`,
     ///        `recoverLoss`, redemption requests, cancellations, settlements and claims, the idle
     ///        vault and the fee escrow;
-    ///      - the owner can set the notice period to zero, so holders leave as cash comes back.
+    ///      - the owner can lower the notice period at once, down to zero
+    ///        (`IRedemptionQueueV3.proposeNoticePeriod`), so holders leave as cash comes back.
     ///      To lend again, the owner creates a new pool.
     function closed() external view returns (bool);
 
@@ -377,7 +386,23 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     function projectedAvailableCapital(uint64 targetTimestamp) external view returns (uint256);
 
     /// @notice Minimum Junior first-loss cover, in bps of drawn capital. See `drawCapital`.
+    ///         The owner lowers it at once and raises it only after a delay
+    ///         (`setMinJuniorRatioBps`).
     function minJuniorRatioBps() external view returns (uint16);
+
+    /// @notice A raise of `minJuniorRatioBps` that is waiting for its delay. `applicableAt == 0`
+    ///         when there is none.
+    function pendingMinJuniorRatioBps() external view returns (uint16 newBps, uint64 applicableAt);
+
+    /// @notice The plan's `k`: the share of the Senior tranche's credit interest paid to Junior
+    ///         for first-loss cover, in bps. 0 for a single-tranche pool. Bounded by
+    ///         `maxRiskTransferBps`. The owner changes it only after a delay
+    ///         (`proposeRiskTransferBps`).
+    function riskTransferBps() external view returns (uint16);
+
+    /// @notice A change of `riskTransferBps` that is waiting for its delay. `applicableAt == 0`
+    ///         when there is none.
+    function pendingRiskTransferBps() external view returns (uint16 newBps, uint64 applicableAt);
 
     /// @notice Share of positive idle yield taken as a performance fee, in bps.
     function idlePerformanceFeeBps() external view returns (uint16);
@@ -617,7 +642,35 @@ interface IPoolCore is IV3Errors, IPayeeSource {
 
     /// @notice Sets the minimum Junior ratio. Owner only. Bounded below by `minJuniorRatioFloor`
     ///         and above by 10_000 (`ParameterOutOfBounds`).
+    /// @dev The two directions are not treated alike, because they do not affect the same people.
+    ///      - `newBps` at or below the current value applies at once, and drops a pending raise.
+    ///        A lower minimum takes nothing from a borrower. For investors it is bounded by the
+    ///        immutable `minJuniorRatioFloor`.
+    ///      - `newBps` above the current value is only recorded. It can be applied with
+    ///        `applyMinJuniorRatioBps` once 3 days plus the queue's `noticePeriod` at the time of
+    ///        this call have elapsed. A higher minimum lowers what borrowers can draw, so they
+    ///        learn of it at least a notice period ahead (invariant NTC-24). A new proposal
+    ///        replaces the pending one and starts the delay again.
     function setMinJuniorRatioBps(uint16 newBps) external;
+
+    /// @notice Applies the pending raise of `minJuniorRatioBps`. Callable by anyone once its
+    ///         delay has elapsed (`ChangeTimelocked` before, `NoPendingChange` if there is none).
+    function applyMinJuniorRatioBps() external;
+
+    /// @notice Proposes a new `riskTransferBps`. Owner only. Bounded by `maxRiskTransferBps`
+    ///         (`ParameterOutOfBounds`).
+    /// @dev Never applies at once, in either direction: a higher `k` takes interest from Senior
+    ///      and a lower one takes it from Junior. The change can be applied with
+    ///      `applyRiskTransferBps` once 3 days plus the queue's `noticePeriod` at the time of this
+    ///      call have elapsed, the delay of a new credit module: an investor has 3 days to see
+    ///      the proposal and give notice, and that notice matures before the change applies. A new
+    ///      proposal replaces the pending one and starts the delay again; proposing the current
+    ///      value drops the pending change.
+    function proposeRiskTransferBps(uint16 newBps) external;
+
+    /// @notice Applies the pending change of `riskTransferBps`. Callable by anyone once its delay
+    ///         has elapsed (`ChangeTimelocked` before, `NoPendingChange` if there is none).
+    function applyRiskTransferBps() external;
 
     /// @notice Sets the idle performance fee. Owner only. Bounded by `maxFeeBps`.
     function setIdlePerformanceFeeBps(uint16 newBps) external;

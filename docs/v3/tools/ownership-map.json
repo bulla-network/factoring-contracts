@@ -1044,7 +1044,7 @@
           "PoolCore"
         ],
         "v3": "IPoolCore.owner()",
-        "note": "The queue has no owner of its own; setNoticePeriod authorizes against the pool owner."
+        "note": "The queue has no owner of its own; proposeNoticePeriod authorizes against the pool owner."
       }
     },
     "functions": {

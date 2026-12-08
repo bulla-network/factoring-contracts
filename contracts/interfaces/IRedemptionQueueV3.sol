@@ -97,6 +97,10 @@ interface IRedemptionQueueV3 is IV3Errors {
     /// @notice The notice period for new requests changed. Existing requests keep their `matureAt`.
     event NoticePeriodChanged(uint64 oldNoticePeriod, uint64 newNoticePeriod);
 
+    /// @notice The owner proposed `newNoticePeriod`, applicable from `applicableAt`.
+    ///         `applicableAt == 0` means the pending change was dropped.
+    event NoticePeriodChangeProposed(uint64 newNoticePeriod, uint64 applicableAt);
+
     // ------------------------------------------------------------------
     // TrancheVault calls
     // ------------------------------------------------------------------
@@ -172,6 +176,10 @@ interface IRedemptionQueueV3 is IV3Errors {
     /// @notice Notice period applied to new requests, in seconds.
     function noticePeriod() external view returns (uint64);
 
+    /// @notice A change of the notice period that is waiting for its delay. `applicableAt == 0`
+    ///         when there is none.
+    function pendingNoticePeriod() external view returns (uint64 newNoticePeriod, uint64 applicableAt);
+
     /// @notice Upper bound of `noticePeriod`. Immutable; equals PoolCore's `maxNoticePeriod`.
     function maxNoticePeriod() external view returns (uint64);
 
@@ -209,7 +217,21 @@ interface IRedemptionQueueV3 is IV3Errors {
     // Configuration
     // ------------------------------------------------------------------
 
-    /// @notice Sets the notice period for new requests. Pool owner only. Bounded by
+    /// @notice Proposes a notice period for new requests. Pool owner only. Bounded by
     ///         `maxNoticePeriod` (`ParameterOutOfBounds`). Never changes an existing request.
-    function setNoticePeriod(uint64 newNoticePeriod) external;
+    /// @dev A change never applies at once, in either direction: a longer notice period locks
+    ///      investors in for longer, and a shorter one lets capital leave sooner than borrowers
+    ///      were told (invariants NTC-24, NTC-25). It can be applied with `applyNoticePeriod`
+    ///      once 3 days plus the current `noticePeriod` have elapsed. A new proposal replaces the
+    ///      pending one and starts the delay again; proposing the current value drops the pending
+    ///      change.
+    ///
+    ///      One exception: in a closed pool (`IPoolCore.closed`) a value below the current one
+    ///      applies in this call. Nothing can be drawn from a closed pool, so no borrower is
+    ///      relying on the notice period, and its investors should be able to leave.
+    function proposeNoticePeriod(uint64 newNoticePeriod) external;
+
+    /// @notice Applies the pending notice period. Callable by anyone once its delay has elapsed
+    ///         (`ChangeTimelocked` before, `NoPendingChange` if there is none).
+    function applyNoticePeriod() external;
 }
