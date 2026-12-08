@@ -173,9 +173,9 @@ interface ITrancheVault is IERC4626, IERC20Permit, IERC5267, IERC165, IV3Errors 
     function isOperator(address controller, address operator) external view returns (bool status);
 
     /// @notice ERC-7540. Approves or revokes `operator` for the caller. Always returns true.
-    /// @dev An operator can request, cancel and claim for the caller, and claim rewards for the
-    ///      caller on the RewardDistributor. It can never choose a receiver other than the caller or
-    ///      one of the caller's payout sinks, and never a controller other than the caller.
+    /// @dev An operator can request, cancel and claim for the caller. It can never choose a receiver
+    ///      other than the caller or one of the caller's payout sinks, and never a controller other
+    ///      than the caller.
     function setOperator(address operator, bool approved) external returns (bool success);
 
     /// @notice Whether `principal` allowlisted `sink` as a receiver its operators may pay out to.

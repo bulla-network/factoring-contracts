@@ -97,19 +97,21 @@ A line that rests on a reading the plan does not settle carries the `PROVISIONAL
 - **NTC-22.** `requestRedeem`, `cancelRedeemRequest` and `releaseLocked` change no share balance and make no reward hook call. `[T]`
 - **NTC-23.** Unlocked shares stay transferable during a notice period, subject only to ACL-1. `[T]`
 
-## 4. Reward conservation and attribution (`RewardDistributor`, feeder pass-through)
+## 4. Reward boundary (`PoolCore`, `TrancheVault`)
 
-- **RWD-1.** `interestToken.balanceOf(distributor) >= totalAccruedUnclaimed() + totalUnstreamed()`. `[S]`
-- **RWD-2.** Per vault, rewards claimed plus the sum of `earned(vault, account)` over accounts never exceeds the rewards notified for that vault. `[S]`
-- **RWD-3.** Rewards accrue on `balanceOf`, locked shares included, until the settlement burn; `requestRedeem` and `cancelRedeemRequest` change nobody's `earned`. `[T]`
-- **RWD-4.** The vault calls `onShareBalanceChanged(from, to, amount)` before every balance change (mint, burn, transfer, settlement burn, fee-share issue), and a balance change by itself changes neither party's `earned`. `[T]`
-- **RWD-5.** `claimFor` reverts unless `autoCompoundAllowed`, the caller is an allowlisted compounder and an operator of `account` on `vault`, and `receiver` is `account` or one of its payout sinks. `[A]`
-- **RWD-6.** `claim` and `claimFor` pay exactly the earned amount and zero it; the same reward is never paid twice. `[T]`
-- **RWD-7.** `notifyReward` is callable only by PoolCore, `seniorAmount + juniorAmount` equals the tokens PoolCore transferred in the same call, and `juniorAmount == 0` in a single-tranche pool. `[A]` PROVISIONAL(G12)
-- **RWD-8.** `rewardPerShare(vault)` never decreases; `rewardRate(vault) * (periodFinish(vault) - now)` never exceeds the vault's unstreamed rewards; `streamDuration` stays inside `streamDurationBounds()`. `[S]`
-- **RWD-9.** `rewardHook()` on a vault is the pool's reward distributor, or zero when the pool has none, in which case no hook call is made and realized interest never leaves PoolCore. `[S]`
+A pool is created with or without a reward distributor, for good. The V3.0 spec fixes only where PoolCore and the vaults touch one: the balance-change hook and `notifyReward`. How a distributor streams rewards, how holders claim them and what its owner can set are defined with its implementation (DEV-3254), which is why most lines of this group are withdrawn.
+
+- **RWD-1.** Withdrawn: internal to the reward distributor, which the V3.0 spec does not define. DEV-3254 states it when the distributor is built.
+- **RWD-2.** Withdrawn: internal to the reward distributor, which the V3.0 spec does not define. DEV-3254 states it when the distributor is built.
+- **RWD-3.** Withdrawn: internal to the reward distributor, which the V3.0 spec does not define. DEV-3254 states it when the distributor is built. The vault's side of it is NTC-22: locking and unlocking shares moves no balance and makes no hook call.
+- **RWD-4.** The vault calls `onShareBalanceChanged(from, to, amount)` before every share balance change (mint, burn, transfer, settlement burn, fee-share issue), while the balances and the total supply still have their old values, and makes no hook call when no balance changes. `[T]`
+- **RWD-5.** Withdrawn: internal to the reward distributor, which the V3.0 spec does not define. DEV-3254 states it when the distributor is built.
+- **RWD-6.** Withdrawn: internal to the reward distributor, which the V3.0 spec does not define. DEV-3254 states it when the distributor is built.
+- **RWD-7.** `notifyReward` is callable only by PoolCore, `seniorAmount + juniorAmount` equals the tokens PoolCore transferred to the distributor in the same call, and `juniorAmount == 0` in a single-tranche pool. PoolCore pushes the tokens and never grants the distributor an allowance. `[A]`
+- **RWD-8.** Withdrawn: internal to the reward distributor, which the V3.0 spec does not define. DEV-3254 states it when the distributor is built.
+- **RWD-9.** `rewardHook()` on a vault is the pool's reward distributor, or zero when the pool has none; in that case the vault makes no hook call and realized interest is added to tranche capital (WTF-11). `[S]`
 - **RWD-10.** Tokens held by the distributor are never counted in `S`, `J`, `cash` or `availableLiquidity()`. `[S]`
-- **RWD-11.** Feeder pass-through (periphery; exercised by `MockComplianceFeederVault` in DEV-3258): the sum of investor entitlements inside a feeder never exceeds the rewards the feeder received, with `1e27` index rounding down per investor. `[S]`
+- **RWD-11.** Withdrawn: reward pass-through inside a feeder vault is periphery that the V3.0 spec does not define.
 
 ## 5. Invoice accounting, insurance and collateral custody (`InvoiceFactoringModule`)
 

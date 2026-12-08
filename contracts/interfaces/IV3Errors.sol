@@ -12,7 +12,7 @@ interface IV3Errors {
     /// @notice `caller` does not hold `role`.
     /// @param role A role id: a short ASCII name, left-aligned in a `bytes32`. The set is open. Each
     ///        module declares the ids it checks in a library next to its interface (`PoolRoles`
-    ///        below, `VaultRoles`, `RewardRoles`, `InvoiceRoles`).
+    ///        below, `VaultRoles`, `InvoiceRoles`).
     error Unauthorized(address caller, bytes32 role);
 
     /// @notice An address argument or configured address was zero where zero is not allowed.
