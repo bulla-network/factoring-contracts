@@ -52,6 +52,23 @@ import {IInvoiceProviderAdapterV3} from "./IInvoiceProviderAdapterV3.sol";
 ///      fee recipient, `adminFeeRecipient`, `insurer`); a new payee also receives what the
 ///      previous one had not claimed.
 ///
+///      Protocol fee. V2.2 charges a flat `protocolFeeBps` of the invoice's value, a rate
+///      stored on each pool. V3 charges an annual rate for the time from funding to the due
+///      date, and fixes the amount at funding:
+///
+///        protocolFee = initialInvoiceValue * protocolFeeAprBps * (dueDate - block.timestamp)
+///                      / (10_000 * 365 days)
+///
+///      computed with one `Math.mulDiv` and rounded down, as the V2.2 flat fee is; it is zero
+///      when the due date is not after the funding time. `protocolFeeAprBps` is the registry's
+///      value (`IProtocolRegistry.protocolFeeAprBps`), read in the funding call and applied as
+///      at most `ProtocolLimits.MAX_PROTOCOL_FEE_APR_BPS` (10% a year). The fee is taken off the
+///      top and credited to the escrow at funding, as V2.2. It never changes afterwards: nothing
+///      is refunded when the invoice is paid early and nothing is added when it is paid late.
+///      The V2.2 `protocolFeeBps` variable and its setter do not exist on the module.
+///      An invoice funded 30 days before its due date at 730 bps a year pays 730 * 30 / 365 =
+///      60 bps of its value, exactly what a V2.2 pool with a 60 bps flat fee charges.
+///
 ///      Kickbacks. A kickback is owed to the invoice's receiver when the invoice is paid. V2.2
 ///      transfers it inside the payment callback. V3 books it on `kickbackBalance(receiver)` and
 ///      moves no token there, so a receiver that cannot take the token cannot block a debtor's

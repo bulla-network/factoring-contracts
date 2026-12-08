@@ -17,10 +17,10 @@
       },
       "protocolFeeBps": {
         "to": [
-          "InvoiceFactoringModule"
+          "ProtocolRegistry"
         ],
-        "v3": "protocolFeeBps",
-        "note": "Moves unchanged. Set by the DAO (read from PoolCore)."
+        "v3": "IProtocolRegistry.protocolFeeAprBps()",
+        "note": "A flat rate stored on each pool becomes one annual rate for the whole protocol. The module reads it at funding and charges initialInvoiceValue x rate x (due date - funding time) / 365 days, capped at 10% a year by a constant of the module (ProtocolLimits)."
       },
       "adminFeeBps": {
         "to": [
@@ -528,10 +528,10 @@
       },
       "setProtocolFeeBps(uint16)": {
         "to": [
-          "InvoiceFactoringModule"
+          "ProtocolRegistry"
         ],
-        "v3": "setProtocolFeeBps",
-        "note": "Moves unchanged. DAO only."
+        "v3": "The registry's setter for protocolFeeAprBps (DEV-3257)",
+        "note": "DAO only, one call for the whole protocol. The module has no protocol fee setter."
       },
       "setAdminFeeBps(uint16)": {
         "to": [
@@ -945,10 +945,10 @@
       },
       "ProtocolFeeBpsChanged": {
         "to": [
-          "InvoiceFactoringModule"
+          "ProtocolRegistry"
         ],
-        "v3": "ProtocolFeeBpsChanged",
-        "note": "Moves unchanged."
+        "v3": "The registry's event for that setter (DEV-3257)",
+        "note": "Emitted once by the registry, not by each pool."
       },
       "ProtocolFeesWithdrawn": {
         "to": [
@@ -1248,10 +1248,10 @@
       },
       "protocolFeeBps": {
         "to": [
-          "PoolFactory"
+          "ProtocolRegistry"
         ],
-        "v3": "protocolFeeBps",
-        "note": "Default written into each new InvoiceFactoringModule."
+        "v3": "IProtocolRegistry.protocolFeeAprBps()",
+        "note": "The factory no longer writes a default into each pool: every pool reads the registry's annual rate at funding."
       },
       "poolNonce": {
         "to": [
@@ -1327,10 +1327,10 @@
       },
       "setProtocolFeeBps(uint16)": {
         "to": [
-          "PoolFactory"
+          "ProtocolRegistry"
         ],
-        "v3": "setProtocolFeeBps",
-        "note": "Moves unchanged."
+        "v3": "The registry's setter for protocolFeeAprBps (DEV-3257)",
+        "note": "Changes the rate for every pool, existing ones included, from their next funding."
       },
       "setInitBytecodeConfig(uint256,bytes32)": {
         "to": [
@@ -1469,10 +1469,10 @@
       },
       "ProtocolFeeBpsChanged": {
         "to": [
-          "PoolFactory"
+          "ProtocolRegistry"
         ],
-        "v3": "ProtocolFeeBpsChanged",
-        "note": "Moves unchanged."
+        "v3": "The registry's event for that setter (DEV-3257)",
+        "note": ""
       },
       "ZodiacRolesConfigChanged": {
         "to": [

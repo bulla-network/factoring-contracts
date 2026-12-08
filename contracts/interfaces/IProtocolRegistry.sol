@@ -3,8 +3,9 @@ pragma solidity ^0.8.20;
 
 /// @title IProtocolRegistry
 /// @notice The one contract that holds what is the same for every V3 pool: who the Bulla DAO is,
-///         where the protocol's fees are paid, the protocol's share of pool fees, and the DAO's
-///         allowlists. Invariants: docs/v3/invariants.md (SOL-17, ACL-10, ACL-13, ACL-22).
+///         where the protocol's fees are paid, the protocol's fee on invoices and its share of
+///         pool fees, and the DAO's allowlists. Invariants: docs/v3/invariants.md (SOL-17,
+///         INV-23, ACL-10, ACL-13, ACL-22).
 /// @dev A pool stores the registry's address once, on PoolCore (`IPoolCore.registry()`, immutable),
 ///      and stores none of these values itself. A pool contract reads a value in the call that
 ///      uses it, so a change made here applies to every pool from its next call, with no step
@@ -30,6 +31,12 @@ interface IProtocolRegistry {
     ///         escrows.
     function protocolFeeRecipient() external view returns (address);
 
+    /// @notice The protocol's fee on a funded invoice, as an annual rate in bps of the invoice's
+    ///         value. A credit module reads it in the funding call and charges it for the time
+    ///         from funding to the due date (`IInvoiceFactoringModule`, "Protocol fee"). A pool
+    ///         applies at most `ProtocolLimits.MAX_PROTOCOL_FEE_APR_BPS`.
+    function protocolFeeAprBps() external view returns (uint16);
+
     /// @notice The protocol's share of every tranche entry and exit fee, in bps of the fee. A
     ///         pool applies at most `ProtocolLimits.MAX_PROTOCOL_FEE_SHARE_BPS`.
     function protocolTrancheFeeShareBps() external view returns (uint16);
@@ -53,6 +60,8 @@ interface IProtocolRegistry {
 /// @notice Hard caps on what a pool takes from the registry. Constants of the pool contracts:
 ///         the registry cannot change them.
 library ProtocolLimits {
+    /// @dev Cap of the protocol fee rate on invoices: 10% a year.
+    uint16 internal constant MAX_PROTOCOL_FEE_APR_BPS = 1_000;
     /// @dev Cap of the protocol's share of a tranche fee or of an idle performance fee: the
     ///      whole fee.
     uint16 internal constant MAX_PROTOCOL_FEE_SHARE_BPS = 10_000;
