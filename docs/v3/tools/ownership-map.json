@@ -607,7 +607,7 @@
         "to": [
           "InvoiceFactoringModule"
         ],
-        "v3": "impairInvoice, realizing the uncovered loss through IPoolCore.realizeLoss",
+        "v3": "impairInvoice, closing the invoice's drawn capital through IPoolCore.returnCapital, which books the uncovered part as the loss",
         "note": "Insurer only, V2.2 computation, except that the whole payout is pulled from the insurer's wallet (V2.2 took it from insuranceBalance first). IInvoiceFactoringModule.writeOffInvoice is new next to it: underwriter or pool owner, same computation with no insurer payout."
       },
       "getFundInfo()": {

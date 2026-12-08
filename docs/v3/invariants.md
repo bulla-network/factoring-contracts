@@ -44,7 +44,7 @@ A line that rests on a reading the plan does not settle carries the `PROVISIONAL
 - **SOL-8.** Immediately after `harvestIdleYield()`, `idle == idleVault.convertToAssets(idleVault.balanceOf(PoolCore))`; between harvests `idle` changes only by the assets PoolCore parks in or pulls from the idle vault. `[T]` PROVISIONAL(G22)
 - **SOL-9.** `idleVault == address(0)` implies `idle == 0`, and `setIdleVault` succeeds only when PoolCore holds no shares of the current idle vault. `[S]`
 - **SOL-10.** `D <= S + J`: a write-off can never exceed tranche capital. `[S]`
-- **SOL-11.** `trancheCapital(t)` changes only in `recordDeposit`, `settleRequest`, `returnCapital`, `realizeLoss`, `recoverLoss` and `harvestIdleYield`, and each change emits exactly one `TrancheCapitalChanged` whose `delta` is the change and whose `capitalAfter` is the new value. `[T]`
+- **SOL-11.** `trancheCapital(t)` changes only in `recordDeposit`, `settleRequest`, `returnCapital`, `recoverLoss` and `harvestIdleYield`, and each change emits exactly one `TrancheCapitalChanged` whose `delta` is the change and whose `capitalAfter` is the new value. `[T]`
 - **SOL-12.** Deposits, requests, cancellations, settlements, claims and share transfers never lower `price(t)` of either tranche; only a loss does. `[T]`
 - **SOL-13.** Every conversion rounds against the caller: shares minted on deposit and assets paid at settlement round down; `previewMint` and `previewWithdraw` round up. `[T]`
 - **SOL-14.** `availableLiquidity() <= cash - C + idleVault.maxWithdraw(PoolCore)`, and a successful draw, settlement or claim never needs more than that. `[S]`
@@ -55,10 +55,10 @@ A line that rests on a reading the plan does not settle carries the `PROVISIONAL
 ## 2. Waterfall conservation (`WaterfallMath`, `PoolCore`)
 
 - **WTF-1.** For every `returnCapital`, `seniorInterest + juniorInterest == realizedInterest`, to the wei. `[T]`
-- **WTF-2.** For every `realizeLoss`, `juniorLoss + seniorLoss == principalLoss`, to the wei. `[T]`
+- **WTF-2.** For every `returnCapital`, the loss is `drawnClosed - principalReturned`, computed by PoolCore, and `juniorLoss + seniorLoss` equals it, to the wei. `D[m]` falls by exactly `drawnClosed`. No other call records a credit loss. `[T]`
 - **WTF-3.** `seniorLoss > 0` only if `J == 0` after the call: Senior takes no principal loss while Junior capital remains. `[T]`
 - **WTF-4.** For every `recoverLoss`, `seniorRestored + juniorRestored + surplus == recoveredAssets`; `juniorRestored > 0` only if `unrecoveredLoss(SENIOR) == 0` after the call; `surplus > 0` only if both are zero after the call. The surplus is realized interest: it goes to the reward distributor when the pool has one whose interest token is the pool asset, and into tranche capital otherwise. `[T]`
-- **WTF-5.** `unrecoveredLoss(t)` rises only in `realizeLoss`, by the loss allocated to `t`, and falls only in `recoverLoss`, by the amount restored to `t`; a loss in the idle vault is not recorded in it. `[T]`
+- **WTF-5.** `unrecoveredLoss(t)` rises only in `returnCapital`, by the loss allocated to `t`, and falls only in `recoverLoss`, by the amount restored to `t`; a loss in the idle vault is not recorded in it. `[T]`
 - **WTF-6.** After every successful `drawCapital`, `J * 10_000 >= minJuniorRatioBps * D`. `[T]`
 - **WTF-7.** After every settlement of a Junior request, `J * 10_000 >= minJuniorRatioBps * D`; when the inequality already fails, no Junior share settles. `[T]`
 - **WTF-8.** The subordination minimum never blocks a Senior deposit, a Senior settlement, a claim, a repayment, a write-off or a recovery. `[T]`
@@ -119,7 +119,7 @@ A pool is created with or without a reward distributor, for good. The V3.0 spec 
 - **INV-2.** `asset.balanceOf(module) >=` the sum over active invoices of `fundedAmountGross - fundedAmountNet - protocolFee - insurancePremium` (the withheld amount) `+` payments received on its invoices and not yet reconciled, with equality in a module that never received a token transfer outside its own calls. The module holds no fee, premium or kickback balance. `[S]`
 - **INV-3.** `accruedProfits()` equals the sum over active invoices of the interest each has accrued, up to the rounding bound fixed in DEV-3249, and the checkpoint never underflows when an invoice is removed. `[S]`
 - **INV-4.** An invoice is funded at most once per approval and leaves the active set exactly once, by exactly one of repayment, unfactoring, impairment by the insurer or write-off. `[T]`
-- **INV-5.** When an invoice leaves the active set, the principal it returned through `returnCapital` (any insurer payout included) plus the loss passed to `realizeLoss` equals its `fundedAmountGross`. `[T]`
+- **INV-5.** An invoice leaves the active set in exactly one `returnCapital` call, whose `drawnClosed` is its `fundedAmountGross` and whose `principalReturned` includes any insurer payout. The module passes no loss figure: the loss is what PoolCore derives (WTF-2). `[T]`
 - **INV-6.** Every unit the module receives for an invoice is assigned to exactly one of: principal returned, realized interest or recovery, all three paid to PoolCore; or a credit in the fee escrow (protocol fee, admin fee and spread, insurer, kickback). `[T]`
 - **INV-7.** `FeeCalculations` rounding favours the pool: amounts paid out round down, amounts charged round up. `[T]`
 - **INV-8.** `writeOffInvoice` succeeds only for the underwriter or the pool owner, only on an active invoice past its impairment date, and at most once per invoice; `impairInvoice` succeeds only for the insurer. Neither is ever permissionless. `[A]`
@@ -129,7 +129,7 @@ A pool is created with or without a reward distributor, for good. The V3.0 spec 
 - **INV-12.** For every invoice the adapter reports, `paidPrincipal <= principalAmount`, and `principalAmount + accruedInterest + paidInterest` and `paidPrincipal + paidInterest` equal the V2.2 adapter's `invoiceAmount` and `paidAmount`. `[S]`
 - **INV-13.** The module calls `drawCapital` only inside `fundInvoices`, with `principal ==` the batch's total `fundedAmountGross`. `[T]`
 - **INV-14.** Approval rules carry from V2.2 unchanged: only the underwriter approves, an approval expires, and an invoice changed since approval cannot be funded. `[A]`
-- **INV-15.** The loss passed to `realizeLoss` for an invoice is its `fundedAmountGross` minus payments since funding, minus its withheld amount net of the admin fee and spread charged, minus the insurer's payout (zero on a write-off), floored at zero; Junior and Senior never bear more than that. The admin fee is charged before the spread, and the two together never take more than the withheld amount plus the payout. `[T]`
+- **INV-15.** The loss PoolCore derives for an invoice (WTF-2) is its `fundedAmountGross` minus payments since funding, minus its withheld amount net of the admin fee and spread charged, minus the insurer's payout (zero on a write-off), floored at zero; Junior and Senior never bear more than that. The admin fee is charged before the spread, and the two together never take more than the withheld amount plus the payout. `[T]`
 - **INV-16.** A pool whose `IPoolCore.insurer()` is the zero address charges no premium, credits nothing to `Payees.INSURER`, and `impairInvoice` cannot succeed on it. `[S]`
 - **INV-17.** `writeOffInvoice` makes no call to the insurer and needs nothing from it: an insurer that does not pay can never delay the recognition of a loss. `[T]`
 - **INV-18.** `reconcileSingleInvoice`, the debtor's payment callback, transfers tokens to no address other than PoolCore and the pool's fee escrow, and returns without effect when nothing is due. `[T]`
@@ -144,7 +144,7 @@ A pool is created with or without a reward distributor, for good. The V3.0 spec 
 - **ACL-3.** `redeemPermissions.isAllowed` is required of the caller and the owner at request, of the owner at settlement, and of the controller and the receiver at claim. `[A]`
 - **ACL-4.** `IPoolCore.recordDeposit` is callable only by the pool's vaults. `[A]`
 - **ACL-5.** `IPoolCore.settleRequest` and `payClaim` are callable only by the pool's queue. `[A]`
-- **ACL-6.** `drawCapital` is callable only by an ACTIVE credit module; `returnCapital` and `realizeLoss` only by an ACTIVE or PAUSED one; `recoverLoss` only by an ACTIVE, PAUSED or RETIRED one. Pausing a module stops its draws and nothing else. `[A]`
+- **ACL-6.** `drawCapital` is callable only by an ACTIVE credit module; `returnCapital` and `recoverLoss` by an ACTIVE, PAUSED or RETIRED one. Pausing or retiring a module stops its draws and nothing else. `[A]`
 - **ACL-7.** `ITrancheVault.burnForSettlement`, `releaseLocked` and `mintFeeShares` are callable only by PoolCore. `[A]`
 - **ACL-8.** The queue's `requestRedeem`, `cancelRedeemRequest` and `claim` are callable only by the pool's vaults, each only for requests of its own tranche; `settleMatured` only by PoolCore. `[A]`
 - **ACL-9.** `IRewardDistributor.notifyReward` is callable only by PoolCore, and `onShareBalanceChanged` only by the pool's vaults. `[A]`
@@ -171,7 +171,7 @@ Rules the V3.0 interfaces impose on a credit module or a rate model added later;
 - **V31-4.** Withdrawn: internal to the adaptive rate model. DEV-3263 states it; V31-5 already bounds what any rate model can do to a pool.
 - **V31-5.** Whatever an `IRateModel` returns, the credit module clamps it to its immutable bounds before use. `[T]` PROVISIONAL(G13)
 - **V31-6.** For every credit module `m` on a pool, `m.drawnCapital() == IPoolCore.drawnCapitalOf(m)`, so SOL-5 holds with any number of modules. `[S]`
-- **V31-7.** A module whose interest token differs from the pool asset never passes interest as principal or principal as interest: `returnCapital` pulls `principal` in `asset()` and `realizedInterest` in `interestToken()` only. `[T]`
+- **V31-7.** A module whose interest token differs from the pool asset never passes interest as principal or principal as interest: `returnCapital` pulls `principalReturned` in `asset()` and `realizedInterest` in `interestToken()` only. `[T]`
 
 ## 8. V2-equivalence (differential suite, DEV-3251)
 

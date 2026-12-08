@@ -75,10 +75,10 @@ interface IPoolCore is IV3Errors, IPayeeSource {
 
     /// @notice Lifecycle of a credit module on this PoolCore (plan section 10).
     /// @dev NONE -> PENDING (proposed, timelocked) -> ACTIVE <-> PAUSED, and PENDING or PAUSED ->
-    ///      RETIRED. Pausing stops new draws only: a PAUSED module can still return capital, realize
-    ///      losses and recover losses, so money on its way back is never held up. RETIRED is final
-    ///      and requires that the module has no drawn capital. PoolCore no longer calls or
-    ///      reads a RETIRED module, which can still pay a late recovery in with `recoverLoss`.
+    ///      RETIRED. Only an ACTIVE module can draw. `returnCapital` and `recoverLoss` work for an
+    ///      ACTIVE, a PAUSED and a RETIRED module alike, so money on its way back is never
+    ///      refused. RETIRED is final and requires that the module has no drawn capital. PoolCore
+    ///      no longer calls or reads a RETIRED module.
     enum CreditModuleStatus {
         NONE,
         PENDING,
@@ -128,6 +128,9 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///         while it still has drawn capital.
     error ExceedsDrawnCapital(address module, uint256 amount, uint256 drawn);
 
+    /// @notice A credit module tried to return more principal than the drawn capital it closes.
+    error ReturnExceedsClosed(uint256 principalReturned, uint256 drawnClosed);
+
     /// @notice Interest must be paid in `interestToken()`: the pool asset when the pool has no reward
     ///         distributor, otherwise the distributor's interest token.
     error InterestTokenMismatch(address expected, address actual);
@@ -168,19 +171,25 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     /// @notice A credit module drew principal.
     event CapitalDrawn(address indexed module, uint256 principal, uint256 expectedMaturity);
 
-    /// @notice A credit module returned principal and realized interest.
+    /// @notice A credit module closed drawn capital and paid in realized interest.
+    /// @param drawnClosed Drawn capital closed by the call.
+    /// @param principalReturned Part of `drawnClosed` that came back. The rest is a loss, reported
+    ///        by `LossRealized` in the same call.
     /// @param seniorInterest Part of `realizedInterest` allocated to Senior by the waterfall.
     /// @param juniorInterest Part allocated to Junior. `seniorInterest + juniorInterest == realizedInterest`.
     event CapitalReturned(
         address indexed module,
-        uint256 principal,
+        uint256 drawnClosed,
+        uint256 principalReturned,
         address indexed interestToken,
         uint256 realizedInterest,
         uint256 seniorInterest,
         uint256 juniorInterest
     );
 
-    /// @notice A credit module wrote off principal. `juniorLoss + seniorLoss == principalLoss`.
+    /// @notice A `returnCapital` call closed more drawn capital than it returned.
+    ///         `principalLoss == drawnClosed - principalReturned`, and
+    ///         `juniorLoss + seniorLoss == principalLoss`.
     event LossRealized(address indexed module, uint256 principalLoss, uint256 juniorLoss, uint256 seniorLoss);
 
     /// @notice A credit module paid in recovery proceeds.
@@ -398,13 +407,27 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     /// @param expectedMaturity Timestamp by which the module expects the principal back.
     function drawCapital(uint256 principal, uint256 expectedMaturity) external;
 
-    /// @notice Returns `principal` of drawn capital together with `realizedInterest`.
-    /// @dev Caller must be a registered credit module in status ACTIVE or PAUSED.
+    /// @notice Closes `drawnClosed` of the caller's drawn capital: `principalReturned` of it comes
+    ///         back, the rest is a loss. Pays in `realizedInterest` with it.
+    /// @dev Caller must be a registered credit module in status ACTIVE, PAUSED or RETIRED.
     ///
-    ///      PoolCore pulls `principal` of `asset()` and `realizedInterest` of `interestToken_` from
-    ///      the caller, which must have approved PoolCore. `interestToken_` must equal
-    ///      `interestToken()` (`InterestTokenMismatch` otherwise). `principal` must not exceed
-    ///      `drawnCapitalOf(msg.sender)` (`ExceedsDrawnCapital`). Either amount may be 0.
+    ///      PoolCore pulls `principalReturned` of `asset()` and `realizedInterest` of
+    ///      `interestToken_` from the caller, which must have approved PoolCore. `interestToken_`
+    ///      must equal `interestToken()` (`InterestTokenMismatch` otherwise). `drawnClosed` must not
+    ///      exceed `drawnCapitalOf(msg.sender)` (`ExceedsDrawnCapital`) and `principalReturned` must
+    ///      not exceed `drawnClosed` (`ReturnExceedsClosed`). Any amount may be 0.
+    ///      `drawnCapitalOf(msg.sender)` and `drawnCapital` fall by `drawnClosed`.
+    ///
+    ///      Loss. `drawnClosed - principalReturned` is the loss, and PoolCore computes it: there
+    ///      is no call that records a loss on its own. Drawn capital cannot be closed without its
+    ///      shortfall becoming a loss, and a loss cannot be recorded without closing the drawn
+    ///      capital it belongs to, so the two never disagree. The loss is taken from Junior capital
+    ///      down to zero, then from Senior capital, and recorded in `unrecoveredLoss`. A full
+    ///      repayment is `drawnClosed == principalReturned`.
+    ///
+    ///      PoolCore takes no part in insurance; it only names the insurer (`insurer()`). A credit
+    ///      module that offers insurance counts the insurer's payout in `principalReturned`; who may
+    ///      trigger that, and when, is the module's rule (`IInvoiceFactoringModule`).
     ///
     ///      Interest routing (plan section 5):
     ///      - No reward distributor: the interest is split between the tranches by WaterfallMath and
@@ -419,24 +442,18 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///      in the settlement that ends `returnCapital`, `recoverLoss` or `recordDeposit` does not
     ///      revert the call, so a repayment made from a payment callback cannot be blocked by the
     ///      queue, the idle vault or a permissions contract. The settlement is done by a later call.
-    /// @param principal Principal being returned, in assets.
+    /// @param drawnClosed Drawn capital this call closes, in assets.
+    /// @param principalReturned Part of `drawnClosed` being returned, in assets.
     /// @param interestToken_ Token the interest is paid in.
     /// @param realizedInterest Interest realized on this repayment, in `interestToken_` units.
-    function returnCapital(uint256 principal, address interestToken_, uint256 realizedInterest) external;
+    function returnCapital(
+        uint256 drawnClosed,
+        uint256 principalReturned,
+        address interestToken_,
+        uint256 realizedInterest
+    ) external;
 
-    /// @notice Writes off `principalLoss` of the caller's drawn capital.
-    /// @dev Caller must be a registered credit module in status ACTIVE or PAUSED. No tokens move.
-    ///      `drawnCapitalOf(msg.sender)` falls by `principalLoss`. The loss is taken from Junior
-    ///      capital down to zero, then from Senior capital, and recorded in `unrecoveredLoss`.
-    ///
-    ///      PoolCore takes no part in insurance; it only names the insurer (`insurer()`). A credit
-    ///      module that offers insurance applies the insurer's payout first and passes only the
-    ///      uncovered loss here; who may trigger that, and when, is the module's rule
-    ///      (`IInvoiceFactoringModule`).
-    /// @param principalLoss Principal written off, in assets.
-    function realizeLoss(uint256 principalLoss) external;
-
-    /// @notice Pays recovery proceeds on previously written-off principal into the pool.
+    /// @notice Pays into the pool money received on capital that was closed at a loss.
     /// @dev Caller must be a registered credit module in status ACTIVE, PAUSED or RETIRED. PoolCore
     ///      pulls `recoveredAssets` of `asset()` from the caller. The proceeds restore Senior
     ///      `unrecoveredLoss` first, then Junior. Proceeds beyond both recorded losses are realized
@@ -557,7 +574,7 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     function activateCreditModule(address module) external;
 
     /// @notice Pauses (immediately) or unpauses an ACTIVE / PAUSED credit module. Owner or DAO.
-    /// @dev Pausing stops `drawCapital` only. It never stops a repayment, a write-off or a recovery.
+    /// @dev Pausing stops `drawCapital` only. It never stops a repayment, a loss or a recovery.
     function setCreditModulePaused(address module, bool paused) external;
 
     /// @notice Retires a PENDING or PAUSED credit module for good. Owner or DAO.
@@ -565,7 +582,7 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///      leaves `getTopology().creditModules`, and PoolCore stops calling and reading it (for
     ///      `trancheAccruedProfits` in particular), so a module that reverts can no longer affect
     ///      a deposit or a preview. A retired module cannot be proposed again; it can still call
-    ///      `recoverLoss`.
+    ///      `returnCapital` and `recoverLoss`.
     function retireCreditModule(address module) external;
 
     /// @notice Replaces the idle vault. Owner only.

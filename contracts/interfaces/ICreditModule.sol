@@ -4,13 +4,15 @@ pragma solidity ^0.8.20;
 /// @title ICreditModule
 /// @notice What PoolCore requires of a module that lends pool capital. V3.0 ships
 ///         `InvoiceFactoringModule`; `TapCreditModule` follows in V3.1. Plan section 3.
-/// @dev A credit module moves capital only through four PoolCore calls, each of which PoolCore
+/// @dev A credit module moves capital only through three PoolCore calls, each of which PoolCore
 ///      authorizes against its module registry:
 ///
 ///        poolCore.drawCapital(principal, expectedMaturity)
-///        poolCore.returnCapital(principal, interestToken, realizedInterest)
-///        poolCore.realizeLoss(principalLoss)
+///        poolCore.returnCapital(drawnClosed, principalReturned, interestToken, realizedInterest)
 ///        poolCore.recoverLoss(recoveredAssets)
+///
+///      A loss is not a call: it is the part of `drawnClosed` that `returnCapital` does not
+///      return, computed by PoolCore.
 ///
 ///      The module approves PoolCore to pull the tokens for `returnCapital` and `recoverLoss`:
 ///      PoolCore books exactly what it pulls and does not rely on what a module says it sent.

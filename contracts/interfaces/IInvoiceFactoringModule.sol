@@ -18,8 +18,10 @@ import {IInvoiceProviderAdapterV3} from "./IInvoiceProviderAdapterV3.sol";
 ///      ---- Rules the carried members follow in V3 ------------------------------------------------
 ///      Capital. `fundInvoices` draws the batch's total `fundedAmountGross` with
 ///      `IPoolCore.drawCapital`. The module pays `fundedAmountNet` to the factorer and keeps the
-///      withheld part. A paid or unfactored invoice returns its `fundedAmountGross` and its realized
-///      interest with `IPoolCore.returnCapital`.
+///      withheld part. An invoice leaves the active set with exactly one `IPoolCore.returnCapital`
+///      call whose `drawnClosed` is its `fundedAmountGross`: a paid or unfactored invoice returns
+///      all of it with its realized interest; an impaired or written-off invoice returns what the
+///      loss order below covers, and PoolCore books the rest as the loss.
 ///      Three figures, over the active invoices (invariant INV-1):
 ///      - `drawnCapital()`: the sum of `fundedAmountGross`, what the module took from PoolCore.
 ///        The V2.2 `capitalAtRiskPlusWithheldFees`.
@@ -60,8 +62,8 @@ import {IInvoiceProviderAdapterV3} from "./IInvoiceProviderAdapterV3.sol";
 ///      it pay.
 ///
 ///      Loss order for one invoice: (1) payments received since funding and the invoice's withheld
-///      amount; (2) the insurer's payout, if the insurer impairs; (3) the remainder through
-///      `IPoolCore.realizeLoss`, which takes it from Junior capital, then Senior. Before the loss
+///      amount; (2) the insurer's payout, if the insurer impairs; (3) the remainder is the loss
+///      PoolCore derives in `returnCapital` and takes from Junior capital, then Senior. Before the loss
 ///      is computed, the accrued admin fee and then the accrued spread are charged against the
 ///      withheld amount and the insurer's payout. V2.2 charges their sum against the same amount;
 ///      the order matters only when it does not cover both.
@@ -128,7 +130,8 @@ interface IInvoiceFactoringModule is ICreditModule, IV3Errors {
     /// @param outstandingBalance Unpaid invoice balance at the write-off.
     /// @param feesCharged Accrued admin fee and spread charged against the withheld amount and
     ///        credited to the fee escrow.
-    /// @param principalLoss Loss passed to `IPoolCore.realizeLoss`.
+    /// @param principalLoss The invoice's `fundedAmountGross` minus the principal returned: the
+    ///        loss PoolCore books in the same `returnCapital` call.
     event InvoiceWrittenOff(
         uint256 indexed invoiceId,
         uint256 outstandingBalance,
@@ -176,9 +179,10 @@ interface IInvoiceFactoringModule is ICreditModule, IV3Errors {
     ///      Same computation as V2.2 `impairInvoice` with a zero purchase price: the invoice leaves
     ///      the active set, the claim is marked impaired through the adapter's impair target, the
     ///      accrued admin fee and then the accrued spread are charged against the withheld amount
-    ///      (an admin fee it does not cover is recorded as `adminFeeShortfall`), the principal
-    ///      covered by the rest and by payments since funding is returned with
-    ///      `IPoolCore.returnCapital`, and the remainder is passed to `IPoolCore.realizeLoss`.
+    ///      (an admin fee it does not cover is recorded as `adminFeeShortfall`), and the invoice's
+    ///      `fundedAmountGross` is closed with one `IPoolCore.returnCapital` call that returns the
+    ///      principal covered by the rest and by payments since funding; PoolCore books the
+    ///      remainder as the loss.
     ///      Reverts with the V2.2 errors for an invoice that is not active or already impaired.
     ///
     ///      A write-off does not release the insurer: it, or anyone, can still pay against the
