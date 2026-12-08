@@ -48,14 +48,27 @@ import {IPayeeSource} from "./IFeeEscrow.sol";
 ///      it pay.
 ///
 ///      Loss order for one invoice: (1) payments received since funding and the invoice's withheld
-///      amount, from which accrued admin fee and spread are charged first, as V2.2; (2) the
-///      insurer's payout, if the insurer impairs; (3) the remainder through `IPoolCore.realizeLoss`,
-///      which takes it from Junior capital, then Senior.
+///      amount; (2) the insurer's payout, if the insurer impairs; (3) the remainder through
+///      `IPoolCore.realizeLoss`, which takes it from Junior capital, then Senior. Before the loss
+///      is computed, the accrued admin fee and then the accrued spread are charged against the
+///      withheld amount and the insurer's payout. V2.2 charges their sum against the same amount;
+///      the order matters only when it does not cover both.
 ///
-///      Recovery order: later payments on an invoice the insurer paid for are shared as V2.2 (the
-///      insurer is repaid its purchase price first, the excess is split by `recoveryProfitRatioBps`)
-///      and the investors' share goes to `IPoolCore.recoverLoss`, which restores Senior, then
-///      Junior. On an invoice written off without the insurer the whole amount goes to `recoverLoss`.
+///      Admin fee shortfall. The admin fee is a fee on capital under management: it is owed whether
+///      or not the invoice is repaid. When the withheld amount and the insurer's payout do not
+///      cover the admin fee accrued at an impairment or a write-off, the missing part is recorded
+///      as `adminFeeShortfall(invoiceId)` and is paid first out of any money received on that
+///      invoice afterwards. The admin fee of an invoice stops accruing when it is impaired or
+///      written off. Spread that is not covered is forgone, as V2.2: it is a share of interest the
+///      invoice did not earn.
+///
+///      Recovery order for money received on an impaired or written-off invoice (a debtor payment
+///      or `payRecovery`): (1) the invoice's admin fee shortfall, credited to the pool role
+///      `Payees.ADMIN_FEE`; (2) for a debtor payment on an invoice the insurer paid for, the V2.2
+///      split (the insurer is repaid its purchase price first, the excess is split by
+///      `recoveryProfitRatioBps`), with the investors' share paid into `IPoolCore.recoverLoss`;
+///      in every other case all that is left is paid into `recoverLoss`, which restores Senior,
+///      then Junior.
 ///
 ///      Callback. `reconcileSingleInvoice` is the BullaClaim paid callback, and a reverting callback
 ///      reverts the debtor's payment. In V3 it transfers tokens only to PoolCore and to the fee
@@ -109,6 +122,13 @@ interface IInvoiceFactoringModule is ICreditModule, IV3Errors, IPayeeSource {
     /// @notice `payer` paid `amount` against a written-off or impaired invoice.
     event RecoveryPaid(uint256 indexed invoiceId, address indexed payer, uint256 amount);
 
+    /// @notice An impairment or a write-off left `amount` of accrued admin fee unpaid.
+    event AdminFeeShortfallRecorded(uint256 indexed invoiceId, uint256 amount);
+
+    /// @notice `amount` of an invoice's admin fee shortfall was paid out of money received on it
+    ///         and credited to the pool role `Payees.ADMIN_FEE`; `remaining` is still owed.
+    event AdminFeeShortfallPaid(uint256 indexed invoiceId, uint256 amount, uint256 remaining);
+
     /// @notice The module received the collateral NFT of a defaulted invoice.
     event CollateralSeized(uint256 indexed invoiceId, address indexed token, uint256 tokenId);
 
@@ -130,23 +150,29 @@ interface IInvoiceFactoringModule is ICreditModule, IV3Errors, IPayeeSource {
     ///      the insurer will not cover.
     ///
     ///      Same computation as V2.2 `impairInvoice` with a zero purchase price: the invoice leaves
-    ///      the active set, the claim is marked impaired through the adapter's impair target, accrued
-    ///      admin fee and spread are charged against the withheld amount, the principal covered by
-    ///      the rest and by payments since funding is returned with `IPoolCore.returnCapital`, and
-    ///      the remainder is passed to `IPoolCore.realizeLoss`. Reverts with the V2.2 errors for an
-    ///      invoice that is not active or already impaired.
+    ///      the active set, the claim is marked impaired through the adapter's impair target, the
+    ///      accrued admin fee and then the accrued spread are charged against the withheld amount
+    ///      (an admin fee it does not cover is recorded as `adminFeeShortfall`), the principal
+    ///      covered by the rest and by payments since funding is returned with
+    ///      `IPoolCore.returnCapital`, and the remainder is passed to `IPoolCore.realizeLoss`.
+    ///      Reverts with the V2.2 errors for an invoice that is not active or already impaired.
     ///
     ///      A write-off does not release the insurer: it, or anyone, can still pay against the
     ///      invoice with `payRecovery`.
     function writeOffInvoice(uint256 invoiceId) external;
 
     /// @notice Pays `amount` of the pool asset against an impaired or written-off invoice.
-    /// @dev Callable by anyone; pulls `amount` from the caller and pays all of it into
-    ///      `IPoolCore.recoverLoss`. This is the way in for money that is not a debtor payment on
-    ///      the claim: an insurer's late payout, a guarantor, proceeds of an off-chain workout. It
-    ///      does not touch the claim on the invoice provider, so the debt stays owed. Reverts
-    ///      `InvoiceNotWrittenOff` otherwise, and `ZeroAmount`.
+    /// @dev Callable by anyone; pulls `amount` from the caller, pays the invoice's admin fee
+    ///      shortfall first and the rest into `IPoolCore.recoverLoss`. This is the way in for money
+    ///      that is not a debtor payment on the claim: an insurer's late payout, a guarantor,
+    ///      proceeds of an off-chain workout. It does not touch the claim on the invoice provider,
+    ///      so the debt stays owed. Reverts `InvoiceNotWrittenOff` otherwise, and `ZeroAmount`.
     function payRecovery(uint256 invoiceId, uint256 amount) external;
+
+    /// @notice Accrued admin fee of an impaired or written-off invoice that is still unpaid.
+    /// @dev Zero for an invoice that was never impaired or written off. Set once, at the
+    ///      impairment or the write-off; falls only as money received on the invoice pays it.
+    function adminFeeShortfall(uint256 invoiceId) external view returns (uint256);
 
     // ------------------------------------------------------------------
     // Seized collateral (plan section 3B)
