@@ -59,10 +59,10 @@ A line that rests on a reading the plan does not settle carries the `PROVISIONAL
 - **WTF-3.** `seniorLoss > 0` only if `J == 0` after the call: Senior takes no principal loss while Junior capital remains. `[T]`
 - **WTF-4.** For every `recoverLoss`, `seniorRestored + juniorRestored + surplus == recoveredAssets`; `juniorRestored > 0` only if `unrecoveredLoss(SENIOR) == 0` after the call; `surplus > 0` only if both are zero after the call. The surplus is realized interest: it goes to the reward distributor when the pool has one whose interest token is the pool asset, and into tranche capital otherwise. `[T]`
 - **WTF-5.** `unrecoveredLoss(t)` rises only in `realizeLoss`, by the loss allocated to `t`, and falls only in `recoverLoss`, by the amount restored to `t`; a loss in the idle vault is not recorded in it. `[T]`
-- **WTF-6.** After every successful `drawCapital`, `J * 10_000 >= minJuniorRatioBps * D`. `[T]` PROVISIONAL(G4)
-- **WTF-7.** After every settlement of a Junior request, `J * 10_000 >= minJuniorRatioBps * D`; when the inequality already fails, no Junior share settles. `[T]` PROVISIONAL(G4)
+- **WTF-6.** After every successful `drawCapital`, `J * 10_000 >= minJuniorRatioBps * D`. `[T]`
+- **WTF-7.** After every settlement of a Junior request, `J * 10_000 >= minJuniorRatioBps * D`; when the inequality already fails, no Junior share settles. `[T]`
 - **WTF-8.** The subordination minimum never blocks a Senior deposit, a Senior settlement, a claim, a repayment, a write-off or a recovery. `[T]`
-- **WTF-9.** With `riskTransferBps == 0` the interest split is pro rata to `S` and `J`; for any `riskTransferBps`, `seniorInterest` is at most Senior's pro-rata share and is non-increasing in `riskTransferBps`. `[T]` PROVISIONAL(G5)
+- **WTF-9.** With `riskTransferBps == 0` the interest split is pro rata to `S` and `J`; for any `riskTransferBps`, `seniorInterest` is at most Senior's pro-rata share and is non-increasing in `riskTransferBps`. `[T]`
 - **WTF-10.** In a single-tranche pool `juniorInterest == 0`, `juniorLoss == 0`, `juniorRestored == 0` and `J == 0` always. `[S]`
 - **WTF-11.** Pool without a reward distributor: `returnCapital` raises `S + J` by exactly `realizedInterest` and sends nothing to a distributor. `[T]`
 - **WTF-12.** Pool with a reward distributor: `returnCapital` leaves `S` and `J` unchanged by interest, raises the distributor's `interestToken` balance by exactly `realizedInterest`, and calls `notifyReward(seniorInterest, juniorInterest)` in the same call. `[T]`
@@ -87,13 +87,13 @@ A line that rests on a reading the plan does not settle carries the `PROVISIONAL
 - **NTC-12.** For every request, shares requested `== pendingShares + settledShares +` shares cancelled; `pendingShares` never rises. `[S]`
 - **NTC-13.** `settleRequest` for `sharesSettled` shares lowers the vault's supply by `sharesBurned`, issues `feeShares` with `sharesBurned + feeShares == sharesSettled`, and lowers tranche capital and raises `C[id]` by the same `assets`, the realized value of `sharesBurned` rounded down. `[T]`
 - **NTC-14.** A matured request is never left unsettled, while liquidity is available, because another request is unmatured, blocked by compliance, cancelled or held back by the subordination minimum. `[T]`
-- **NTC-15.** Among matured requests of one tranche, an earlier day bucket settles before a later one and, within a bucket, an earlier request before a later one; a partly settled request keeps its place; matured Senior requests settle before matured Junior requests. `[T]` PROVISIONAL(G11) PROVISIONAL(G14) PROVISIONAL(G16)
+- **NTC-15.** Among matured requests of one tranche, an earlier day bucket settles before a later one and, within a bucket, an earlier request before a later one; a partly settled request keeps its place; matured Senior requests settle before matured Junior requests. `[T]` PROVISIONAL(G16)
 - **NTC-16.** For `T < block.timestamp + noticePeriod`, a new request never raises `pendingSharesMaturingBy(t, T)`. `[T]`
 - **NTC-17.** `processRedemptions`, `rebalanceIdle`, `harvestIdleYield` and `reconcileSingleInvoice` return zero and change no state when there is nothing to do; they do not revert. `[T]`
-- **NTC-18.** A request whose owner fails `redeemPermissions` at settlement is cancelled: its shares are unlocked, nothing is burned, no claim is created. `[T]` PROVISIONAL(G15)
+- **NTC-18.** A request whose owner fails `redeemPermissions` at settlement is cancelled: its shares are unlocked, nothing is burned, no claim is created. `[T]`
 - **NTC-19.** A non-zero idempotency key maps to at most one request per owner, for ever. `[S]` PROVISIONAL(G24)
-- **NTC-20.** `redeem` and `withdraw` either complete in full (shares burned, assets at the receiver, no active request and no claim left behind) or revert; they revert whenever `noticePeriod != 0`. `[T]` PROVISIONAL(G2)
-- **NTC-21.** A failure while settling redemptions at the end of `recordDeposit`, `returnCapital` or `recoverLoss` does not revert the deposit, repayment or recovery. `[T]` PROVISIONAL(G28)
+- **NTC-20.** `redeem` and `withdraw` either complete in full (shares burned, assets at the receiver, no active request and no claim left behind) or revert; they revert whenever `noticePeriod != 0`. `[T]`
+- **NTC-21.** A failure while settling redemptions at the end of `recordDeposit`, `returnCapital` or `recoverLoss` does not revert the deposit, repayment or recovery. `[T]`
 - **NTC-22.** `requestRedeem`, `cancelRedeemRequest` and `releaseLocked` change no share balance and make no reward hook call. `[T]`
 - **NTC-23.** Unlocked shares stay transferable during a notice period, subject only to ACL-1. `[T]`
 
@@ -139,7 +139,7 @@ A line that rests on a reading the plan does not settle carries the `PROVISIONAL
 
 - **ACL-1.** A share transfer requires `depositPermissions.isAllowed` for both `from` and `to`; a mint requires it for the receiver; a settlement burn requires it for neither. Fee shares issued to `adminFeeRecipient` and `protocolFeeRecipient` are exempt. `[A]`
 - **ACL-2.** `deposit` requires `depositPermissions.isAllowed` for the caller and the receiver. `[A]`
-- **ACL-3.** `redeemPermissions.isAllowed` is required of the caller and the owner at request, of the owner at settlement, and of the controller and the receiver at claim. `[A]` PROVISIONAL(G15)
+- **ACL-3.** `redeemPermissions.isAllowed` is required of the caller and the owner at request, of the owner at settlement, and of the controller and the receiver at claim. `[A]`
 - **ACL-4.** `IPoolCore.recordDeposit` is callable only by the pool's vaults. `[A]`
 - **ACL-5.** `IPoolCore.settleRequest` and `payClaim` are callable only by the pool's queue. `[A]`
 - **ACL-6.** `drawCapital` is callable only by an ACTIVE credit module; `returnCapital` and `realizeLoss` only by an ACTIVE or PAUSED one; `recoverLoss` only by an ACTIVE, PAUSED or RETIRED one. Pausing a module stops its draws and nothing else. `[A]`

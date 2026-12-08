@@ -35,9 +35,10 @@ import {Tranche} from "./V3Types.sol";
 ///      `mint(s, r)`          Disabled, as in V2.2. Reverts
 ///                            `FunctionNotSupported(mint.selector)`; `maxMint` returns 0.
 ///      `redeem(s, r, o)` / `withdraw(a, r, o)`
-///                            Instant path. PROVISIONAL(G2): the plan is silent on `redeem` and
-///                            `withdraw`; an instant, all-or-revert path keeps `maxRedeem` honest and
-///                            lets a zero-notice pool work as a plain ERC-4626 vault. Succeeds only when the whole amount can be
+///                            Instant path, all or revert: `maxRedeem` stays honest and a
+///                            zero-notice pool works as a plain ERC-4626 vault. An exit that cannot
+///                            be paid at once is queued with `requestRedeem`, which also works with
+///                            a zero notice period. Succeeds only when the whole amount can be
 ///                            requested, settled and claimed in this call: `noticePeriod == 0`, no
 ///                            earlier matured request is waiting and liquidity covers it. Otherwise
 ///                            reverts with OpenZeppelin's `ERC4626ExceededMaxRedeem(owner, shares,
@@ -249,9 +250,8 @@ interface ITrancheVault is IERC4626, IERC20Permit, IERC5267, IERC165, IV3Errors 
     ///      caller is not the controller, `receiver` must be the controller or one of the
     ///      controller's payout sinks (`ReceiverNotAllowed`). The controller and `receiver` must pass
     ///      `redeemPermissions` (`ComplianceRejected`); the proceeds stay claimable until they do.
-    ///      PROVISIONAL(G15): V2.2 checks a redemption's owner and receiver at payout; V3 has no
-    ///      receiver until the claim, so the owner is checked at settlement and the receiver at the
-    ///      claim.
+    ///      V2.2 checks a redemption's owner and receiver at payout. V3 has no receiver until the
+    ///      claim, so the owner is checked at settlement and the receiver at the claim.
     ///      The queue reverts `NothingToClaim` if nothing is settled, or `NoticeNotMatured` if the
     ///      request has not matured.
     /// @return assets Assets transferred to `receiver`.

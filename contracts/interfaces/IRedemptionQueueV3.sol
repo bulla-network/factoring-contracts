@@ -139,15 +139,14 @@ interface IRedemptionQueueV3 is IV3Errors {
     ///      shares and credits the pull claim. The queue never settles a request before its
     ///      `matureAt`, never commits more than `maxAssetsAvailable` in total, and visits at most
     ///      `maxRequests` requests. A request PoolCore settles only in part stays queued with the
-    ///      remainder (PROVISIONAL(G14)); a request whose owner PoolCore reports as blocked is
-    ///      cancelled with reason `REDEEM_PERMISSION_REVOKED` (PROVISIONAL(G15)). Returns (0, 0)
+    ///      remainder and keeps its place, as V2.2; a request whose owner PoolCore reports as
+    ///      blocked is cancelled with reason `REDEEM_PERMISSION_REVOKED`. Returns (0, 0)
     ///      when nothing is due (plan section 11.5).
     ///
     ///      Order is the implementation's. `NoticeFifoQueue`: matured day buckets oldest first,
-    ///      FIFO within a day, Senior requests before Junior requests. PROVISIONAL(G11): the plan
-    ///      does not say how the two tranches share one queue; Senior first is this interface's
-    ///      choice. PROVISIONAL(G16): the plan buckets requests by `matureAt / 1 days`; a request
-    ///      still settles only at its exact `matureAt`, the day is only the bucket.
+    ///      FIFO within a day, Senior requests before Junior requests. PROVISIONAL(G16): the plan
+    ///      buckets requests by `matureAt / 1 days`; a request still settles only at its exact
+    ///      `matureAt`, the day is only the bucket.
     /// @param maxAssetsAvailable Liquidity PoolCore can commit to this pass.
     /// @param maxRequests Most requests to visit.
     /// @return assetsSettled Assets moved into pull claims.

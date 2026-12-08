@@ -383,9 +383,9 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///      A request that matures after `expectedMaturity` does not restrict the draw.
     ///
     ///      Reverts `SubordinationBreached(currentBps, minBps)` when, after the draw,
-    ///      `juniorCapital * 10_000 < minJuniorRatioBps * deployedPrincipal`. PROVISIONAL(G4):
-    ///      plan section 7B says "Junior share" without saying of what; Junior capital over deployed
-    ///      principal is the only reading under which the example of section 7C works.
+    ///      `juniorCapital * 10_000 < minJuniorRatioBps * deployedPrincipal`. The minimum is measured
+    ///      against deployed principal, not against total capital: with a 20% minimum, 1M of Junior
+    ///      capital lets 5M be deployed whatever the Senior capital (the example of plan section 7C).
     ///
     ///      Effects: pulls from the idle vault if cash is short; `deployedPrincipalOf(msg.sender)`
     ///      and `deployedPrincipal` rise by `principal`; transfers `principal` assets to the caller.
@@ -407,14 +407,14 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///        added to tranche capital.
     ///      - With a reward distributor: the same split is computed and the interest is transferred
     ///        to it with `notifyReward(seniorAmount, juniorAmount)`. Tranche capital is unchanged.
-    ///      PROVISIONAL(G5): the split applies `riskTransferBps` to the whole realized interest; the
-    ///      plan's formula applies it to the spread over the idle rate, which this call does not carry.
+    ///      The split applies `riskTransferBps` to the whole realized interest: Senior receives its
+    ///      pro-rata share less `riskTransferBps` of that share, and Junior the rest. (The plan's
+    ///      formula applies it to the spread over the idle rate, which this call does not carry.)
     ///
-    ///      Ends by settling matured redemption requests, as `processRedemptions` does.
-    ///      PROVISIONAL(G28): a failure in the settlement that ends `returnCapital`, `recoverLoss` or
-    ///      `recordDeposit` does not revert the call, so a repayment made from a payment callback
-    ///      cannot be blocked by the queue, the idle vault or a permissions contract; the plan does
-    ///      not say.
+    ///      Ends by settling matured redemption requests, as `processRedemptions` does. A failure
+    ///      in the settlement that ends `returnCapital`, `recoverLoss` or `recordDeposit` does not
+    ///      revert the call, so a repayment made from a payment callback cannot be blocked by the
+    ///      queue, the idle vault or a permissions contract. The settlement is done by a later call.
     /// @param principal Principal being returned, in assets.
     /// @param interestToken_ Token the interest is paid in.
     /// @param realizedInterest Interest realized on this repayment, in `interestToken_` units.
@@ -470,12 +470,12 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///
     ///      - If `owner` fails the vault's `redeemPermissions`, nothing is settled, PoolCore releases
     ///        the lock on all `shares` and returns `ownerBlocked == true`; the queue cancels the
-    ///        request (PROVISIONAL(G15)).
+    ///        request, and the owner stays invested.
     ///      - Otherwise PoolCore settles as many of `shares` as `availableLiquidity()` covers, and for
     ///        the Junior tranche as many as keep `juniorCapital * 10_000 >= minJuniorRatioBps *
     ///        deployedPrincipal`. `sharesSettled < shares` tells the queue the request stays partly
-    ///        queued. PROVISIONAL(G14): the plan is silent on a matured request larger than the
-    ///        available cash; it is settled in part and keeps its place, as V2.2 does.
+    ///        queued: a matured request larger than the available cash is settled in part and
+    ///        keeps its place, as V2.2 does.
     ///      - Settlement calls the vault to burn the shares (the vault keeps `exitFeeBps` of them for
     ///        the fee recipients), lowers tranche capital by `assets` and raises
     ///        `pendingClaims[requestId]` and `totalPendingClaims` by `assets`. `assets` leaves the
