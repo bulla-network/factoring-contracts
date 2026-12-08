@@ -6,7 +6,7 @@ pragma solidity ^0.8.20;
 ///         (`min(r_aave + spreadBps, R_cap)`); V3.1 swaps in `AdaptiveSpreadRateModel` with no
 ///         PoolCore change. Plan sections 3 and 7C.
 /// @dev A rate model is stateless with respect to the pool: it reads what it needs from `pool`
-///      (`IPoolCore`: tranche capital, deployed principal, `minJuniorRatioBps`, and the queue's
+///      (`IPoolCore`: tranche capital, drawn capital, `minJuniorRatioBps`, and the queue's
 ///      `pendingSharesMaturingBy`). The credit module clamps the result to its own immutable
 ///      `[minRateBps, maxRateBps]` before use (plan section 10), so a faulty model cannot price
 ///      outside that range.

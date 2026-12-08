@@ -211,8 +211,8 @@
           "InvoiceFactoringModule",
           "PoolCore"
         ],
-        "v3": "ICreditModule.deployedPrincipal(), IPoolCore.deployedPrincipalOf(module)",
-        "note": "The sum of fundedAmountGross over active invoices. The module keeps it; PoolCore keeps the matching ledger entry (invariant INV-1)."
+        "v3": "ICreditModule.drawnCapital(), IPoolCore.drawnCapitalOf(module)",
+        "note": "The sum of fundedAmountGross over active invoices: what the module drew from PoolCore. The module keeps it; PoolCore keeps the matching ledger entry (invariant INV-1). The net amount with borrowers is IInvoiceFactoringModule.deployedCapital()."
       },
       "withheldFees": {
         "to": [

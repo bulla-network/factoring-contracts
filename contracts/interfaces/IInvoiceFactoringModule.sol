@@ -20,6 +20,15 @@ import {IInvoiceProviderAdapterV3} from "./IInvoiceProviderAdapterV3.sol";
 ///      `IPoolCore.drawCapital`. The module pays `fundedAmountNet` to the factorer and keeps the
 ///      withheld part. A paid or unfactored invoice returns its `fundedAmountGross` and its realized
 ///      interest with `IPoolCore.returnCapital`.
+///      Three figures, over the active invoices (invariant INV-1):
+///      - `drawnCapital()`: the sum of `fundedAmountGross`, what the module took from PoolCore.
+///        The V2.2 `capitalAtRiskPlusWithheldFees`.
+///      - `deployedCapital()`: the sum of `fundedAmountNet`, what is with borrowers.
+///      - `withheldFees()`: what the module holds back for interest, admin fee and spread. The
+///        carried V2.2 variable.
+///      `drawnCapital == deployedCapital + withheldFees +` the protocol fees and insurance
+///      premiums of the active invoices, which are not withheld: they left for the fee escrow
+///      at funding and come back out of the debtor's payment.
 ///
 ///      Fees, premiums and kickbacks. The module keeps none of them. In the call that books one,
 ///      it hands it to the pool's `IFeeEscrow` (`IPoolCore.feeEscrow()`) with one `credit` call
@@ -143,6 +152,15 @@ interface IInvoiceFactoringModule is ICreditModule, IV3Errors {
 
     /// @notice Seized collateral was handed to an allowlisted collateral manager.
     event SeizedCollateralTransferred(uint256 indexed invoiceId, address indexed collateralManager);
+
+    // ------------------------------------------------------------------
+    // Capital views
+    // ------------------------------------------------------------------
+
+    /// @notice Assets that are with borrowers: the sum of `fundedAmountNet` over active invoices.
+    /// @dev Always at most `drawnCapital()`. PoolCore does not read it; the Junior minimum and
+    ///      the loss limit are measured against `drawnCapital`.
+    function deployedCapital() external view returns (uint256);
 
     // ------------------------------------------------------------------
     // Write-off without the insurer

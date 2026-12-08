@@ -7,7 +7,7 @@ import {Tranche} from "./V3Types.sol";
 
 /// @title IPoolCore
 /// @notice Custody and accounting core of a V3 pool: holds the underlying asset, the idle-vault
-///         position, the tranche capital accounts, the deployed-principal ledger and the ring-fenced
+///         position, the tranche capital accounts, the drawn-capital ledger and the ring-fenced
 ///         redemption claims. Runs the Senior / Junior waterfall. Invariants: docs/v3/invariants.md.
 /// @dev One PoolCore per pool, deployed as an EIP-1167 clone. Outside callers reach it only through
 ///      a TrancheVault, the redemption queue or a credit module, apart from the views, the keeper
@@ -77,7 +77,7 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     /// @dev NONE -> PENDING (proposed, timelocked) -> ACTIVE <-> PAUSED, and PENDING or PAUSED ->
     ///      RETIRED. Pausing stops new draws only: a PAUSED module can still return capital, realize
     ///      losses and recover losses, so money on its way back is never held up. RETIRED is final
-    ///      and requires that the module has no principal deployed. PoolCore no longer calls or
+    ///      and requires that the module has no drawn capital. PoolCore no longer calls or
     ///      reads a RETIRED module, which can still pay a late recovery in with `recoverLoss`.
     enum CreditModuleStatus {
         NONE,
@@ -110,7 +110,7 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     error InsufficientLiquidity(uint256 requested, uint256 available, uint256 nextMaturityDay);
 
     /// @notice The draw would leave Junior first-loss cover below the pool minimum.
-    /// @param currentBps `juniorCapital * 10_000 / deployedPrincipal` as it would be after the draw.
+    /// @param currentBps `juniorCapital * 10_000 / drawnCapital` as it would be after the draw.
     /// @param minBps The pool's `minJuniorRatioBps`.
     error SubordinationBreached(uint256 currentBps, uint256 minBps);
 
@@ -124,8 +124,9 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///         not a DAO-allowlisted vault).
     error NotAllowlisted(address implementation);
 
-    /// @notice A credit module tried to return or write off more principal than it has deployed.
-    error ExceedsDeployedPrincipal(address module, uint256 amount, uint256 deployed);
+    /// @notice A credit module tried to close more capital than it has drawn, or to be retired
+    ///         while it still has drawn capital.
+    error ExceedsDrawnCapital(address module, uint256 amount, uint256 drawn);
 
     /// @notice Interest must be paid in `interestToken()`: the pool asset when the pool has no reward
     ///         distributor, otherwise the distributor's interest token.
@@ -324,11 +325,14 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     /// @notice Principal written off against `tranche` and not yet restored by `recoverLoss`.
     function unrecoveredLoss(Tranche tranche) external view returns (uint256);
 
-    /// @notice Principal currently deployed by all credit modules.
-    function deployedPrincipal() external view returns (uint256);
+    /// @notice Assets all credit modules have drawn from PoolCore and not yet returned or written
+    ///         off. The Junior minimum and the loss limit are measured against this figure.
+    /// @dev "Drawn" is what left PoolCore for a module, not what reached a borrower: a module may
+    ///      hold part of it back (the invoice module withholds fees), and reports that split itself.
+    function drawnCapital() external view returns (uint256);
 
-    /// @notice Principal currently deployed by one credit module.
-    function deployedPrincipalOf(address module) external view returns (uint256);
+    /// @notice Assets one credit module has drawn and not yet returned or written off.
+    function drawnCapitalOf(address module) external view returns (uint256);
 
     /// @notice Assets owed to one settled, unclaimed redemption request. Ring-fenced: excluded from
     ///         tranche capital and from `availableLiquidity`.
@@ -353,7 +357,7 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///      (cancellations), never lowered by new requests. Losses can still lower it.
     function projectedAvailableCapital(uint64 targetTimestamp) external view returns (uint256);
 
-    /// @notice Minimum Junior first-loss cover, in bps of deployed principal. See `drawCapital`.
+    /// @notice Minimum Junior first-loss cover, in bps of drawn capital. See `drawCapital`.
     function minJuniorRatioBps() external view returns (uint16);
 
     /// @notice Share of positive idle yield taken as a performance fee, in bps.
@@ -383,24 +387,24 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///      A request that matures after `expectedMaturity` does not restrict the draw.
     ///
     ///      Reverts `SubordinationBreached(currentBps, minBps)` when, after the draw,
-    ///      `juniorCapital * 10_000 < minJuniorRatioBps * deployedPrincipal`. The minimum is measured
-    ///      against deployed principal, not against total capital: with a 20% minimum, 1M of Junior
-    ///      capital lets 5M be deployed whatever the Senior capital (the example of plan section 7C).
+    ///      `juniorCapital * 10_000 < minJuniorRatioBps * drawnCapital`. The minimum is measured
+    ///      against drawn capital, not against total capital: with a 20% minimum, 1M of Junior
+    ///      capital lets 5M be drawn whatever the Senior capital (the example of plan section 7C).
     ///
-    ///      Effects: pulls from the idle vault if cash is short; `deployedPrincipalOf(msg.sender)`
-    ///      and `deployedPrincipal` rise by `principal`; transfers `principal` assets to the caller.
+    ///      Effects: pulls from the idle vault if cash is short; `drawnCapitalOf(msg.sender)`
+    ///      and `drawnCapital` rise by `principal`; transfers `principal` assets to the caller.
     /// @param principal Assets to draw. For the invoice module this is the invoice's
     ///        `fundedAmountGross`.
     /// @param expectedMaturity Timestamp by which the module expects the principal back.
     function drawCapital(uint256 principal, uint256 expectedMaturity) external;
 
-    /// @notice Returns `principal` of deployed principal together with `realizedInterest`.
+    /// @notice Returns `principal` of drawn capital together with `realizedInterest`.
     /// @dev Caller must be a registered credit module in status ACTIVE or PAUSED.
     ///
     ///      PoolCore pulls `principal` of `asset()` and `realizedInterest` of `interestToken_` from
     ///      the caller, which must have approved PoolCore. `interestToken_` must equal
     ///      `interestToken()` (`InterestTokenMismatch` otherwise). `principal` must not exceed
-    ///      `deployedPrincipalOf(msg.sender)` (`ExceedsDeployedPrincipal`). Either amount may be 0.
+    ///      `drawnCapitalOf(msg.sender)` (`ExceedsDrawnCapital`). Either amount may be 0.
     ///
     ///      Interest routing (plan section 5):
     ///      - No reward distributor: the interest is split between the tranches by WaterfallMath and
@@ -420,9 +424,9 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     /// @param realizedInterest Interest realized on this repayment, in `interestToken_` units.
     function returnCapital(uint256 principal, address interestToken_, uint256 realizedInterest) external;
 
-    /// @notice Writes off `principalLoss` of the caller's deployed principal.
+    /// @notice Writes off `principalLoss` of the caller's drawn capital.
     /// @dev Caller must be a registered credit module in status ACTIVE or PAUSED. No tokens move.
-    ///      `deployedPrincipalOf(msg.sender)` falls by `principalLoss`. The loss is taken from Junior
+    ///      `drawnCapitalOf(msg.sender)` falls by `principalLoss`. The loss is taken from Junior
     ///      capital down to zero, then from Senior capital, and recorded in `unrecoveredLoss`.
     ///
     ///      PoolCore takes no part in insurance; it only names the insurer (`insurer()`). A credit
@@ -477,7 +481,7 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///        to restore capital.
     ///      - Otherwise PoolCore settles as many of `shares` as `availableLiquidity()` covers, and for
     ///        the Junior tranche as many as keep `juniorCapital * 10_000 >= minJuniorRatioBps *
-    ///        deployedPrincipal`. `sharesSettled < shares` tells the queue the request stays partly
+    ///        drawnCapital`. `sharesSettled < shares` tells the queue the request stays partly
     ///        queued: a matured request larger than the available cash is settled in part and
     ///        keeps its place, as V2.2 does.
     ///      - Settlement calls the vault to burn the shares (the vault keeps `exitFeeBps` of them for
@@ -557,7 +561,7 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     function setCreditModulePaused(address module, bool paused) external;
 
     /// @notice Retires a PENDING or PAUSED credit module for good. Owner or DAO.
-    /// @dev Reverts `ExceedsDeployedPrincipal` while `deployedPrincipalOf(module) != 0`. The module
+    /// @dev Reverts `ExceedsDrawnCapital` while `drawnCapitalOf(module) != 0`. The module
     ///      leaves `getTopology().creditModules`, and PoolCore stops calling and reading it (for
     ///      `trancheAccruedProfits` in particular), so a module that reverts can no longer affect
     ///      a deposit or a preview. A retired module cannot be proposed again; it can still call

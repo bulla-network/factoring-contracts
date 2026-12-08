@@ -23,7 +23,7 @@ A line that rests on a reading the plan does not settle carries the `PROVISIONAL
 | -- | -- |
 | `cash` | `asset.balanceOf(PoolCore)` |
 | `idle` | `IPoolCore.idleAssetsBooked()` |
-| `D`, `D[m]` | `deployedPrincipal()`, `deployedPrincipalOf(m)` |
+| `D`, `D[m]` | `drawnCapital()`, `drawnCapitalOf(m)`: assets credit modules have drawn from PoolCore and not returned or written off |
 | `S`, `J` | `trancheCapital(SENIOR)`, `trancheCapital(JUNIOR)` (`J = 0` in a single-tranche pool) |
 | `C`, `C[id]` | `totalPendingClaims()`, `pendingClaims(id)` |
 | `surplus` | `cash + idle + D - S - J - C` |
@@ -36,7 +36,7 @@ A line that rests on a reading the plan does not settle carries the `PROVISIONAL
 
 - **SOL-1.** `cash + idle + D >= S + J + C`. `[S]`
 - **SOL-2.** No call to any contract of the pool changes `surplus`; only a token transfer made outside a pool call does. In a pool that never received such a transfer, SOL-1 holds with equality. `[T]` PROVISIONAL(G22): the plan writes SOL-1 as an exact equality on `idleVault.convertToAssets`, which fails between harvests, by a wei on idle deposits and after any direct transfer, so it is stated on book values.
-- **SOL-3.** `cash >= C`: settled claims are backed by cash on PoolCore, never by the idle position or by deployed principal. `[S]`
+- **SOL-3.** `cash >= C`: settled claims are backed by cash on PoolCore, never by the idle position or by drawn capital. `[S]`
 - **SOL-4.** A direct transfer of any token to any contract of the pool changes no capital figure (`S`, `J`, `D`, `C`, `idle`), no share price and no preview; it can only raise `availableLiquidity()`. `[T]`
 - **SOL-5.** `D == sum of D[m]` over every registered credit module. `[S]`
 - **SOL-6.** `C == sum of C[id]` over every request id. `[S]`
@@ -115,7 +115,7 @@ A pool is created with or without a reward distributor, for good. The V3.0 spec 
 
 ## 5. Invoice accounting, insurance and collateral custody (`InvoiceFactoringModule`)
 
-- **INV-1.** `module.deployedPrincipal() ==` the sum of `fundedAmountGross` over active invoices `== IPoolCore.deployedPrincipalOf(module)`. `[S]`
+- **INV-1.** `module.drawnCapital() ==` the sum of `fundedAmountGross` over active invoices `== IPoolCore.drawnCapitalOf(module)`. `module.deployedCapital() ==` the sum of `fundedAmountNet` over active invoices, and `drawnCapital() == deployedCapital() + withheldFees() +` the sum of `protocolFee + insurancePremium` over active invoices. `[S]`
 - **INV-2.** `asset.balanceOf(module) >=` the sum over active invoices of `fundedAmountGross - fundedAmountNet - protocolFee - insurancePremium` (the withheld amount) `+` payments received on its invoices and not yet reconciled, with equality in a module that never received a token transfer outside its own calls. The module holds no fee, premium or kickback balance. `[S]`
 - **INV-3.** `accruedProfits()` equals the sum over active invoices of the interest each has accrued, up to the rounding bound fixed in DEV-3249, and the checkpoint never underflows when an invoice is removed. `[S]`
 - **INV-4.** An invoice is funded at most once per approval and leaves the active set exactly once, by exactly one of repayment, unfactoring, impairment by the insurer or write-off. `[T]`
@@ -152,14 +152,14 @@ A pool is created with or without a reward distributor, for good. The V3.0 spec 
 - **ACL-11.** The underwriter is a role of a credit module only. The insurer is named once, on PoolCore, for the whole pool. Neither grants anything on PoolCore, the vaults, the queue or the distributor: the insurer can only impair invoices on a credit module and be paid by the fee escrow. `[A]`
 - **ACL-12.** Every module initializes once; an implementation contract cannot be initialized; `asset`, the vaults, the queue, the distributor, the fee escrow, `interestToken`, `registry` and the immutable bounds never change afterwards. `[S]`
 - **ACL-13.** After every setter: `noticePeriod <= maxNoticePeriod`, entry, exit and idle performance fees `<= maxFeeBps`, both protocol fee shares `<= maxProtocolFeeShareBps`, `minJuniorRatioBps >= minJuniorRatioFloor`. `[S]`
-- **ACL-14.** A credit module's status moves only NONE to PENDING (owner, allowlisted implementation), PENDING to ACTIVE (owner, not before `activatableAt`), between ACTIVE and PAUSED (owner or DAO), and from PENDING or PAUSED to RETIRED (owner or DAO, only while `deployedPrincipalOf(module) == 0`). RETIRED is final. `activatableAt ==` proposal time plus 3 days plus the notice period at proposal. `[T]` PROVISIONAL(G21)
+- **ACL-14.** A credit module's status moves only NONE to PENDING (owner, allowlisted implementation), PENDING to ACTIVE (owner, not before `activatableAt`), between ACTIVE and PAUSED (owner or DAO), and from PENDING or PAUSED to RETIRED (owner or DAO, only while `drawnCapitalOf(module) == 0`). RETIRED is final. `activatableAt ==` proposal time plus 3 days plus the notice period at proposal. `[T]` PROVISIONAL(G21)
 - **ACL-15.** The idle vault is zero or a DAO-allowlisted ERC-4626 vault whose `asset()` is the pool asset. `[S]` PROVISIONAL(G21)
 - **ACL-16.** A module accepts privileged calls only from the modules of its own pool: no contract of pool A can move capital, shares, claims or rewards of pool B. `[A]`
 - **ACL-17.** Every signature a V3 contract verifies goes through `SignatureChecker` against an address named in the message, never a recovered one, at the moment of use; every signature-taking function has a `bytes` form; a nonce is used once; the EIP-712 domain binds the chain id and the clone's own address. `[A]`
 - **ACL-18.** No V3 contract reads `tx.origin`, and none allows or refuses a call because the caller has or lacks code; the only code-length test is the one inside `SignatureChecker` that picks the verification method. `[S]`
 - **ACL-19.** Only an account itself can set its operators and payout sinks; an operator cannot add operators or sinks for its principal. `[A]`
 - **ACL-20.** No state-changing entrypoint of PoolCore, a vault, the queue or the distributor can be re-entered from a token transfer, a reward hook, a permissions check or the idle vault. `[T]`
-- **ACL-21.** PoolCore makes no call to a RETIRED credit module and reads nothing from it, and `deployedPrincipalOf` of a RETIRED module is zero for ever: a retired module cannot affect a deposit, a preview, a settlement or any other call of the pool. `[S]`
+- **ACL-21.** PoolCore makes no call to a RETIRED credit module and reads nothing from it, and `drawnCapitalOf` of a RETIRED module is zero for ever: a retired module cannot affect a deposit, a preview, a settlement or any other call of the pool. `[S]`
 
 ## 7. Later modules
 
@@ -170,7 +170,7 @@ Rules the V3.0 interfaces impose on a credit module or a rate model added later;
 - **V31-3.** Withdrawn: internal to the Tap Credit module. DEV-3264 states it; ACL-17 already binds every signature a V3 contract verifies.
 - **V31-4.** Withdrawn: internal to the adaptive rate model. DEV-3263 states it; V31-5 already bounds what any rate model can do to a pool.
 - **V31-5.** Whatever an `IRateModel` returns, the credit module clamps it to its immutable bounds before use. `[T]` PROVISIONAL(G13)
-- **V31-6.** For every credit module `m` on a pool, `m.deployedPrincipal() == IPoolCore.deployedPrincipalOf(m)`, so SOL-5 holds with any number of modules. `[S]`
+- **V31-6.** For every credit module `m` on a pool, `m.drawnCapital() == IPoolCore.drawnCapitalOf(m)`, so SOL-5 holds with any number of modules. `[S]`
 - **V31-7.** A module whose interest token differs from the pool asset never passes interest as principal or principal as interest: `returnCapital` pulls `principal` in `asset()` and `realizedInterest` in `interestToken()` only. `[T]`
 
 ## 8. V2-equivalence (differential suite, DEV-3251)
@@ -181,7 +181,7 @@ For any sequence of deposits, approvals, fundings, debtor payments, reconciliati
 
 - **EQV-1.** Every share balance and the total supply are equal. `[S]`
 - **EQV-2.** V2.2 `calculateCapitalAccount()` equals `trancheCapital(SENIOR)`. `[S]`
-- **EQV-3.** V2.2 `capitalAtRiskPlusWithheldFees` equals `deployedPrincipal()`. `[S]`
+- **EQV-3.** V2.2 `capitalAtRiskPlusWithheldFees` equals `drawnCapital()`. `[S]`
 - **EQV-4.** V2.2 `calculateAccruedProfits()` equals the module's `accruedProfits()`. `[S]`
 - **EQV-5.** V2.2 `totalAssets()` (liquid assets) equals `availableLiquidity()`. `[S]`
 - **EQV-6.** `previewDeposit`, `previewRedeem`, `convertToShares` and `convertToAssets` return the same value for every amount. `[S]`

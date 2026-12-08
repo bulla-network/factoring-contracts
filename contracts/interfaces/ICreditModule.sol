@@ -29,7 +29,10 @@ interface ICreditModule {
     /// @dev Must be O(1): `previewDeposit` reads it on every deposit.
     function accruedProfits() external view returns (uint256);
 
-    /// @notice Principal this module has drawn and not yet returned or written off, in assets.
-    /// @dev Must equal `IPoolCore.deployedPrincipalOf(address(this))` at all times (invariant INV-1).
-    function deployedPrincipal() external view returns (uint256);
+    /// @notice Assets this module has drawn from PoolCore and not yet returned or written off.
+    /// @dev Must equal `IPoolCore.drawnCapitalOf(address(this))` at all times (invariants INV-1,
+    ///      V31-6). What part of it is with borrowers and what part the module holds back is the
+    ///      module's own business; `IInvoiceFactoringModule` reports it as `deployedCapital` and
+    ///      `withheldFees`.
+    function drawnCapital() external view returns (uint256);
 }
