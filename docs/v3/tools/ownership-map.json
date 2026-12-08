@@ -261,7 +261,7 @@
           "InvoiceFactoringModule"
         ],
         "v3": "impairmentInfo",
-        "note": "Moves unchanged. Also records an invoice written off without the insurer (writeOffInvoice), with a zero purchase price."
+        "note": "Moves unchanged. Also records an invoice impaired without the insurer (writeOffInvoice), with a zero purchase price."
       },
       "impairedInvoices": {
         "to": [
@@ -913,7 +913,7 @@
           "InvoiceFactoringModule"
         ],
         "v3": "InvoiceImpaired",
-        "note": "Moves unchanged. PoolCore also emits LossRealized for the loss the insurer does not cover."
+        "note": "Moves unchanged. Also emitted by writeOffInvoice, with a zero impairmentGrossGain: both entry points leave the invoice IMPAIRED. PoolCore also emits LossRealized for the loss the insurer does not cover."
       },
       "InvoiceKickbackAmountSent": {
         "to": [

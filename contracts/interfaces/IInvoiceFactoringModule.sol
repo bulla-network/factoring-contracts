@@ -25,8 +25,8 @@ import {IInvoiceProviderAdapterV3} from "./IInvoiceProviderAdapterV3.sol";
 ///      `IPoolCore.drawCapital`. The module pays `fundedAmountNet` to the factorer and keeps the
 ///      withheld part. An invoice leaves the active set with exactly one `IPoolCore.returnCapital`
 ///      call whose `drawnClosed` is its `fundedAmountGross`: a paid or unfactored invoice returns
-///      all of it with its realized interest; an impaired or written-off invoice returns what the
-///      loss order below covers, and PoolCore books the rest as the loss.
+///      all of it with its realized interest; an impaired invoice returns what the loss order
+///      below covers, and PoolCore books the rest as the loss.
 ///      Three figures, over the active invoices (invariant INV-1):
 ///      - `drawnCapital()`: the sum of `fundedAmountGross`, what the module took from PoolCore.
 ///        The V2.2 `capitalAtRiskPlusWithheldFees`.
@@ -37,15 +37,26 @@ import {IInvoiceProviderAdapterV3} from "./IInvoiceProviderAdapterV3.sol";
 ///      premiums of the active invoices, which are not withheld: they left for the fee escrow
 ///      at funding and come back out of the debtor's payment.
 ///
+///      Lifecycle (`invoiceStatus`). An invoice is ACTIVE from its funding. An ACTIVE invoice
+///      becomes exactly one of PAID (the debtor paid it in full), UNFACTORED or IMPAIRED, once.
+///      IMPAIRED is not final: the debtor can still pay an impaired invoice, which makes it PAID,
+///      and it can still be unfactored; what comes in then is a recovery. PAID and UNFACTORED
+///      are final. An invoice becomes IMPAIRED through two entry points that differ only in who
+///      calls and whether the insurer pays: `impairInvoice` (the insurer, which pays its payout)
+///      and `writeOffInvoice` (the underwriter or the pool owner, no payout). Both leave the
+///      same state, emit the carried `InvoiceImpaired` event and are followed by the same
+///      recovery order. "Impaired" below covers both.
+///
 ///      Fees and premiums. The module keeps none of them. In the call that books one, it hands
 ///      it to the pool's `IFeeEscrow` (`IPoolCore.feeEscrow()`) with one `credit` call for all
 ///      amounts of that call: it approves the escrow for exactly their sum, and `credit` pulls
 ///      that sum and raises the balances together. It gives the escrow no standing allowance.
 ///      - at funding: the protocol fee to the pool role `Payees.PROTOCOL_FEE`, the insurance
 ///        premium to the pool role `Payees.INSURER`;
-///      - when an invoice is paid, unfactored, impaired or written off: the admin fee and spread
-///        to the pool role `Payees.ADMIN_FEE`;
-///      - on a recovery the insurer shares in: the insurer's share to `Payees.INSURER`.
+///      - when an invoice is paid, unfactored or impaired: the admin fee and spread to the pool
+///        role `Payees.ADMIN_FEE`;
+///      - on a recovery: the insurer's part to `Payees.INSURER`, an admin fee shortfall to
+///        `Payees.ADMIN_FEE`.
 ///      The V2.2 balances (`protocolFeeBalance`, `adminFeeBalance`, `insuranceBalance`) and their
 ///      withdrawal functions do not exist here; payees claim from the escrow. The three roles are
 ///      pool-wide and PoolCore names their payees (`IPoolCore.payeeOf`: the registry's protocol
@@ -104,19 +115,22 @@ import {IInvoiceProviderAdapterV3} from "./IInvoiceProviderAdapterV3.sol";
 ///
 ///      Admin fee shortfall. The admin fee is a fee on capital under management: it is owed whether
 ///      or not the invoice is repaid. When the withheld amount and the insurer's payout do not
-///      cover the admin fee accrued at an impairment or a write-off, the missing part is recorded
-///      as `adminFeeShortfall(invoiceId)` and is paid first out of any money received on that
-///      invoice afterwards. The admin fee of an invoice stops accruing when it is impaired or
-///      written off. Spread that is not covered is forgone, as V2.2: it is a share of interest the
-///      invoice did not earn.
+///      cover the admin fee accrued at an impairment, the missing part is recorded as
+///      `adminFeeShortfall(invoiceId)` and is paid out of money received on that invoice
+///      afterwards. The admin fee of an invoice stops accruing when it is impaired. Spread that
+///      is not covered is forgone, as V2.2: it is a share of interest the invoice did not earn.
 ///
-///      Recovery order for money received on an impaired or written-off invoice (a debtor payment
-///      or `payRecovery`): (1) the invoice's admin fee shortfall, credited to the pool role
-///      `Payees.ADMIN_FEE`; (2) for a debtor payment on an invoice the insurer paid for, the V2.2
-///      split (the insurer is repaid its purchase price first, the excess is split by
-///      `recoveryProfitRatioBps`), with the investors' share paid into `IPoolCore.recoverLoss`;
-///      in every other case all that is left is paid into `recoverLoss`, which restores Senior,
-///      then Junior.
+///      Recovery order for money received on an IMPAIRED invoice:
+///      (1) the insurer is repaid the purchase price it paid at the impairment, credited to the
+///          pool role `Payees.INSURER`. Nothing on an invoice impaired without the insurer;
+///      (2) the invoice's admin fee shortfall, credited to the pool role `Payees.ADMIN_FEE`;
+///      (3) what is left is split between the insurer and the investors by
+///          `recoveryProfitRatioBps`, as V2.2 splits the excess, or goes to the investors in
+///          full on an invoice impaired without the insurer. The investors' part is paid into
+///          `IPoolCore.recoverLoss`, which restores Senior's loss first, then Junior's.
+///      The money is the debtor's payment of the invoice, reconciled as V2.2 reconciles it, or
+///      the payment of an unfactoring. There is no other way in: the module has no function
+///      that takes a third party's payment against an impaired invoice.
 ///
 ///      Callback. `reconcileSingleInvoice` is the BullaClaim paid callback, and a reverting callback
 ///      reverts the debtor's payment. In V3 it transfers tokens only to PoolCore and to the fee
@@ -124,14 +138,22 @@ import {IInvoiceProviderAdapterV3} from "./IInvoiceProviderAdapterV3.sol";
 ///      when nothing is due (V2.2 reverts `InvoiceNotPaid`).
 ///
 ///      Collateral (plan section 3B). A collateralized invoice is funded only when the adapter
-///      reports `collateral.isEscrowed` and `isBinding`. The module holds a seized collateral
-///      NFT and does not sell it. The NFT leaves the module in two ways only: back to the original
-///      creditor in `unfactorInvoice`, or to a collateral manager the Bulla DAO has allowlisted
-///      (`transferSeizedCollateral`). A collateral manager is a separate contract: an auction
-///      house, or a contract through which the pool owner sells to a named buyer in one
-///      transaction. It takes the buyer's payment and pays it to this module with `payRecovery`.
-///      Its interface is defined with that contract, not here. The module therefore never pulls
-///      a sale price from anyone.
+///      reports `collateral.isEscrowed` and `isBinding`. The NFT is rarely security in the
+///      lending sense: it is usually the title the invoice was created to transfer, and it goes
+///      to the debtor when the debtor pays. While the provider holds it in escrow, the provider
+///      does that. Once a default has released it to the module (`CollateralSeized`), the module
+///      holds it, does not sell it, and lets it go in three ways only:
+///      - to the debtor, once the invoice is PAID (`releaseCollateralToDebtor`, callable by
+///        anyone);
+///      - back to the original creditor, in `unfactorInvoice`;
+///      - to a collateral manager the registry allows, while the invoice is IMPAIRED
+///        (`transferSeizedCollateral`, pool owner).
+///      A collateral manager is a separate contract: an auction house, or a contract through
+///      which the pool owner sells to a named buyer in one transaction. What a default does to
+///      the invoice on the provider, whether the debtor can still pay once the NFT has been
+///      handed over, and how sale proceeds reach the pool depend on the invoice protocol. They
+///      are not defined here; DEV-3278 defines them with the collateral manager. The module
+///      never pulls a sale price from anyone.
 ///
 ///      Errors. PROVISIONAL(G25): the carried members keep their V2.2 errors, unparameterized, so
 ///      the carried tests keep matching; plan section 11.4 asks for parameters everywhere, and
@@ -144,9 +166,6 @@ interface IInvoiceFactoringModule is ICreditModule, IV3Errors {
     /// @notice The invoice is not past its impairment date (due date plus the claim's grace period).
     error WriteOffTooEarly(uint256 invoiceId, uint256 impairmentDate, uint256 nowTs);
 
-    /// @notice A recovery can be paid only against an invoice that was impaired or written off.
-    error InvoiceNotWrittenOff(uint256 invoiceId);
-
     /// @notice The invoice has collateral that the provider does not hold in escrow.
     error CollateralNotEscrowed(uint256 invoiceId);
 
@@ -157,27 +176,25 @@ interface IInvoiceFactoringModule is ICreditModule, IV3Errors {
     error NoSeizedCollateral(uint256 invoiceId);
 
     // ------------------------------------------------------------------
+    // Types
+    // ------------------------------------------------------------------
+
+    /// @notice Where an invoice is in its life. See "Lifecycle" above.
+    /// @dev NONE -> ACTIVE (funded) -> PAID | UNFACTORED | IMPAIRED, and IMPAIRED -> PAID |
+    ///      UNFACTORED. PAID and UNFACTORED are final.
+    enum InvoiceStatus {
+        NONE,
+        ACTIVE,
+        IMPAIRED,
+        PAID,
+        UNFACTORED
+    }
+
+    // ------------------------------------------------------------------
     // Events
     // ------------------------------------------------------------------
 
-    /// @notice An invoice was written off without the insurer.
-    /// @param outstandingBalance Unpaid invoice balance at the write-off.
-    /// @param feesCharged Accrued admin fee and spread charged against the withheld amount and
-    ///        credited to the fee escrow.
-    /// @param principalLoss The invoice's `fundedAmountGross` minus the principal returned: the
-    ///        loss PoolCore books in the same `returnCapital` call.
-    event InvoiceWrittenOff(
-        uint256 indexed invoiceId,
-        uint256 outstandingBalance,
-        uint256 feesCharged,
-        uint256 principalLoss,
-        address indexed caller
-    );
-
-    /// @notice `payer` paid `amount` against a written-off or impaired invoice.
-    event RecoveryPaid(uint256 indexed invoiceId, address indexed payer, uint256 amount);
-
-    /// @notice An impairment or a write-off left `amount` of accrued admin fee unpaid.
+    /// @notice An impairment left `amount` of accrued admin fee unpaid.
     event AdminFeeShortfallRecorded(uint256 indexed invoiceId, uint256 amount);
 
     /// @notice `amount` of an invoice's admin fee shortfall was paid out of money received on it
@@ -198,6 +215,16 @@ interface IInvoiceFactoringModule is ICreditModule, IV3Errors {
 
     /// @notice Seized collateral was handed to an allowlisted collateral manager.
     event SeizedCollateralTransferred(uint256 indexed invoiceId, address indexed collateralManager);
+
+    /// @notice The collateral the module held for a paid invoice was handed to the debtor.
+    event CollateralReleasedToDebtor(uint256 indexed invoiceId, address indexed debtor);
+
+    // ------------------------------------------------------------------
+    // Lifecycle view
+    // ------------------------------------------------------------------
+
+    /// @notice Status of an invoice; NONE for an invoice the module never funded.
+    function invoiceStatus(uint256 invoiceId) external view returns (InvoiceStatus);
 
     // ------------------------------------------------------------------
     // Capital views
@@ -225,10 +252,10 @@ interface IInvoiceFactoringModule is ICreditModule, IV3Errors {
     function withdrawKickbacks(address account) external returns (uint256 amount);
 
     // ------------------------------------------------------------------
-    // Write-off without the insurer
+    // Impairment without the insurer
     // ------------------------------------------------------------------
 
-    /// @notice Writes off an active invoice with no insurer payout.
+    /// @notice Impairs an ACTIVE invoice with no insurer payout.
     /// @dev Callable only by the underwriter or the pool owner
     ///      (`Unauthorized(caller, InvoiceRoles.UNDERWRITER_OR_OWNER)`), and only once
     ///      `block.timestamp` is past the invoice's impairment date (`WriteOffTooEarly`). It is not
@@ -244,21 +271,14 @@ interface IInvoiceFactoringModule is ICreditModule, IV3Errors {
     ///      remainder as the loss.
     ///      Reverts with the V2.2 errors for an invoice that is not active or already impaired.
     ///
-    ///      A write-off does not release the insurer: it, or anyone, can still pay against the
-    ///      invoice with `payRecovery`.
+    ///      The invoice becomes IMPAIRED, exactly as after `impairInvoice`, and the call emits
+    ///      the carried `InvoiceImpaired` event with a zero `impairmentGrossGain`. The debt stays
+    ///      owed: what the debtor pays later is a recovery.
     function writeOffInvoice(uint256 invoiceId) external;
 
-    /// @notice Pays `amount` of the pool asset against an impaired or written-off invoice.
-    /// @dev Callable by anyone; pulls `amount` from the caller, pays the invoice's admin fee
-    ///      shortfall first and the rest into `IPoolCore.recoverLoss`. This is the way in for money
-    ///      that is not a debtor payment on the claim: an insurer's late payout, a guarantor,
-    ///      proceeds of an off-chain workout. It does not touch the claim on the invoice provider,
-    ///      so the debt stays owed. Reverts `InvoiceNotWrittenOff` otherwise, and `ZeroAmount`.
-    function payRecovery(uint256 invoiceId, uint256 amount) external;
-
-    /// @notice Accrued admin fee of an impaired or written-off invoice that is still unpaid.
-    /// @dev Zero for an invoice that was never impaired or written off. Set once, at the
-    ///      impairment or the write-off; falls only as money received on the invoice pays it.
+    /// @notice Accrued admin fee of an impaired invoice that is still unpaid.
+    /// @dev Zero for an invoice that was never impaired. Set once, at the impairment; falls
+    ///      only as money received on the invoice pays it.
     function adminFeeShortfall(uint256 invoiceId) external view returns (uint256);
 
     // ------------------------------------------------------------------
@@ -271,10 +291,19 @@ interface IInvoiceFactoringModule is ICreditModule, IV3Errors {
     /// @notice Hands the seized collateral of `invoiceId` to a collateral manager. Pool owner only.
     /// @dev `collateralManager` must be allowed by the pool's registry
     ///      (`IProtocolRegistry.isCollateralManagerAllowed`), else the call reverts
-    ///      `IPoolCore.NotAllowlisted`. Transfers the NFT and nothing else: the
-    ///      module takes no payment in this call. The collateral manager sells the NFT under its
-    ///      own rules and pays the proceeds back with `payRecovery`.
+    ///      `IPoolCore.NotAllowlisted`. The invoice must be IMPAIRED (carried error
+    ///      `InvoiceNotImpaired`): the collateral of a paid invoice belongs to the debtor.
+    ///      Transfers the NFT and nothing else: the module takes no payment in this call. What
+    ///      the collateral manager does with it, and how proceeds come back, is defined with
+    ///      that contract (DEV-3278).
     function transferSeizedCollateral(uint256 invoiceId, address collateralManager) external;
+
+    /// @notice Hands the collateral the module holds for a PAID invoice to the invoice's debtor.
+    /// @dev Callable by anyone: the destination is the debtor, never the caller. Reverts with
+    ///      the carried `InvoiceNotPaid` unless the invoice is PAID, and `NoSeizedCollateral`
+    ///      when the module holds none. It is a separate call, not part of the payment
+    ///      callback, so an NFT that cannot be transferred cannot block the debtor's payment.
+    function releaseCollateralToDebtor(uint256 invoiceId) external;
 }
 
 /// @notice Role ids the invoice module names in `IV3Errors.Unauthorized`.
