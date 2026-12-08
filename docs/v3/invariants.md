@@ -88,7 +88,7 @@ A line that rests on a reading the plan does not settle carries the `PROVISIONAL
 - **NTC-13.** `settleRequest` burns every share it settles, lowers tranche capital by their realized value rounded down, credits the exit fee (rounded up) out of that value to the fee escrow, and raises `C[id]` by the rest: capital lowered `==` claim raised `+` fee credited. `[T]`
 - **NTC-14.** A matured request is never left unsettled, while liquidity is available, because another request is unmatured, blocked by compliance, cancelled, held back by the subordination minimum or part of a tranche with zero capital. `[T]`
 - **NTC-15.** Among matured requests of one tranche, an earlier day bucket settles before a later one and, within a bucket, an earlier request before a later one; a partly settled request keeps its place; matured Senior requests settle before matured Junior requests. `[T]`
-- **NTC-16.** For `T < block.timestamp + noticePeriod`, a new request never raises `pendingSharesMaturingBy(t, T)`. `[T]`
+- **NTC-16.** For `T < noticeHorizon()`, a new request never raises `pendingSharesMaturingBy(t, T)`. `[T]`
 - **NTC-17.** `processRedemptions`, `rebalanceIdle`, `harvestIdleYield` and `reconcileSingleInvoice` return zero and change no state when there is nothing to do; they do not revert. `[T]`
 - **NTC-18.** A request whose owner fails `redeemPermissions` at settlement is cancelled: its shares are unlocked, nothing is burned, no claim is created. `[T]`
 - **NTC-19.** A non-zero idempotency key maps to at most one request per owner, for ever. `[S]` PROVISIONAL(G24)
@@ -96,6 +96,8 @@ A line that rests on a reading the plan does not settle carries the `PROVISIONAL
 - **NTC-21.** A failure while settling redemptions at the end of `recordDeposit`, `returnCapital` or `recoverLoss` does not revert the deposit, repayment or recovery. `[T]`
 - **NTC-22.** `requestRedeem`, `cancelRedeemRequest` and `releaseLocked` change no share balance and make no reward hook call. `[T]`
 - **NTC-23.** Unlocked shares stay transferable during a notice period, subject only to ACL-1. `[T]`
+- **NTC-24.** For every `T` from now to before `noticeHorizon()`, `projectedDrawCapacity(T)` is lowered only by a draw and by a loss (a credit loss, an idle-vault loss, and the closing of the pool that a loss causes). No redemption request, cancellation, settlement, claim, deposit, share transfer, proposal or application of a parameter change lowers it by more than the rounding of one share conversion. A paused credit module cannot draw, whatever the figure. `[T]`
+- **NTC-25.** `noticeHorizon()` never decreases, except when the owner lowers the notice period of a closed pool. No request submitted in or after a block matures before the `noticeHorizon()` of that block. `[T]`
 
 ## 4. Reward boundary (`PoolCore`, `TrancheVault`)
 

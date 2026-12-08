@@ -176,6 +176,16 @@ interface IRedemptionQueueV3 is IV3Errors {
     /// @notice Notice period applied to new requests, in seconds.
     function noticePeriod() external view returns (uint64);
 
+    /// @notice The notice horizon: no request submitted in this block or later can mature before
+    ///         this timestamp. Capital that has not asked to leave stays in the pool at least
+    ///         until then.
+    /// @dev `block.timestamp + noticePeriod()`. While a change of the notice period is pending,
+    ///      the smaller of that and `max(applicableAt, block.timestamp) + newNoticePeriod`, the
+    ///      earliest maturity a request could have under the pending value. A pending change
+    ///      is applicable only after the horizon as it stood at the proposal, so proposing or
+    ///      applying one never moves the horizon backwards (invariant NTC-25).
+    function noticeHorizon() external view returns (uint64);
+
     /// @notice A change of the notice period that is waiting for its delay. `applicableAt == 0`
     ///         when there is none.
     function pendingNoticePeriod() external view returns (uint64 newNoticePeriod, uint64 applicableAt);

@@ -380,10 +380,35 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     /// @notice Lower bound on tranche capital that will still be in the pool at `targetTimestamp`:
     ///         total tranche capital minus the current value of every redemption request maturing on
     ///         or before `targetTimestamp` (plan section 4.3).
-    /// @dev A request submitted after this call cannot mature before `now + noticePeriod`, so for
-    ///      `targetTimestamp <= now + noticePeriod` the figure can only be raised by later calls
-    ///      (cancellations), never lowered by new requests. Losses can still lower it.
+    /// @dev A request submitted from now on cannot mature before the queue's `noticeHorizon()`,
+    ///      so for `targetTimestamp < noticeHorizon()` the figure can only be raised by later calls
+    ///      (cancellations), never lowered by new requests. The comparison is strict: a request
+    ///      made now may mature exactly at the horizon. Losses can still lower it.
     function projectedAvailableCapital(uint64 targetTimestamp) external view returns (uint256);
+
+    /// @notice Lower bound on what the credit modules together can still draw and have
+    ///         outstanding at `targetTimestamp`, in assets. It is the smaller of two figures,
+    ///         floored at zero:
+    ///         - capital: `projectedAvailableCapital(targetTimestamp) - drawnCapital()`;
+    ///         - Junior cover: `juniorCapitalAt * 10_000 / minJuniorRatioAt - drawnCapital()`,
+    ///           where `juniorCapitalAt` is Junior capital minus the current value of every
+    ///           Junior redemption request maturing on or before `targetTimestamp`, and
+    ///           `minJuniorRatioAt` is `minJuniorRatioBps`, or the pending raise when it is
+    ///           applicable on or before `targetTimestamp`. No limit when `minJuniorRatioAt` is 0.
+    ///         Zero in a closed pool.
+    /// @dev What a borrower can rely on (invariant NTC-24): for a `targetTimestamp` before the
+    ///      queue's `noticeHorizon()`, nothing lowers this figure except a draw and a loss. An
+    ///      investor who wants out, a transfer of shares, a switch of tranche and every change
+    ///      the owner can make take effect at the horizon or later. A borrower who reads the
+    ///      figure today for a date inside the horizon knows what the pool can still lend it by
+    ///      then, short of a loss.
+    ///
+    ///      Two limits. It is a figure about capital, not about cash: it says the capital stays
+    ///      in the pool, not that the idle vault will let PoolCore withdraw it on that day
+    ///      (`availableLiquidity`). And a draw is still subject to the liquidity check of
+    ///      `drawCapital`, which reserves for the requests maturing by the draw's own maturity:
+    ///      the figure is firm for a draw that is due back before the horizon.
+    function projectedDrawCapacity(uint64 targetTimestamp) external view returns (uint256);
 
     /// @notice Minimum Junior first-loss cover, in bps of drawn capital. See `drawCapital`.
     ///         The owner lowers it at once and raises it only after a delay
