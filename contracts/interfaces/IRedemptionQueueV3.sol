@@ -150,7 +150,7 @@ interface IRedemptionQueueV3 is IV3Errors {
     /// @param maxAssetsAvailable Liquidity PoolCore can commit to this pass.
     /// @param maxRequests Most requests to visit.
     /// @return assetsSettled Assets moved into pull claims.
-    /// @return sharesBurned Shares taken out of requests, including exit-fee shares.
+    /// @return sharesBurned Shares taken out of requests and burned.
     function settleMatured(uint256 maxAssetsAvailable, uint256 maxRequests)
         external
         returns (uint256 assetsSettled, uint256 sharesBurned);

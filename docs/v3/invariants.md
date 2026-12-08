@@ -48,9 +48,9 @@ A line that rests on a reading the plan does not settle carries the `PROVISIONAL
 - **SOL-12.** Deposits, requests, cancellations, settlements, claims and share transfers never lower `price(t)` of either tranche; only a loss does. `[T]`
 - **SOL-13.** Every conversion rounds against the caller: shares minted on deposit and assets paid at settlement round down; `previewMint` and `previewWithdraw` round up. `[T]`
 - **SOL-14.** `availableLiquidity() <= cash - C + idleVault.maxWithdraw(PoolCore)`, and a successful draw, settlement or claim never needs more than that. `[S]`
-- **SOL-15.** PoolCore holds no token on behalf of fees or rewards: invoice fees, premiums and kickbacks go from the credit module to the fee escrow, the idle performance fee goes to the fee escrow or is paid in shares, tranche fees are shares, and reward tokens go to the distributor in the call that realizes them. `[S]`
+- **SOL-15.** PoolCore holds no token on behalf of fees or rewards: invoice fees, premiums and kickbacks go from the credit module to the fee escrow, tranche entry and exit fees and the idle performance fee go from PoolCore to the fee escrow in the call that charges them, and reward tokens go to the distributor in the call that realizes them. `[S]`
 - **SOL-16.** Between calls PoolCore has granted no allowance on any token to any address. Inside a call it approves only the idle vault, for the exact amount it parks, and the fee escrow, for the exact amount it credits, and each allowance is zero again when the call returns. PoolCore calls `transferFrom` only with `from == msg.sender`, and only for a registered credit module in `returnCapital` and `recoverLoss`. `[S]`
-- **SOL-17.** Every tranche entry fee, exit fee and idle performance fee is split in two parts that add up to the fee: the protocol fee recipient receives `protocolTrancheFeeShareBps` of a tranche fee and `protocolPerformanceFeeShareBps` of a performance fee, rounded down, and the admin fee recipient the rest. `[T]`
+- **SOL-17.** Every tranche entry fee, exit fee and idle performance fee is paid in the pool asset, to the fee escrow, in the call that charges it, in two parts that add up to the fee: `protocolTrancheFeeShareBps` of a tranche fee and `protocolPerformanceFeeShareBps` of a performance fee, rounded down, to the pool role `Payees.PROTOCOL_FEE`, and the rest to `Payees.ADMIN_FEE`. No share is ever minted, or kept from a burn, for a fee. `[T]`
 
 ## 2. Waterfall conservation (`WaterfallMath`, `PoolCore`)
 
@@ -85,7 +85,7 @@ A line that rests on a reading the plan does not settle carries the `PROVISIONAL
 - **NTC-10.** When the caller of `claimRedeem` is not the request's controller, `receiver` is the controller or one of the controller's payout sinks; when the caller of `requestRedeem` is not `owner`, `controller == owner`. `[A]`
 - **NTC-11.** A request id is non-zero, unique across both tranches and never reused; a request's `owner`, `controller`, `tranche`, `submittedAt` and `matureAt` never change. `[S]`
 - **NTC-12.** For every request, shares requested `== pendingShares + settledShares +` shares cancelled; `pendingShares` never rises. `[S]`
-- **NTC-13.** `settleRequest` for `sharesSettled` shares lowers the vault's supply by `sharesBurned`, issues `feeShares` with `sharesBurned + feeShares == sharesSettled`, and lowers tranche capital and raises `C[id]` by the same `assets`, the realized value of `sharesBurned` rounded down. `[T]`
+- **NTC-13.** `settleRequest` burns every share it settles, lowers tranche capital by their realized value rounded down, credits the exit fee (rounded up) out of that value to the fee escrow, and raises `C[id]` by the rest: capital lowered `==` claim raised `+` fee credited. `[T]`
 - **NTC-14.** A matured request is never left unsettled, while liquidity is available, because another request is unmatured, blocked by compliance, cancelled, held back by the subordination minimum or part of a wiped-out tranche. `[T]`
 - **NTC-15.** Among matured requests of one tranche, an earlier day bucket settles before a later one and, within a bucket, an earlier request before a later one; a partly settled request keeps its place; matured Senior requests settle before matured Junior requests. `[T]` PROVISIONAL(G16)
 - **NTC-16.** For `T < block.timestamp + noticePeriod`, a new request never raises `pendingSharesMaturingBy(t, T)`. `[T]`
@@ -104,7 +104,7 @@ A pool is created with or without a reward distributor, for good. The V3.0 spec 
 - **RWD-1.** Withdrawn: internal to the reward distributor, which the V3.0 spec does not define. DEV-3254 states it when the distributor is built.
 - **RWD-2.** Withdrawn: internal to the reward distributor, which the V3.0 spec does not define. DEV-3254 states it when the distributor is built.
 - **RWD-3.** Withdrawn: internal to the reward distributor, which the V3.0 spec does not define. DEV-3254 states it when the distributor is built. The vault's side of it is NTC-22: locking and unlocking shares moves no balance and makes no hook call.
-- **RWD-4.** The vault calls `onShareBalanceChanged(from, to, amount)` before every share balance change (mint, burn, transfer, settlement burn, fee-share issue), while the balances and the total supply still have their old values, and makes no hook call when no balance changes. `[T]`
+- **RWD-4.** The vault calls `onShareBalanceChanged(from, to, amount)` before every share balance change (mint, burn, transfer, settlement burn), while the balances and the total supply still have their old values, and makes no hook call when no balance changes. `[T]`
 - **RWD-5.** Withdrawn: internal to the reward distributor, which the V3.0 spec does not define. DEV-3254 states it when the distributor is built.
 - **RWD-6.** Withdrawn: internal to the reward distributor, which the V3.0 spec does not define. DEV-3254 states it when the distributor is built.
 - **RWD-7.** `notifyReward` is callable only by PoolCore, `seniorAmount + juniorAmount` equals the tokens PoolCore transferred to the distributor in the same call, and `juniorAmount == 0` in a single-tranche pool. PoolCore pushes the tokens and never grants the distributor an allowance. `[A]`
@@ -139,13 +139,13 @@ A pool is created with or without a reward distributor, for good. The V3.0 spec 
 
 ## 6. Access control and compliance
 
-- **ACL-1.** A share transfer requires `depositPermissions.isAllowed` for both `from` and `to`; a mint requires it for the receiver; a settlement burn requires it for neither. Fee shares issued to `adminFeeRecipient` and `protocolFeeRecipient` are exempt. `[A]`
+- **ACL-1.** A share transfer requires `depositPermissions.isAllowed` for both `from` and `to`; a mint requires it for the receiver; a settlement burn requires it for neither. `[A]`
 - **ACL-2.** `deposit` requires `depositPermissions.isAllowed` for the caller and the receiver. `[A]`
 - **ACL-3.** `redeemPermissions.isAllowed` is required of the caller and the owner at request, of the owner at settlement, and of the controller and the receiver at claim. `[A]`
 - **ACL-4.** `IPoolCore.recordDeposit` is callable only by the pool's vaults. `[A]`
 - **ACL-5.** `IPoolCore.settleRequest` and `payClaim` are callable only by the pool's queue. `[A]`
 - **ACL-6.** `drawCapital` is callable only by an ACTIVE credit module; `returnCapital` and `recoverLoss` by an ACTIVE, PAUSED or RETIRED one. Pausing or retiring a module stops its draws and nothing else. `[A]`
-- **ACL-7.** `ITrancheVault.burnForSettlement`, `releaseLocked` and `mintFeeShares` are callable only by PoolCore. `[A]`
+- **ACL-7.** `ITrancheVault.burnForSettlement` and `releaseLocked` are callable only by PoolCore. `[A]`
 - **ACL-8.** The queue's `requestRedeem`, `cancelRedeemRequest` and `claim` are callable only by the pool's vaults, each only for requests of its own tranche; `settleMatured` only by PoolCore. `[A]`
 - **ACL-9.** `IRewardDistributor.notifyReward` is callable only by PoolCore, and `onShareBalanceChanged` only by the pool's vaults. `[A]`
 - **ACL-10.** Every setter is callable only by the role its NatSpec names (pool owner, or Bulla DAO), and both roles are read from PoolCore. `[A]` PROVISIONAL(G20)

@@ -9,8 +9,8 @@ import {IV3Errors} from "./IV3Errors.sol";
 ///         kickbacks. One per pool, a clone wired by the factory to that pool's PoolCore.
 ///         Invariants: docs/v3/invariants.md, group ESC.
 /// @dev Why it exists. A contract that earns one of these amounts (a credit module, or PoolCore
-///      for the idle performance fee) hands it to the escrow in the call that books it and keeps
-///      no balance of its own. Two things follow:
+///      for the tranche entry and exit fees and the idle performance fee) hands it to the escrow
+///      in the call that books it and keeps no balance of its own. Two things follow:
 ///      - no contract of the pool transfers to a recipient it does not control. In particular not
 ///        inside the debtor's payment callback, where a recipient that cannot receive the token
 ///        would block the payment;
@@ -140,11 +140,11 @@ interface IPayeeSource {
 
 /// @notice Role ids the V3.0 contracts credit. A later module may define its own.
 library Payees {
-    /// @dev Pool role. Bulla protocol fee and the protocol's share of the idle performance fee.
-    ///      Payee: `IPoolCore.protocolFeeRecipient()`.
+    /// @dev Pool role. Bulla protocol fee on invoices and the protocol's share of the tranche entry
+    ///      and exit fees and of the idle performance fee. Payee: `IPoolCore.protocolFeeRecipient()`.
     bytes32 internal constant PROTOCOL_FEE = "PROTOCOL_FEE";
-    /// @dev Pool role. Admin fee, spread gains and the admin's part of the idle performance fee. Payee:
-    ///      `IPoolCore.adminFeeRecipient()`.
+    /// @dev Pool role. Admin fee, spread gains and the admin's part of the tranche entry and exit
+    ///      fees and of the idle performance fee. Payee: `IPoolCore.adminFeeRecipient()`.
     bytes32 internal constant ADMIN_FEE = "ADMIN_FEE";
     /// @dev Pool role. Insurance premiums and the insurer's share of recoveries, from every credit
     ///      module that offers insurance. Payee: `IPoolCore.insurer()`.
