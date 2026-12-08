@@ -56,7 +56,7 @@ A line that rests on a reading the plan does not settle carries the `PROVISIONAL
 - **WTF-1.** For every `returnCapital`, `seniorInterest + juniorInterest == realizedInterest`, to the wei. `[T]`
 - **WTF-2.** For every `realizeLoss`, `juniorLoss + seniorLoss == principalLoss`, to the wei. `[T]`
 - **WTF-3.** `seniorLoss > 0` only if `J == 0` after the call: Senior takes no principal loss while Junior capital remains. `[T]`
-- **WTF-4.** For every `recoverLoss`, `seniorRestored + juniorRestored + surplus == recoveredAssets`; `juniorRestored > 0` only if `unrecoveredLoss(SENIOR) == 0` after the call; `surplus > 0` only if both are zero after the call. `[T]` PROVISIONAL(G6)
+- **WTF-4.** For every `recoverLoss`, `seniorRestored + juniorRestored + surplus == recoveredAssets`; `juniorRestored > 0` only if `unrecoveredLoss(SENIOR) == 0` after the call; `surplus > 0` only if both are zero after the call. The surplus is realized interest: it goes to the reward distributor when the pool has one whose interest token is the pool asset, and into tranche capital otherwise. `[T]`
 - **WTF-5.** `unrecoveredLoss(t)` rises only in `realizeLoss`, by the loss allocated to `t`, and falls only in `recoverLoss`, by the amount restored to `t`; a loss in the idle vault is not recorded in it. `[T]` PROVISIONAL(G7)
 - **WTF-6.** After every successful `drawCapital`, `J * 10_000 >= minJuniorRatioBps * D`. `[T]` PROVISIONAL(G4)
 - **WTF-7.** After every settlement of a Junior request, `J * 10_000 >= minJuniorRatioBps * D`; when the inequality already fails, no Junior share settles. `[T]` PROVISIONAL(G4)

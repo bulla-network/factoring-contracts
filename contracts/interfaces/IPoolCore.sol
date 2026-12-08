@@ -397,9 +397,11 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     /// @notice Pays recovery proceeds on previously written-off principal into the pool.
     /// @dev Caller must be a registered credit module in status ACTIVE or PAUSED. PoolCore pulls
     ///      `recoveredAssets` of `asset()` from the caller. The proceeds restore Senior
-    ///      `unrecoveredLoss` first, then Junior. PROVISIONAL(G6): proceeds beyond both recorded
-    ///      losses are treated as realized interest paid in `asset()` and split by the waterfall into
-    ///      tranche capital, whether or not the pool has a reward distributor.
+    ///      `unrecoveredLoss` first, then Junior. Proceeds beyond both recorded losses are realized
+    ///      interest paid in `asset()`: they are split by the waterfall and routed as `returnCapital`
+    ///      routes interest. In a pool with a reward distributor whose `interestToken()` is `asset()`
+    ///      they are transferred to it with `notifyReward`; in every other pool they are added to
+    ///      tranche capital.
     ///
     ///      Ends by settling matured redemption requests, as `processRedemptions` does.
     /// @param recoveredAssets Recovery proceeds, in assets.
