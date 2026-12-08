@@ -214,6 +214,7 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     event IdlePerformanceFeeBpsChanged(uint16 oldBps, uint16 newBps);
     event AdminFeeRecipientChanged(address indexed oldRecipient, address indexed newRecipient);
     event ProtocolFeeRecipientChanged(address indexed oldRecipient, address indexed newRecipient);
+    event InsurerChanged(address indexed oldInsurer, address indexed newInsurer);
     event BullaDaoChanged(address indexed oldBullaDao, address indexed newBullaDao);
 
     // ------------------------------------------------------------------
@@ -255,9 +256,19 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///         DAO-editable; a new recipient also receives what the previous one had not claimed.
     function protocolFeeRecipient() external view returns (address);
 
+    /// @notice The pool's insurer, or zero when the pool has no insurance. Payee of the pool role
+    ///         `Payees.INSURER` in the fee escrow, and the only address a credit module lets impair.
+    /// @dev PoolCore stores who the insurer is and nothing else about insurance. Whether a credit
+    ///      module charges a premium, at what rate, what the insurer pays on an impairment and how
+    ///      it shares in recoveries are settings of that module; a module that offers no insurance
+    ///      has none of them and never reads this. Owner-editable; a new insurer also receives what
+    ///      the previous one had not claimed. While it is zero, a balance of `Payees.INSURER` stays
+    ///      in the escrow.
+    function insurer() external view returns (address);
+
     /// @notice The pool's fee escrow. Immutable. For it, PoolCore answers `payeeOf` with
     ///         `protocolFeeRecipient()` for `Payees.PROTOCOL_FEE`, `adminFeeRecipient()` for
-    ///         `Payees.ADMIN_FEE`, and zero for every other role.
+    ///         `Payees.ADMIN_FEE`, `insurer()` for `Payees.INSURER`, and zero for every other role.
     function feeEscrow() external view returns (address);
 
     /// @notice Contract holding the DAO allowlists that `proposeCreditModule` and `setIdleVault`
@@ -388,9 +399,10 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///      `deployedPrincipalOf(msg.sender)` falls by `principalLoss`. The loss is taken from Junior
     ///      capital down to zero, then from Senior capital, and recorded in `unrecoveredLoss`.
     ///
-    ///      PoolCore knows nothing of insurance. A credit module with an insurer applies the
-    ///      insurer's payout first and passes only the uncovered loss here; who may trigger that,
-    ///      and when, is the module's rule (`IInvoiceFactoringModule`).
+    ///      PoolCore takes no part in insurance; it only names the insurer (`insurer()`). A credit
+    ///      module that offers insurance applies the insurer's payout first and passes only the
+    ///      uncovered loss here; who may trigger that, and when, is the module's rule
+    ///      (`IInvoiceFactoringModule`).
     /// @param principalLoss Principal written off, in assets.
     function realizeLoss(uint256 principalLoss) external;
 
@@ -534,6 +546,9 @@ interface IPoolCore is IV3Errors, IPayeeSource {
 
     /// @notice Sets the protocol fee recipient. DAO only. Non-zero.
     function setProtocolFeeRecipient(address newRecipient) external;
+
+    /// @notice Sets the pool's insurer. Owner only, as V2.2. Zero means the pool has no insurance.
+    function setInsurer(address newInsurer) external;
 
     /// @notice Hands the DAO role to a new address. DAO only. Non-zero.
     function setBullaDao(address newBullaDao) external;

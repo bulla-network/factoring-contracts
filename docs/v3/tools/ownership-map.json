@@ -223,10 +223,10 @@
       },
       "insurer": {
         "to": [
-          "InvoiceFactoringModule"
+          "PoolCore"
         ],
-        "v3": "insurer",
-        "note": "Moves unchanged. Optional: a zero insurer with a zero premium means the pool has no insurance and the Junior tranche is the first loss."
+        "v3": "IPoolCore.insurer()",
+        "note": "Stored once on PoolCore for the whole pool and set by the pool owner; credit modules read it. Optional: a zero insurer means the pool has no insurance and the Junior tranche is the first loss."
       },
       "insuranceFeeBps": {
         "to": [
@@ -253,8 +253,8 @@
         "to": [
           "FeeEscrow"
         ],
-        "v3": "IFeeEscrow.moduleRoleBalance(module, Payees.INSURER)",
-        "note": "Premiums and the insurer's recovery share are credited to the module's insurer role in the fee escrow; the insurer claims them at any time. impairInvoice no longer draws on this balance."
+        "v3": "IFeeEscrow.poolRoleBalance(Payees.INSURER)",
+        "note": "Premiums and the insurer's recovery share are credited to the pool role INSURER in the fee escrow; the insurer claims them at any time. impairInvoice no longer draws on this balance."
       },
       "impairmentInfo": {
         "to": [
@@ -577,10 +577,10 @@
       },
       "setInsurer(address)": {
         "to": [
-          "InvoiceFactoringModule"
+          "PoolCore"
         ],
-        "v3": "setInsurer",
-        "note": "Moves unchanged."
+        "v3": "IPoolCore.setInsurer",
+        "note": "Owner only, as V2.2. The new insurer also receives what the previous one had not claimed from the fee escrow."
       },
       "setInsuranceParams(uint16,uint16,uint16)": {
         "to": [
@@ -593,8 +593,8 @@
         "to": [
           "FeeEscrow"
         ],
-        "v3": "IFeeEscrow.claimModuleRole(module, Payees.INSURER)",
-        "note": "Callable by anyone; pays the module's insurer."
+        "v3": "IFeeEscrow.claimPoolRole(Payees.INSURER)",
+        "note": "Callable by anyone; pays the pool's insurer (IPoolCore.insurer())."
       },
       "previewImpair(uint256)": {
         "to": [
@@ -884,15 +884,15 @@
         "to": [
           "FeeEscrow"
         ],
-        "v3": "IFeeEscrow.ModuleRoleClaimed",
-        "note": "Emitted by the escrow, with the module, the role and the payee."
+        "v3": "IFeeEscrow.PoolRoleClaimed",
+        "note": "Emitted by the escrow, with the role and the payee."
       },
       "InsurerChanged": {
         "to": [
-          "InvoiceFactoringModule"
+          "PoolCore"
         ],
-        "v3": "InsurerChanged",
-        "note": "Moves unchanged."
+        "v3": "IPoolCore.InsurerChanged",
+        "note": "Emitted by PoolCore."
       },
       "InvoiceApproved": {
         "to": [
