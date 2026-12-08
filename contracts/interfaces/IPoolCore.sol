@@ -89,7 +89,8 @@ interface IPoolCore is IV3Errors, IPayeeSource {
         INTEREST,
         IDLE_YIELD,
         LOSS,
-        RECOVERY
+        RECOVERY,
+        TRANCHE_SWITCH
     }
 
     // ------------------------------------------------------------------
@@ -215,6 +216,18 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///        was credited to `Payees.ADMIN_FEE`.
     event TrancheFeeCharged(
         Tranche indexed tranche, bool indexed isExit, uint256 feeAssets, uint256 protocolFeeAssets
+    );
+
+    /// @notice An investor switched from Senior to Junior: `assets` of capital moved from the
+    ///         Senior tranche to the Junior tranche, less the Junior entry fee.
+    /// @param account The investor whose Senior shares were burned.
+    /// @param receiver Account the Junior shares were minted to.
+    /// @param assets Realized value of the Senior shares burned; Senior capital fell by it.
+    /// @param juniorShares Junior shares minted.
+    /// @param feeAssets Junior entry fee, credited to the fee escrow; Junior capital rose by
+    ///        `assets - feeAssets`.
+    event TrancheSwitched(
+        address indexed account, address indexed receiver, uint256 assets, uint256 juniorShares, uint256 feeAssets
     );
 
     /// @notice A loss left `wipedOutTranche` with shares outstanding and zero capital, and the
@@ -544,6 +557,31 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     /// @param feeAssets Entry fee inside `assets`, computed by the vault from its `feeConfig`,
     ///        rounded up. At most `assets`.
     function recordDeposit(uint256 assets, uint256 feeAssets) external;
+
+    /// @notice Moves `assets` of capital from the Senior tranche to the Junior tranche, for an
+    ///         investor switching tranche (`ITrancheVault.switchToJunior`).
+    /// @dev Caller must be the pool's Senior vault, which has just burned Senior shares of
+    ///      `account` worth `assets` at the realized share price. Reverts `PoolIsClosed` in a
+    ///      closed pool and `TrancheNotConfigured(JUNIOR)` in a single-tranche pool.
+    ///
+    ///      PoolCore lowers Senior capital by `assets` and calls the Junior vault's
+    ///      `mintForSwitch(account, receiver, assets)`, which checks the deposit permissions,
+    ///      computes the Junior entry fee and the shares as a deposit of `assets` would, and
+    ///      mints them. PoolCore then raises Junior capital by `assets - feeAssets` and credits
+    ///      `feeAssets` to the fee escrow, split as in `recordDeposit`, pulling from the idle
+    ///      vault if cash is short. The fee is the only asset that moves: nothing is paid to the
+    ///      investor and nothing leaves the pool's capital.
+    ///
+    ///      There is no call in the other direction. Capital moving up to Junior adds first-loss
+    ///      cover and takes nothing from a borrower, so it needs no notice; capital leaving
+    ///      Junior removes cover and goes through a redemption request and the notice period.
+    /// @param account The investor switching.
+    /// @param receiver Account that receives the Junior shares.
+    /// @param assets Realized value of the Senior shares the vault burned.
+    /// @return juniorShares Junior shares minted to `receiver`.
+    function switchTranche(address account, address receiver, uint256 assets)
+        external
+        returns (uint256 juniorShares);
 
     // ------------------------------------------------------------------
     // Redemption queue calls

@@ -262,6 +262,38 @@ interface ITrancheVault is IERC4626, IERC20Permit, IERC5267, IERC165, IV3Errors 
     ) external returns (uint256 shares);
 
     // ------------------------------------------------------------------
+    // Switching from Senior to Junior
+    // ------------------------------------------------------------------
+
+    /// @notice Converts `shares` unlocked Senior shares of the caller into Junior shares for
+    ///         `receiver`, in one call and with no notice period. Exists on the Senior vault only.
+    /// @dev No asset is paid out: capital moves from the Senior tranche to the Junior tranche
+    ///      (`IPoolCore.switchTranche`). That adds first-loss cover and lowers nothing a borrower
+    ///      relies on, which is why it needs no notice. The other direction does not exist: an
+    ///      investor leaves Junior only with `requestRedeem` and the notice period.
+    ///
+    ///      Price. The Senior shares are valued at the realized share price with no exit fee
+    ///      (`convertToAssets(shares)`, rounded down). That value is put into the Junior vault
+    ///      exactly as a deposit of the same amount would be: at the Junior deposit price, less
+    ///      the Junior entry fee (the Junior vault's `previewDeposit`).
+    ///
+    ///      Checks. The caller and `receiver` must pass the Junior vault's deposit permissions
+    ///      (`ComplianceRejected`). Reverts `InsufficientUnlockedShares` when the caller holds
+    ///      fewer unlocked shares, `SlippageExceeded` when fewer than `minJuniorSharesOut` would
+    ///      be minted, `IPoolCore.PoolIsClosed` in a closed pool,
+    ///      `IPoolCore.TrancheNotConfigured` in a single-tranche pool, and
+    ///      `FunctionNotSupported(switchToJunior.selector)` on a Junior vault.
+    ///
+    ///      Burns the Senior shares and mints the Junior shares, each with its reward hook call.
+    /// @param shares Senior shares of the caller to convert. Non-zero.
+    /// @param receiver Account that receives the Junior shares.
+    /// @param minJuniorSharesOut Fewest Junior shares the caller accepts.
+    /// @return juniorShares Junior shares minted to `receiver`.
+    function switchToJunior(uint256 shares, address receiver, uint256 minJuniorSharesOut)
+        external
+        returns (uint256 juniorShares);
+
+    // ------------------------------------------------------------------
     // Share approvals by signature (plan section 11.3)
     // ------------------------------------------------------------------
 
@@ -325,6 +357,16 @@ interface ITrancheVault is IERC4626, IERC20Permit, IERC5267, IERC165, IV3Errors 
     ///      what the lock check would allow (invariant NTC-2). Notifies the reward hook like any
     ///      other burn.
     function burnForSettlement(address owner, uint256 shares) external;
+
+    /// @notice Mints to `receiver` the shares a deposit of `assets` by `account` would mint,
+    ///         without pulling any asset. PoolCore only, and only on the Junior vault, inside
+    ///         `IPoolCore.switchTranche`.
+    /// @dev Applies the same deposit permission check, deposit price and entry fee as `deposit`.
+    /// @return shares Junior shares minted.
+    /// @return feeAssets Entry fee inside `assets`, which PoolCore credits to the fee escrow.
+    function mintForSwitch(address account, address receiver, uint256 assets)
+        external
+        returns (uint256 shares, uint256 feeAssets);
 
     /// @notice Lowers `lockedShares[owner]` by `shares` without burning, when the queue cancels a
     ///         request at settlement because the owner lost redeem permission. PoolCore only.

@@ -44,8 +44,8 @@ A line that rests on a reading the plan does not settle carries the `PROVISIONAL
 - **SOL-8.** Immediately after `harvestIdleYield()`, `idle == idleVault.convertToAssets(idleVault.balanceOf(PoolCore))`; between harvests `idle` changes only by the assets PoolCore parks in or pulls from the idle vault. `[T]` PROVISIONAL(G22)
 - **SOL-9.** `idleVault == address(0)` implies `idle == 0`, and `setIdleVault` succeeds only when PoolCore holds no shares of the current idle vault. `[S]`
 - **SOL-10.** `D <= S + J`: a write-off can never exceed tranche capital. `[S]`
-- **SOL-11.** `trancheCapital(t)` changes only in `recordDeposit`, `settleRequest`, `returnCapital`, `recoverLoss` and `harvestIdleYield`, and each change emits exactly one `TrancheCapitalChanged` whose `delta` is the change and whose `capitalAfter` is the new value. `[T]`
-- **SOL-12.** Deposits, requests, cancellations, settlements, claims and share transfers never lower `price(t)` of either tranche; only a loss does. `[T]`
+- **SOL-11.** `trancheCapital(t)` changes only in `recordDeposit`, `switchTranche`, `settleRequest`, `returnCapital`, `recoverLoss` and `harvestIdleYield`, and each change emits exactly one `TrancheCapitalChanged` whose `delta` is the change and whose `capitalAfter` is the new value. `[T]`
+- **SOL-12.** Deposits, tranche switches, requests, cancellations, settlements, claims and share transfers never lower `price(t)` of either tranche; only a loss does. `[T]`
 - **SOL-13.** Every conversion rounds against the caller: shares minted on deposit and assets paid at settlement round down; `previewMint` and `previewWithdraw` round up. `[T]`
 - **SOL-14.** `availableLiquidity() <= cash - C + idleVault.maxWithdraw(PoolCore)`, and a successful draw, settlement or claim never needs more than that. `[S]`
 - **SOL-15.** PoolCore holds no token on behalf of fees or rewards: invoice fees and premiums go from the credit module to the fee escrow, tranche entry and exit fees and the idle performance fee go from PoolCore to the fee escrow in the call that charges them, and reward tokens go to the distributor in the call that realizes them. `[S]`
@@ -70,6 +70,7 @@ A line that rests on a reading the plan does not settle carries the `PROVISIONAL
 - **WTF-14.** `riskTransferBps <= maxRiskTransferBps` and `minJuniorRatioFloor <= minJuniorRatioBps <= 10_000`, always. `riskTransferBps` changes only in `applyRiskTransferBps`, and `minJuniorRatioBps` rises only in `applyMinJuniorRatioBps`: each to the value the owner proposed, and not before 3 days plus the notice period at the proposal have elapsed since the proposal. `setMinJuniorRatioBps` lowers the minimum at once. `[T]`
 - **WTF-15.** `closed()` becomes true in the call that books a loss leaving a tranche with shares outstanding and zero capital, and never becomes false again. In a closed pool `recordDeposit` and `drawCapital` revert (`PoolIsClosed`), for both tranches and for ever; the flag changes nothing in `returnCapital`, `recoverLoss`, redemption requests, cancellations, settlements or claims. No share is ever burned for zero assets: a request of a tranche with zero capital stays queued, so its holders keep their claim on a later recovery. `[T]`
 - **WTF-16.** `WaterfallMath` functions are pure, never revert on inputs within `uint128` and never return more than they were given. `[T]`
+- **WTF-17.** `switchTranche` lowers `S` by `assets`, raises `J` by `assets` minus the Junior entry fee, and transfers nothing except that fee, to the fee escrow. Capital moves between the tranches in that direction only: no call moves capital from Junior to Senior, and an investor leaves Junior only through a redemption request and its notice period. `[T]`
 
 ## 3. In-place escrow and daily-bucket queue (`TrancheVault`, `NoticeFifoQueue`)
 
@@ -96,7 +97,7 @@ A line that rests on a reading the plan does not settle carries the `PROVISIONAL
 - **NTC-21.** A failure while settling redemptions at the end of `recordDeposit`, `returnCapital` or `recoverLoss` does not revert the deposit, repayment or recovery. `[T]`
 - **NTC-22.** `requestRedeem`, `cancelRedeemRequest` and `releaseLocked` change no share balance and make no reward hook call. `[T]`
 - **NTC-23.** Unlocked shares stay transferable during a notice period, subject only to ACL-1. `[T]`
-- **NTC-24.** For every `T` from now to before `noticeHorizon()`, `projectedDrawCapacity(T)` is lowered only by a draw and by a loss (a credit loss, an idle-vault loss, and the closing of the pool that a loss causes). No redemption request, cancellation, settlement, claim, deposit, share transfer, proposal or application of a parameter change lowers it by more than the rounding of one share conversion. A paused credit module cannot draw, whatever the figure. `[T]`
+- **NTC-24.** For every `T` from now to before `noticeHorizon()`, `projectedDrawCapacity(T)` is lowered only by a draw and by a loss (a credit loss, an idle-vault loss, and the closing of the pool that a loss causes). No redemption request, cancellation, settlement, claim, deposit, tranche switch, share transfer, proposal or application of a parameter change lowers it by more than the rounding of one share conversion. A paused credit module cannot draw, whatever the figure. `[T]`
 - **NTC-25.** `noticeHorizon()` never decreases, except when the owner lowers the notice period of a closed pool. No request submitted in or after a block matures before the `noticeHorizon()` of that block. `[T]`
 
 ## 4. Reward boundary (`PoolCore`, `TrancheVault`)
@@ -144,12 +145,12 @@ A pool is created with or without a reward distributor, for good. The V3.0 spec 
 ## 6. Access control and compliance
 
 - **ACL-1.** A share transfer requires `depositPermissions.isAllowed` for both `from` and `to`; a mint requires it for the receiver; a settlement burn requires it for neither. `[A]`
-- **ACL-2.** `deposit` requires `depositPermissions.isAllowed` for the caller and the receiver. `[A]`
+- **ACL-2.** `deposit` requires `depositPermissions.isAllowed` for the caller and the receiver; `switchToJunior` requires the same of the Junior vault's `depositPermissions`. `[A]`
 - **ACL-3.** `redeemPermissions.isAllowed` is required of the caller and the owner at request, of the owner at settlement, and of the controller and the receiver at claim. `[A]`
-- **ACL-4.** `IPoolCore.recordDeposit` is callable only by the pool's vaults. `[A]`
+- **ACL-4.** `IPoolCore.recordDeposit` is callable only by the pool's vaults, and `switchTranche` only by the Senior vault. `[A]`
 - **ACL-5.** `IPoolCore.settleRequest` and `payClaim` are callable only by the pool's queue. `[A]`
 - **ACL-6.** `drawCapital` is callable only by an ACTIVE credit module; `returnCapital` and `recoverLoss` by an ACTIVE, PAUSED or RETIRED one. Pausing or retiring a module stops its draws and nothing else. `[A]`
-- **ACL-7.** `ITrancheVault.burnForSettlement` and `releaseLocked` are callable only by PoolCore. `[A]`
+- **ACL-7.** `ITrancheVault.burnForSettlement`, `releaseLocked` and `mintForSwitch` are callable only by PoolCore. `[A]`
 - **ACL-8.** The queue's `requestRedeem`, `cancelRedeemRequest` and `claim` are callable only by the pool's vaults, each only for requests of its own tranche; `settleMatured` only by PoolCore. `[A]`
 - **ACL-9.** `IRewardDistributor.notifyReward` is callable only by PoolCore, and `onShareBalanceChanged` only by the pool's vaults. `[A]`
 - **ACL-10.** Every setter and every proposal of a delayed change is callable only by the role its NatSpec names (pool owner, or Bulla DAO); applying a delayed change once its delay has elapsed is open to anyone. The owner is read from PoolCore and the DAO from the protocol registry (`IProtocolRegistry.bullaDao()`), each at the moment of the call; no other module stores either. `[A]`
