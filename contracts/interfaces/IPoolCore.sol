@@ -471,6 +471,10 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///      - If `owner` fails the vault's `redeemPermissions`, nothing is settled, PoolCore releases
     ///        the lock on all `shares` and returns `ownerBlocked == true`; the queue cancels the
     ///        request, and the owner stays invested.
+    ///      - If the tranche is wiped out (zero capital with shares outstanding), nothing is settled
+    ///        and the request stays queued: burning shares for zero assets would take from their
+    ///        holder the claim on a later recovery. The holder can cancel, or wait for a recovery
+    ///        to restore capital.
     ///      - Otherwise PoolCore settles as many of `shares` as `availableLiquidity()` covers, and for
     ///        the Junior tranche as many as keep `juniorCapital * 10_000 >= minJuniorRatioBps *
     ///        deployedPrincipal`. `sharesSettled < shares` tells the queue the request stays partly

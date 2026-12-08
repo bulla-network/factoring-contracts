@@ -68,7 +68,7 @@ A line that rests on a reading the plan does not settle carries the `PROVISIONAL
 - **WTF-12.** Pool with a reward distributor: `returnCapital` leaves `S` and `J` unchanged by interest, raises the distributor's `interestToken` balance by exactly `realizedInterest`, and calls `notifyReward(seniorInterest, juniorInterest)` in the same call. `[T]`
 - **WTF-13.** Net idle yield is split pro rata to `S` and `J`; a negative idle harvest is taken from `J` down to zero, then from `S`. `[T]`
 - **WTF-14.** `riskTransferBps` never changes; `minJuniorRatioFloor <= minJuniorRatioBps <= 10_000` after every `setMinJuniorRatioBps`. `[S]`
-- **WTF-15.** A tranche with shares outstanding and zero capital accepts no deposit (`TrancheWipedOut`). `[T]` PROVISIONAL(G19)
+- **WTF-15.** A tranche with shares outstanding and zero capital accepts no deposit (`TrancheWipedOut`), and no redemption request of it settles: no share is ever burned for zero assets, so its holders keep their claim on a later recovery. `[T]` PROVISIONAL(G19)
 - **WTF-16.** `WaterfallMath` functions are pure, never revert on inputs within `uint128` and never return more than they were given. `[T]`
 
 ## 3. In-place escrow and daily-bucket queue (`TrancheVault`, `NoticeFifoQueue`)
@@ -86,7 +86,7 @@ A line that rests on a reading the plan does not settle carries the `PROVISIONAL
 - **NTC-11.** A request id is non-zero, unique across both tranches and never reused; a request's `owner`, `controller`, `tranche`, `submittedAt` and `matureAt` never change. `[S]`
 - **NTC-12.** For every request, shares requested `== pendingShares + settledShares +` shares cancelled; `pendingShares` never rises. `[S]`
 - **NTC-13.** `settleRequest` for `sharesSettled` shares lowers the vault's supply by `sharesBurned`, issues `feeShares` with `sharesBurned + feeShares == sharesSettled`, and lowers tranche capital and raises `C[id]` by the same `assets`, the realized value of `sharesBurned` rounded down. `[T]`
-- **NTC-14.** A matured request is never left unsettled, while liquidity is available, because another request is unmatured, blocked by compliance, cancelled or held back by the subordination minimum. `[T]`
+- **NTC-14.** A matured request is never left unsettled, while liquidity is available, because another request is unmatured, blocked by compliance, cancelled, held back by the subordination minimum or part of a wiped-out tranche. `[T]`
 - **NTC-15.** Among matured requests of one tranche, an earlier day bucket settles before a later one and, within a bucket, an earlier request before a later one; a partly settled request keeps its place; matured Senior requests settle before matured Junior requests. `[T]` PROVISIONAL(G16)
 - **NTC-16.** For `T < block.timestamp + noticePeriod`, a new request never raises `pendingSharesMaturingBy(t, T)`. `[T]`
 - **NTC-17.** `processRedemptions`, `rebalanceIdle`, `harvestIdleYield` and `reconcileSingleInvoice` return zero and change no state when there is nothing to do; they do not revert. `[T]`
