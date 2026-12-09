@@ -28,7 +28,7 @@ A line that rests on a reading the plan does not settle carries the `PROVISIONAL
 | `C`, `C[id]` | `totalPendingClaims()`, `pendingClaims(id)` |
 | `surplus` | `cash + idle + D - S - J - C` |
 | `price(t)` | realized share price of tranche `t`: `trancheCapital(t) / vault(t).totalSupply()` |
-| `locked[v][u]` | `lockedShares(u)` on vault `v` |
+| `escrow[v][u]` | `escrowedShares(u)` on vault `v`: shares of `u` the vault holds for `u`'s unsettled requests |
 | a request is *active* | its `pendingShares > 0` |
 | a request is *matured* | `block.timestamp >= matureAt` |
 
@@ -40,13 +40,13 @@ A line that rests on a reading the plan does not settle carries the `PROVISIONAL
 - **SOL-4.** A direct transfer of any token to any contract of the pool changes no capital figure (`S`, `J`, `D`, `C`, `idle`), no share price and no preview; it can only raise `availableLiquidity()`. `[T]`
 - **SOL-5.** `D == sum of D[m]` over every registered credit module. `[S]`
 - **SOL-6.** `C == sum of C[id]` over every request id. `[S]`
-- **SOL-7.** `C[id]` rises only in `settleRequest` for that id and falls only in `payClaim` for that id, to zero; no loss, fee, draw or idle movement changes it. `[T]`
+- **SOL-7.** `C[id]` rises only in `settleRequest` for that id and falls only in `payClaim` for that id, by exactly the assets that call transfers; no loss, fee, draw or idle movement changes it. `[T]`
 - **SOL-8.** Immediately after `harvestIdleYield()`, `idle == idleVault.convertToAssets(idleVault.balanceOf(PoolCore))`; between harvests `idle` changes only by the assets PoolCore parks in or pulls from the idle vault. `[T]`
 - **SOL-9.** `idleVault == address(0)` implies `idle == 0`, and `setIdleVault` succeeds only when PoolCore holds no shares of the current idle vault. `[S]`
 - **SOL-10.** `D <= S + J`: a write-off can never exceed tranche capital. `[S]`
 - **SOL-11.** `trancheCapital(t)` changes only in `recordDeposit`, `switchTranche`, `settleRequest`, `returnCapital`, `recoverLoss` and `harvestIdleYield`, and each change emits exactly one `TrancheCapitalChanged` whose `delta` is the change and whose `capitalAfter` is the new value. `[T]`
 - **SOL-12.** Deposits, tranche switches, requests, cancellations, settlements, claims and share transfers never lower `price(t)` of either tranche; only a loss does. `[T]`
-- **SOL-13.** Every conversion rounds against the caller: shares minted on deposit and assets paid at settlement round down; `previewMint` and `previewWithdraw` round up. `[T]`
+- **SOL-13.** Every conversion rounds against the caller: shares minted on deposit, assets set aside at settlement and assets paid by `redeem` round down; `previewMint` rounds up, and so do the shares a `withdraw` uses up. `[T]`
 - **SOL-14.** `availableLiquidity() <= cash - C + idleVault.maxWithdraw(PoolCore)`, and a successful draw, settlement or claim never needs more than that. `[S]`
 - **SOL-15.** PoolCore holds no token on behalf of fees or rewards: invoice fees and premiums go from the credit module to the fee escrow, tranche entry and exit fees and the idle performance fee go from PoolCore to the fee escrow in the call that charges them, and reward tokens go to the distributor in the call that realizes them. `[S]`
 - **SOL-16.** Between calls PoolCore has granted no allowance on any token to any address. Inside a call it approves only the idle vault, for the exact amount it parks, and the fee escrow, for the exact amount it credits, and each allowance is zero again when the call returns. PoolCore calls `transferFrom` only with `from == msg.sender`, and only for a registered credit module in `returnCapital` and `recoverLoss`. `[S]`
@@ -72,20 +72,22 @@ A line that rests on a reading the plan does not settle carries the `PROVISIONAL
 - **WTF-16.** `WaterfallMath` functions are pure, never revert on inputs within `uint128` and never return more than they were given. `[T]`
 - **WTF-17.** `switchTranche` lowers `S` by `assets`, raises `J` by `assets` minus the Junior entry fee, and transfers nothing except that fee, to the fee escrow. Capital moves between the tranches in that direction only: no call moves capital from Junior to Senior, and an investor leaves Junior only through a redemption request and its notice period. `[T]`
 
-## 3. In-place escrow and daily-bucket queue (`TrancheVault`, `NoticeFifoQueue`)
+## 3. Redemption requests and daily-bucket queue (`TrancheVault`, `NoticeFifoQueue`)
 
-- **NTC-1.** `locked[v][u] <= v.balanceOf(u)` for every vault and account. `[S]`
-- **NTC-2.** No transfer or burn leaves `v.balanceOf(u) < locked[v][u]`; only `burnForSettlement` removes locked shares from an account, and it lowers `locked[v][u]` by the same amount. `[T]`
+Redemptions follow ERC-7540: the vault holds the shares of a request from the request to its settlement.
+
+- **NTC-1.** `v.balanceOf(address(v)) == queue.totalPendingShares(tranche)` for every vault: the vault holds exactly the shares of the unsettled requests of its tranche, and holds shares for no other reason. `[S]`
+- **NTC-2.** Shares enter the vault's own balance only in a request, from the request's `owner`, and leave it only burned in `burnForSettlement`, for the request being settled, or returned to that `owner` in `cancelRedeemRequest`. Each move changes `escrow[v][owner]` by the same amount. No transfer, approval, permit or request can take shares from the vault's own balance. `[T]`
 - **NTC-3.** No share of a request settles before the request's `matureAt`. `[T]`
 - **NTC-4.** For every request, with `wait = max(noticePeriod, minDelay)` (the notice period at submission, the `minDelay` the caller passed, `minDelay <= maxUnlockHorizon`): if `wait == 0`, `matureAt == submittedAt`; otherwise `matureAt` is a multiple of `1 days` and `submittedAt + wait <= matureAt < submittedAt + wait + 1 days`. A request never settles before its whole wait has elapsed. `[S]`
-- **NTC-5.** `locked[v][u] ==` the sum of `pendingShares` over `u`'s active requests on `v`'s tranche, and `v.totalLockedShares() == queue.totalPendingShares(tranche) ==` the sum of `locked[v][u]` over `u`. `[S]`
+- **NTC-5.** `escrow[v][u] ==` the sum of `pendingShares` over `u`'s active requests on `v`'s tranche, and `v.balanceOf(address(v)) ==` the sum of `escrow[v][u]` over `u`. `[S]`
 - **NTC-6.** `totalPendingShares(t) ==` the sum of `scheduledSharesByDay(t, d)` over `d`; for each tranche, the bitmap bit of day `d` is set exactly when some request of that tranche with `matureAt / 1 days == d` is active. `[S]`
 - **NTC-7.** `noticePeriod <= maxNoticePeriod`, always. `noticePeriod` changes only in `applyNoticePeriod`, to the value the owner proposed and not before 3 days plus the notice period at the proposal have elapsed since the proposal; the one exception is a closed pool, where `proposeNoticePeriod` lowers it at once. A change of the notice period changes no existing request. `[T]`
-- **NTC-8.** `cancelRedeemRequest` unlocks exactly the request's `pendingShares`, changes no balance and no claim, and never lowers `projectedAvailableCapital(T)` for any `T`. `[T]`
-- **NTC-9.** `payClaim` transfers exactly `C[id]` and zeroes it, so a claim pays once; a failed transfer for one request reverts that call only and leaves settlement and claims of every other request unaffected. `[T]`
-- **NTC-10.** When the caller of `claimRedeem` is not the request's controller, `receiver` is the controller; when the caller of `requestRedeem` is not `owner`, `controller == owner`. `[A]`
+- **NTC-8.** `cancelRedeemRequest` returns exactly the request's `pendingShares` from the vault to the request's `owner`, changes no other balance, no claim and no price, and never lowers `projectedAvailableCapital(T)` for any `T`. `[T]`
+- **NTC-9.** `payClaim` transfers exactly the amount it lowers `C[id]` by, so no unit of a claim is paid twice; a failed transfer for one request reverts that call only and leaves settlement and claims of every other request unaffected. `[T]`
+- **NTC-10.** When the caller of `redeem`, `withdraw` or `claimRedeem` is not the controller, `receiver` is the controller; when the caller of `requestRedeem` is not `owner`, `controller == owner`. `[A]`
 - **NTC-11.** A request id is non-zero, unique across both tranches and never reused; a request's `owner`, `controller`, `tranche`, `submittedAt` and `matureAt` never change. `[S]`
-- **NTC-12.** For every request, shares requested `== pendingShares + settledShares +` shares cancelled; `pendingShares` never rises. `[S]`
+- **NTC-12.** For every request, shares requested `== pendingShares +` shares settled `+` shares cancelled, and shares settled `== settledShares +` shares claimed; `pendingShares` never rises. `[S]`
 - **NTC-13.** `settleRequest` burns every share it settles, lowers tranche capital by their realized value rounded down, credits the exit fee (rounded up) out of that value to the fee escrow, and raises `C[id]` by the rest: capital lowered `==` claim raised `+` fee credited. `[T]`
 - **NTC-14.** A matured request is never left unsettled, while liquidity is available, because another request is unmatured, cancelled, held back by the subordination minimum or part of a tranche with zero capital. `[T]`
 - **NTC-15.** Among matured requests of one tranche, an earlier day bucket settles before a later one and, within a bucket, an earlier request before a later one; a partly settled request keeps its place; matured Senior requests settle before matured Junior requests. `[T]`
@@ -93,13 +95,14 @@ A line that rests on a reading the plan does not settle carries the `PROVISIONAL
 - **NTC-17.** `processRedemptions`, `rebalanceIdle`, `harvestIdleYield` and `reconcileSingleInvoice` return zero and change no state when there is nothing to do; they do not revert. `[T]`
 - **NTC-18.** Withdrawn: V3 has no redeem permissions (ACL-3), so no request is cancelled at settlement because of a permission.
 - **NTC-19.** A non-zero idempotency key maps to at most one request per owner, for ever. `[S]`
-- **NTC-20.** `redeem` and `withdraw` either complete in full (shares burned, assets at the receiver, no active request and no claim left behind) or revert; they revert whenever `noticePeriod != 0`. `[T]`
+- **NTC-20.** `redeem(shares, receiver, controller)` and `withdraw(assets, receiver, controller)` are claims and nothing else: they burn no share, change no tranche capital and no price, and pay exactly what they lower the controller's `C[id]` by. They revert when `shares > maxRedeem(controller)` or `assets > maxWithdraw(controller)`. `previewRedeem` and `previewWithdraw` revert for every caller and every input. No call burns shares and pays their value in the same step: an exit is a request, a settlement and a claim. `[T]`
 - **NTC-21.** A failure while settling redemptions at the end of `recordDeposit`, `returnCapital` or `recoverLoss` does not revert the deposit, repayment or recovery. `[T]`
-- **NTC-22.** `requestRedeem` and `cancelRedeemRequest` change no share balance and make no reward hook call. `[T]`
-- **NTC-23.** Unlocked shares stay transferable during a notice period, subject only to ACL-1. `[T]`
+- **NTC-22.** `requestRedeem` moves the shares from `owner` to the vault and `cancelRedeemRequest` moves them back. Neither changes the total supply, a price or a claim, neither asks a permissions contract, and neither makes a reward hook call: for the reward hook the shares stay the owner's until they are burned (RWD-4). `[T]`
+- **NTC-23.** Shares that are not in a request stay transferable during a notice period, subject only to ACL-1. `[T]`
 - **NTC-24.** For every `T` from now to before `noticeHorizon()`, `projectedDrawCapacity(T)` is lowered only by a draw and by a loss (a credit loss, an idle-vault loss, and the closing of the pool that a loss causes). No redemption request, cancellation, settlement, claim, deposit, tranche switch, share transfer, proposal or application of a parameter change lowers it by more than the rounding of one share conversion. A paused credit module cannot draw, whatever the figure. `[T]`
 - **NTC-25.** `noticeHorizon()` never decreases, except when the owner lowers the notice period of a closed pool. No request submitted in or after a block matures before the `noticeHorizon()` of that block. `[T]`
 - **NTC-26.** `drawCapital` succeeds only while `principal <= availableLiquidity() -` the current value of every matured, unsettled redemption request: a draw never takes cash a matured request is waiting for. A request that has not matured restricts no draw, whatever the draw's expected maturity. `[T]`
+- **NTC-27.** On every vault, `maxRedeem(c) ==` the sum of `settledShares`, and `maxWithdraw(c) ==` the sum of `C[id]`, over the requests of its tranche that `c` controls. A claim takes from them oldest request first; taking `s` of a request's `settledShares` pays `C[id] * s / settledShares` rounded down, and taking all of them pays all of `C[id]`. `claimRedeem(id, receiver)` pays all of `C[id]` and touches no other request. `[T]`
 
 ## 4. Reward boundary (`PoolCore`, `TrancheVault`)
 
@@ -107,8 +110,8 @@ A pool is created with or without a reward distributor, for good. The V3.0 spec 
 
 - **RWD-1.** Withdrawn: internal to the reward distributor, which the V3.0 spec does not define. DEV-3254 states it when the distributor is built.
 - **RWD-2.** Withdrawn: internal to the reward distributor, which the V3.0 spec does not define. DEV-3254 states it when the distributor is built.
-- **RWD-3.** Withdrawn: internal to the reward distributor, which the V3.0 spec does not define. DEV-3254 states it when the distributor is built. The vault's side of it is NTC-22: locking and unlocking shares moves no balance and makes no hook call.
-- **RWD-4.** The vault calls `onShareBalanceChanged(from, to, amount)` before every share balance change (mint, burn, transfer, settlement burn), while the balances and the total supply still have their old values, and makes no hook call when no balance changes. `[T]`
+- **RWD-3.** Withdrawn: internal to the reward distributor, which the V3.0 spec does not define. DEV-3254 states it when the distributor is built. The vault's side of it is NTC-22: taking shares into a request and returning them makes no hook call.
+- **RWD-4.** The vault calls `onShareBalanceChanged(from, to, amount)` before every mint, burn and transfer between holders, while the balances and the total supply still have their old values, and makes no hook call when no balance changes. The two moves of a request are the exception: the vault makes no hook call when shares enter or leave its own balance for a request, and reports the settlement burn as a burn from the request's owner. Its own address never appears as `from` or `to`. `[T]`
 - **RWD-5.** Withdrawn: internal to the reward distributor, which the V3.0 spec does not define. DEV-3254 states it when the distributor is built.
 - **RWD-6.** Withdrawn: internal to the reward distributor, which the V3.0 spec does not define. DEV-3254 states it when the distributor is built.
 - **RWD-7.** `notifyReward` is callable only by PoolCore, `seniorAmount + juniorAmount` equals the tokens PoolCore transferred to the distributor in the same call, and `juniorAmount == 0` in a single-tranche pool. PoolCore pushes the tokens and never grants the distributor an allowance. `[A]`
@@ -145,14 +148,14 @@ A pool is created with or without a reward distributor, for good. The V3.0 spec 
 
 ## 6. Access control and compliance
 
-- **ACL-1.** A share transfer requires `depositPermissions.checkHolder` to allow both `from` and `to`, and passes no amount. A settlement burn requires it for neither. Shares are minted only by a deposit or a tranche switch, under ACL-2. `[A]`
+- **ACL-1.** A share transfer requires `depositPermissions.checkHolder` to allow both `from` and `to`, and passes no amount. A settlement burn requires it for neither, and neither does the move of shares into the vault for a request or back to their owner on a cancellation. Shares are minted only by a deposit or a tranche switch, under ACL-2. `[A]`
 - **ACL-2.** `deposit` requires `depositPermissions.checkDeposit(caller, receiver, assets)` to allow it, with the assets deposited, entry fee included. A refusal reverts `ComplianceRejected` carrying the reason code the permissions contract returned, unchanged; the vault decides on `allowed` alone and never on the code. `switchToJunior` requires the same of the Junior vault's `depositPermissions`, with the value moved. `[A]`
 - **ACL-3.** No permissions contract is consulted when an exit is requested, cancelled, settled or claimed, and no vault stores a redeem permissions contract: the pool owner cannot refuse or freeze an investor's exit. Only a request's controller, or its operator, cancels a request. `[A]`
 - **ACL-4.** `IPoolCore.recordDeposit` is callable only by the pool's vaults, and `switchTranche` only by the Senior vault. `[A]`
 - **ACL-5.** `IPoolCore.settleRequest` and `payClaim` are callable only by the pool's queue. `[A]`
 - **ACL-6.** `drawCapital` is callable only by an ACTIVE credit module; `returnCapital` and `recoverLoss` by an ACTIVE, PAUSED or RETIRED one. Pausing or retiring a module stops its draws and nothing else. `[A]`
 - **ACL-7.** `ITrancheVault.burnForSettlement` and `mintForSwitch` are callable only by PoolCore. `[A]`
-- **ACL-8.** The queue's `requestRedeem`, `cancelRedeemRequest` and `claim` are callable only by the pool's vaults, each only for requests of its own tranche; `settleMatured` only by PoolCore. `[A]`
+- **ACL-8.** The queue's `requestRedeem`, `cancelRedeemRequest`, `claim`, `claimShares` and `claimAssets` are callable only by the pool's vaults, each only for requests of its own tranche; `settleMatured` only by PoolCore. `[A]`
 - **ACL-9.** `IRewardDistributor.notifyReward` is callable only by PoolCore, and `onShareBalanceChanged` only by the pool's vaults. `[A]`
 - **ACL-10.** Every setter and every proposal of a delayed change is callable only by the role its NatSpec names (pool owner, or Bulla DAO); applying a delayed change once its delay has elapsed is open to anyone. The owner is read from PoolCore and the DAO from the protocol registry (`IProtocolRegistry.bullaDao()`), each at the moment of the call; no other module stores either. `[A]`
 - **ACL-11.** The underwriter is a role of a credit module only. The insurer is named once, on PoolCore, for the whole pool. Neither grants anything on PoolCore, the vaults, the queue or the distributor: the insurer can only impair invoices on a credit module and be paid by the fee escrow. `[A]`
@@ -192,16 +195,16 @@ The claims hold for any sequence of deposits, approvals, fundings, debtor paymen
 
 After every step:
 
-- **EQV-1.** Every share balance and the total supply are equal. `[S]`
+- **EQV-1.** Every share balance, counting the shares a V3 vault holds for an investor's requests as that investor's, and the total supply are equal. `[S]`
 - **EQV-2.** V2.2 `calculateCapitalAccount()` equals `trancheCapital(SENIOR)`. `[S]`
 - **EQV-3.** V2.2 `capitalAtRiskPlusWithheldFees` equals `drawnCapital()`. `[S]`
 - **EQV-4.** V2.2 `calculateAccruedProfits()` equals the module's `accruedProfits()`. `[S]`
 - **EQV-5.** V2.2 `totalAssets()` (liquid assets) equals `availableLiquidity()`. `[S]`
-- **EQV-6.** `previewDeposit`, `previewRedeem`, `convertToShares` and `convertToAssets` return the same value for every amount. `[S]`
+- **EQV-6.** `previewDeposit`, `convertToShares` and `convertToAssets` return the same value for every amount, and V2.2 `previewRedeem` equals V3 `quoteRedeem`. `[S]`
 - **EQV-7.** The V2.2 `protocolFeeBalance` and `adminFeeBalance`, plus what was withdrawn from each, equal the totals credited to the pool roles `Payees.PROTOCOL_FEE` and `Payees.ADMIN_FEE` in the fee escrow. `[S]`
 - **EQV-8.** The asset balance of every investor, factorer, debtor, fee recipient and the insurer is equal, once every settled V3 claim and every fee escrow balance has been claimed, every kickback balance withdrawn, and every V2.2 fee and insurance balance withdrawn. `[S]`
 - **EQV-9.** Under the same condition, the V2.2 pool's asset balance equals PoolCore's plus the invoice module's. `[S]`
-- **EQV-10.** An exit is compared as an outcome: V2.2 `redeem(shares, receiver, owner)` against V3 `requestRedeem` followed by `claimRedeem` once settled gives the same assets received and shares burned, including when the exit is paid in parts as liquidity arrives. `[T]`
+- **EQV-10.** An exit is compared as an outcome: V2.2 `redeem(shares, receiver, owner)` against V3 `requestRedeem` followed by the claim (`redeem`) once settled gives the same assets received and shares burned, including when the exit is paid in parts as liquidity arrives. `[T]`
 
 ## 9. Fee escrow (`FeeEscrow`)
 

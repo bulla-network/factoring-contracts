@@ -369,8 +369,8 @@
         "to": [
           "FactoringLens"
         ],
-        "v3": "FactoringLens (ITrancheVault.previewRedeem(10 ** decimals))",
-        "note": "View."
+        "v3": "FactoringLens (ITrancheVault.convertToAssets(10 ** decimals))",
+        "note": "View. The realized share price without fees; ITrancheVault.quoteRedeem gives it after the exit fee."
       },
       "calculateAccruedProfits()": {
         "to": [
@@ -475,15 +475,15 @@
         "to": [
           "TrancheVault"
         ],
-        "v3": "ITrancheVault.maxRedeem(owner)",
-        "note": "Largest instant redemption; 0 whenever noticePeriod != 0 (plan gap G2)."
+        "v3": "ITrancheVault.maxRedeem(controller)",
+        "note": "ERC-7540 meaning: the shares the controller can claim now, i.e. the settled, unclaimed part of its requests. V2.2 returned what the owner could redeem from liquid assets."
       },
       "maxWithdraw(address)": {
         "to": [
           "TrancheVault"
         ],
-        "v3": "ITrancheVault.maxWithdraw(owner)",
-        "note": "As maxRedeem(address)."
+        "v3": "ITrancheVault.maxWithdraw(controller)",
+        "note": "As maxRedeem(address), in assets."
       },
       "setGracePeriodDays(uint256)": {
         "to": [
@@ -622,15 +622,15 @@
         "to": [
           "TrancheVault"
         ],
-        "v3": "ITrancheVault.redeem (instant path), or requestRedeem then claimRedeem",
-        "note": "V2.2 redeemed what liquidity allowed and queued the rest. V3 redeem is all-or-revert at zero notice; queueing is the explicit requestRedeem (plan gap G2)."
+        "v3": "ITrancheVault.requestRedeem, then ITrancheVault.redeem (the claim)",
+        "note": "V2.2 redeemed what liquidity allowed and queued the rest, in one call. V3 follows ERC-7540: requestRedeem takes the shares into the vault, a settlement burns them, and redeem(shares, receiver, controller) only pays out settled requests. There is no exit in one call."
       },
       "withdraw(uint256,address,address)": {
         "to": [
           "TrancheVault"
         ],
-        "v3": "ITrancheVault.withdraw (instant path)",
-        "note": "As redeem. Asset-denominated queued withdrawals are removed: requests are in shares."
+        "v3": "ITrancheVault.requestRedeem, then ITrancheVault.withdraw (the claim)",
+        "note": "As redeem. Requests are in shares; withdraw claims an amount of assets from settled requests."
       },
       "processRedemptionQueue()": {
         "to": [
@@ -652,7 +652,7 @@
           "REMOVED"
         ],
         "v3": "",
-        "note": "The queue is immutable per pool (plan section 10): swapping it could strand locked shares and unclaimed proceeds."
+        "note": "The queue is immutable per pool (plan section 10): swapping it could strand the shares of unsettled requests and unclaimed proceeds."
       },
       "owner()": {
         "to": [
@@ -720,17 +720,17 @@
       },
       "previewWithdraw(uint256)": {
         "to": [
-          "TrancheVault"
+          "REMOVED"
         ],
-        "v3": "previewWithdraw",
-        "note": "Realized price, rounded up, after the exit fee."
+        "v3": "",
+        "note": "Always reverts on the V3 vault, as ERC-7540 requires of a vault with asynchronous redemptions. The function stays in the ABI (ERC-4626) and has no V3 equivalent."
       },
       "previewRedeem(uint256)": {
         "to": [
           "TrancheVault"
         ],
-        "v3": "previewRedeem",
-        "note": "Realized price, rounded down, after the exit fee."
+        "v3": "ITrancheVault.quoteRedeem(shares)",
+        "note": "previewRedeem itself always reverts on the V3 vault, as ERC-7540 requires. quoteRedeem returns the same figure: realized price, rounded down, after the exit fee."
       },
       "name()": {
         "to": [
@@ -758,14 +758,14 @@
           "TrancheVault"
         ],
         "v3": "balanceOf",
-        "note": "Includes shares locked for redemption."
+        "note": "Excludes the shares the vault holds for the account's unsettled redemption requests (ITrancheVault.escrowedShares)."
       },
       "transfer(address,uint256)": {
         "to": [
           "TrancheVault"
         ],
         "v3": "transfer",
-        "note": "Adds the lockedShares check to the V2.2 permission check on both sides."
+        "note": "The V2.2 permission check on both sides, through IDepositPermissions.checkHolder. Shares in a redemption request are in the vault's balance, not the holder's, so they cannot be transferred."
       },
       "allowance(address,address)": {
         "to": [
@@ -999,7 +999,7 @@
           "PoolCore"
         ],
         "v3": "Withdraw, IPoolCore.RedemptionSettled, IPoolCore.ClaimPaid",
-        "note": "ERC-4626 Withdraw is emitted by redeem and withdraw only (the instant path). On the request path an exit is RedemptionSettled, then ClaimPaid."
+        "note": "ERC-4626 Withdraw is emitted by the vault at each claim (redeem, withdraw, claimRedeem), with the controller as its owner. Before that, an exit is RedeemRequest, then RedemptionSettled; ClaimPaid accompanies each payment."
       }
     }
   },
@@ -1076,7 +1076,7 @@
           "NoticeFifoQueue"
         ],
         "v3": "ITrancheVault.cancelRedeemRequest(requestId), then IRedemptionQueueV3.cancelRedeemRequest",
-        "note": "By request id, through the vault; unlocks the shares at once."
+        "note": "By request id, through the vault; the shares go back to their owner at once."
       },
       "removeAmountFromFirstOwner(uint256)": {
         "to": [
@@ -1125,7 +1125,7 @@
         "to": [
           "TrancheVault"
         ],
-        "v3": "ITrancheVault.lockedShares(owner)",
+        "v3": "ITrancheVault.escrowedShares(owner)",
         "note": ""
       },
       "getNextRedemption()": {

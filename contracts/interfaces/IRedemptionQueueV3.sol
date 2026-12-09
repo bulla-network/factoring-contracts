@@ -14,8 +14,9 @@ import {Tranche} from "./V3Types.sol";
 ///      renames this file and type to `IRedemptionQueue`, the name the plan uses.
 ///
 ///      One queue per pool, shared by both tranches; request ids are unique per pool. The queue
-///      holds no shares and no assets: shares stay locked in the owner's balance on the TrancheVault,
-///      and settled proceeds are ring-fenced on PoolCore as `pendingClaims[requestId]`. Its mutating
+///      holds no shares and no assets: the TrancheVault holds the shares of unsettled requests
+///      in its own balance (ERC-7540 custody), and settled proceeds are ring-fenced on PoolCore
+///      as `pendingClaims[requestId]`. Its mutating
 ///      functions are called only by the pool's TrancheVaults and PoolCore; investors go through
 ///      the vault, `claim` and `cancelRedeemRequest` included, which keeps operator approvals
 ///      in one place.
@@ -25,14 +26,15 @@ interface IRedemptionQueueV3 is IV3Errors {
     // ------------------------------------------------------------------
 
     /// @notice One redemption request.
-    /// @param owner Account whose shares are locked.
+    /// @param owner Account the shares came from; a cancellation returns them to it.
     /// @param controller Account that may cancel and claim.
     /// @param tranche Tranche of the vault the request came from.
     /// @param submittedAt Block timestamp of the request.
     /// @param matureAt Earliest timestamp at which the request may settle: a day boundary,
     ///        unless the request had no wait. Never changes.
-    /// @param pendingShares Shares still locked and unsettled.
-    /// @param settledShares Shares settled whose proceeds have not been claimed.
+    /// @param pendingShares Shares the vault still holds for the request, unsettled.
+    /// @param settledShares Shares settled (burned) whose proceeds have not been claimed. It
+    ///        falls as they are claimed, together with `IPoolCore.pendingClaims(requestId)`.
     struct RedeemRequestInfo {
         address owner;
         address controller;
@@ -81,11 +83,12 @@ interface IRedemptionQueueV3 is IV3Errors {
     );
 
     /// @notice The unsettled part of a request was cancelled by its controller, or the
-    ///         controller's operator, and its shares unlocked. Nothing else cancels a request.
-    event RedeemRequestCancelled(uint256 indexed requestId, uint256 sharesUnlocked);
+    ///         controller's operator, and its shares returned to its owner. Nothing else cancels
+    ///         a request.
+    event RedeemRequestCancelled(uint256 indexed requestId, uint256 sharesReturned);
 
     /// @notice A request has no unsettled shares and no unclaimed proceeds left; it is no longer in
-    ///         its owner's active set.
+    ///         its owner's or its controller's active set.
     event RedeemRequestClosed(uint256 indexed requestId);
 
     /// @notice The notice period for new requests changed. Existing requests keep their `matureAt`.
@@ -100,7 +103,8 @@ interface IRedemptionQueueV3 is IV3Errors {
     // ------------------------------------------------------------------
 
     /// @notice Records a redemption request. TrancheVault only; the tranche is the caller's.
-    /// @dev The vault has already authorized the caller and locked `shares` in `owner`'s balance.
+    /// @dev The vault has already authorized the caller and taken `shares` from `owner` into its
+    ///      own balance.
     ///      Reverts `UnlockHorizonExceeded` when `minDelay > maxUnlockHorizon()`.
     ///
     ///      Maturity. The request waits `max(noticePeriod(), minDelay)` seconds.
@@ -110,7 +114,7 @@ interface IRedemptionQueueV3 is IV3Errors {
     ///        therefore never settles before its whole wait has elapsed, and it can settle up
     ///        to one day later than that. With a 30-day notice period, a request made on day 0
     ///        at 12:00 matures on day 31 at 00:00, not on day 30 at 00:00.
-    ///      Adds the request to `owner`'s active set and to the bucket of day `matureAt / 1 days`,
+    ///      Adds the request to `owner`'s and `controller`'s active sets and to the bucket of day `matureAt / 1 days`,
     ///      so every request of a bucket that had a wait matures at the same instant.
     /// @return requestId New request id; unique per pool, never zero.
     /// @return matureAt The request's maturity.
@@ -120,20 +124,44 @@ interface IRedemptionQueueV3 is IV3Errors {
 
     /// @notice Cancels the unsettled part of a request. Only the TrancheVault the request came from.
     /// @dev The vault has already checked that its caller is the controller or the controller's
-    ///      operator, and unlocks the returned shares. Reverts `RequestNotFound` for an unknown id
+    ///      operator, and returns the shares to `owner`. Reverts `RequestNotFound` for an unknown id
     ///      or a request of the other vault, and `NothingToCancel` when no shares are unsettled.
     /// @return owner The request's owner.
-    /// @return sharesUnlocked Shares the vault must release from `lockedShares[owner]`.
-    function cancelRedeemRequest(uint256 requestId) external returns (address owner, uint256 sharesUnlocked);
+    /// @return sharesReturned Shares the vault must move from its own balance back to `owner`.
+    function cancelRedeemRequest(uint256 requestId) external returns (address owner, uint256 sharesReturned);
 
-    /// @notice Claims a request's settled proceeds to `receiver`. Only the TrancheVault the request
-    ///         came from.
-    /// @dev The vault has already checked the caller and the receiver rule.
-    ///      Calls `IPoolCore.payClaim(requestId, receiver)`, zeroes `settledShares`, and closes the
-    ///      request if nothing is left pending. When nothing is settled, reverts `NoticeNotMatured`
-    ///      before maturity and `NothingToClaim` after.
+    /// @notice Claims all of one request's settled proceeds to `receiver`. Only the TrancheVault
+    ///         the request came from. Backs `ITrancheVault.claimRedeem`.
+    /// @dev The vault has already checked the caller against the request's controller
+    ///      (`getRequest`) and the receiver rule. Calls `IPoolCore.payClaim(requestId, receiver,
+    ///      assets)` for the whole of the request's claim, zeroes `settledShares`, and closes the
+    ///      request if nothing is left pending. When nothing is settled, reverts
+    ///      `NoticeNotMatured` before maturity and `NothingToClaim` after.
+    /// @return shares Settled shares the claim covered.
     /// @return assets Assets PoolCore transferred to `receiver`.
-    function claim(uint256 requestId, address receiver) external returns (uint256 assets);
+    function claim(uint256 requestId, address receiver) external returns (uint256 shares, uint256 assets);
+
+    /// @notice Claims the proceeds of `shares` settled shares of `controller`'s requests to
+    ///         `receiver`. TrancheVault only, for requests of its tranche. Backs the vault's
+    ///         ERC-7540 `redeem`.
+    /// @dev The vault has already checked the caller and the receiver rule. Takes from the
+    ///      controller's settled requests of that tranche, oldest request first. From a request
+    ///      with `settledShares` and claim `C`, taking `s` shares pays `C * s / settledShares`,
+    ///      rounded down, and lowers both by what was taken; taking all its settled shares pays
+    ///      all of `C`. Each payment is one `IPoolCore.payClaim`. Reverts when `shares` exceeds
+    ///      `claimableShares(tranche, controller)`; the vault has checked that first.
+    /// @return assets Assets PoolCore transferred to `receiver`, in total.
+    function claimShares(address controller, address receiver, uint256 shares) external returns (uint256 assets);
+
+    /// @notice Claims exactly `assets` of `controller`'s settled proceeds to `receiver`.
+    ///         TrancheVault only, for requests of its tranche. Backs the vault's ERC-7540
+    ///         `withdraw`.
+    /// @dev As `claimShares`, oldest request first, with the amount given in assets. Taking `a`
+    ///      assets from a request with `settledShares` and claim `C` lowers its settled shares
+    ///      by `settledShares * a / C`, rounded up. Reverts when `assets` exceeds
+    ///      `claimableAssets(tranche, controller)`.
+    /// @return shares Settled shares the claim used up, in total.
+    function claimAssets(address controller, address receiver, uint256 assets) external returns (uint256 shares);
 
     // ------------------------------------------------------------------
     // PoolCore calls
@@ -141,7 +169,7 @@ interface IRedemptionQueueV3 is IV3Errors {
 
     /// @notice Settles matured requests in the queue's order. PoolCore only.
     /// @dev For each request it selects, the queue calls `IPoolCore.settleRequest`, which burns the
-    ///      shares and credits the pull claim. The queue never settles a request before its
+    ///      shares the vault holds for it and credits the pull claim. The queue never settles a request before its
     ///      `matureAt`, never commits more than `maxAssetsAvailable` in total, and visits at most
     ///      `maxRequests` requests. A request PoolCore settles only in part stays queued with the
     ///      remainder and keeps its place, as V2.2. Returns (0, 0) when nothing is due (plan
@@ -196,6 +224,24 @@ interface IRedemptionQueueV3 is IV3Errors {
     /// @notice Number of active requests of `owner`: those with unsettled shares or unclaimed proceeds.
     function activeRequestCount(address owner) external view returns (uint256);
 
+    /// @notice Number of active requests `controller` controls, on both tranches.
+    function controlledRequestCount(address controller) external view returns (uint256);
+
+    /// @notice A page of the ids of the active requests `controller` controls, oldest first: the
+    ///         order in which `claimShares` and `claimAssets` take from them.
+    function controlledRequestIds(address controller, uint256 offset, uint256 limit)
+        external
+        view
+        returns (uint256[] memory requestIds);
+
+    /// @notice Settled, unclaimed shares of the requests of `tranche` that `controller` controls:
+    ///         the vault's ERC-7540 `maxRedeem(controller)`. O(1).
+    function claimableShares(Tranche tranche, address controller) external view returns (uint256 shares);
+
+    /// @notice Unclaimed proceeds of the requests of `tranche` that `controller` controls, in
+    ///         assets: the vault's ERC-7540 `maxWithdraw(controller)`. O(1).
+    function claimableAssets(Tranche tranche, address controller) external view returns (uint256 assets);
+
     /// @notice A page of `owner`'s active request ids (plan section 11.2). Order is not stable
     ///         across calls that add or remove requests.
     function activeRequestIds(address owner, uint256 offset, uint256 limit)
@@ -210,7 +256,8 @@ interface IRedemptionQueueV3 is IV3Errors {
     /// @notice Unsettled shares of `tranche` in the bucket of `day` (unix timestamp / 1 days).
     function scheduledSharesByDay(Tranche tranche, uint256 day) external view returns (uint256 shares);
 
-    /// @notice All unsettled shares of `tranche`. Equals the vault's `totalLockedShares`.
+    /// @notice All unsettled shares of `tranche`. Equals the vault's own share balance,
+    ///         `vault.balanceOf(address(vault))`.
     function totalPendingShares(Tranche tranche) external view returns (uint256 shares);
 
     /// @notice Earliest day holding an unsettled request of either tranche, or 0 when the queue is empty.

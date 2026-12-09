@@ -9,48 +9,74 @@ import {IV3Errors} from "./IV3Errors.sol";
 import {Tranche} from "./V3Types.sol";
 
 /// @title ITrancheVault
-/// @notice Share token of one tranche of a V3 pool: a non-rebasing ERC-20 with an ERC-4626 deposit
-///         side, an asynchronous redemption side shaped after ERC-7540, and in-place escrow of
-///         queued shares. It holds no assets; custody and pricing inputs are on PoolCore.
-///         Invariants: docs/v3/invariants.md.
+/// @notice Share token of one tranche of a V3 pool: a non-rebasing ERC-20 with a synchronous
+///         ERC-4626 deposit side and an asynchronous redemption side that complies with
+///         ERC-7540. It holds the shares of unsettled redemption requests and no assets; custody
+///         of assets and pricing inputs are on PoolCore. Invariants: docs/v3/invariants.md.
 /// @dev One vault per tranche, deployed as an EIP-1167 clone. This is the only contract an investor,
 ///      feeder vault, marketplace or agent calls to deposit, request, cancel and claim.
 ///
-///      ---- ERC-4626 functions: V3 semantics -------------------------------------------------
+///      ---- Deposits: ERC-4626, synchronous ---------------------------------------------------
 ///      `totalAssets()`       The tranche's realized capital (`IPoolCore.trancheCapital`). V2.2
 ///                            returned liquid assets only; that figure is `IPoolCore.availableLiquidity`.
-///      `previewRedeem(s)`    Assets for `s` shares at the realized share price, after the exit fee,
-///                            rounded down. Excludes accrued, unrealized interest. This is the price
-///                            used at settlement and the marketplace floor (plan section 8.4).
-///      `previewWithdraw(a)`  Shares needed for `a` assets at the realized price, after the exit fee,
-///                            rounded up.
+///      `convertToShares` / `convertToAssets`  Realized share price, no fees, rounded down. They
+///                            never revert: this is the share price on chain.
 ///      `previewDeposit(a)`   Shares for `a` assets, after the entry fee, rounded down. No reward distributor:
 ///                            priced against realized capital plus the tranche's accrued profits.
 ///                            With one: against realized capital only.
 ///      `previewMint(s)`      Assets needed for `s` shares at the same price as `previewDeposit`,
 ///                            rounded up. This is the marketplace ceiling (plan section 8.4).
-///      `convertToShares` / `convertToAssets`  Realized share price, no fees, rounded down.
 ///      `deposit(a, r)`       Synchronous. The deposit must pass
 ///                            `depositPermissions.checkDeposit(caller, r, a)`
 ///                            (`ComplianceRejected`). Transfers `a` assets from the caller to PoolCore.
 ///      `mint(s, r)`          Disabled, as in V2.2. Reverts
 ///                            `FunctionNotSupported(mint.selector)`; `maxMint` returns 0.
-///      `redeem(s, r, o)` / `withdraw(a, r, o)`
-///                            Instant path, all or revert: `maxRedeem` stays honest and a
-///                            zero-notice pool works as a plain ERC-4626 vault. An exit that cannot
-///                            be paid at once is queued with `requestRedeem`, which also works with
-///                            a zero notice period. Succeeds only when the whole amount can be
-///                            requested, settled and claimed in this call: `noticePeriod == 0`, no
-///                            earlier matured request is waiting and liquidity covers it. Otherwise
-///                            reverts with OpenZeppelin's `ERC4626ExceededMaxRedeem(owner, shares,
-///                            max)` / `ERC4626ExceededMaxWithdraw(owner, assets, max)`. Nothing is
-///                            queued: use `requestRedeem` for that. Authorization and receiver rules
-///                            are those of `requestRedeem` followed by `claimRedeem`.
-///      `maxRedeem(o)` / `maxWithdraw(o)`
-///                            The largest amount the instant path accepts for `o` now; 0 whenever
-///                            `noticePeriod != 0`.
 ///      `maxDeposit(r)`       0 when `depositPermissions.checkHolder(r)` refuses or the pool is closed
 ///                            (`IPoolCore.closed`), otherwise `type(uint256).max`.
+///
+///      ---- Redemptions: ERC-7540, asynchronous ------------------------------------------------
+///      Redemptions follow ERC-7540 in full. `supportsInterface` returns true for ERC-165
+///      (0x01ffc9a7), the ERC-7540 operator interface (0xe3bc4e65), ERC-7540 asynchronous
+///      redemption (0x620ee8e4) and ERC-7575 (0x2f0a18c5). An exit has three steps:
+///      1. Request. `requestRedeem` moves the shares out of the owner's balance into the vault's
+///         own (`balanceOf(address(this))`), where they stay until they are settled or the
+///         request is cancelled. They still count in `totalSupply` and still take the tranche's
+///         gains and losses: a request is priced when it settles, not when it is made.
+///      2. Settlement. Once the request has matured and the pool has the cash, PoolCore burns
+///         the shares and sets their value, less the exit fee, aside for the request, which is
+///         then claimable. No asset is pushed to anyone.
+///      3. Claim. `redeem(shares, receiver, controller)` and `withdraw(assets, receiver,
+///         controller)` are the ERC-7540 claim functions. They pay out settled requests of
+///         `controller` and do nothing else: they burn no share and move no price.
+///         `claimRedeem(requestId, receiver)` claims one request by its id.
+///      `previewRedeem(s)` / `previewWithdraw(a)`
+///                            Always revert (`FunctionNotSupported`), as ERC-7540 requires: the
+///                            price of a redemption is not known when it is requested.
+///                            `quoteRedeem` gives the figure as it stands now.
+///      `maxRedeem(c)` / `maxWithdraw(c)`
+///                            Shares / assets `c` can claim now: the settled, unclaimed part of
+///                            the requests it controls on this vault.
+///      `redeem(s, r, c)` / `withdraw(a, r, c)`
+///                            The claim of step 3. The caller is `c` or an operator of `c`
+///                            (`Unauthorized(caller, VaultRoles.CONTROLLER_OR_OPERATOR)`); the
+///                            receiver rule is that of `claimRedeem`. They take from `c`'s
+///                            settled requests oldest first, and revert with OpenZeppelin's
+///                            `ERC4626ExceededMaxRedeem(c, s, max)` / `ERC4626ExceededMaxWithdraw(c,
+///                            a, max)` above what is claimable. `redeem` rounds the assets down,
+///                            `withdraw` rounds the shares up. Both emit the ERC-4626 `Withdraw`
+///                            event, with the controller as its `owner`.
+///      There is no exit in one call. With a zero notice period, liquidity and nothing queued
+///      ahead, `requestRedeem` leaves the request claimable when it returns, because it ends by
+///      settling matured requests: a smart account batches `requestRedeem` and `redeem` in one
+///      transaction, any other account sends them one after the other. The V2.2 one-call
+///      `redeem` has no counterpart.
+///      A request may name any controller, so an account can become the controller of requests
+///      it did not ask for; they only add to what it can claim. `redeem` and `withdraw` visit
+///      the controller's settled requests oldest first and stop when the amount is reached;
+///      `claimRedeem` claims one request without visiting any other.
+///      Two additions lie outside what ERC-7540 defines: `cancelRedeemRequest`, which is
+///      synchronous (the standard has no cancellation; this is not the asynchronous cancel of
+///      draft ERC-7887), and a narrower rule on whom an operator may pay (`setOperator`).
 ///
 ///      ---- Exits are not gated ----------------------------------------------------------------
 ///      V3 has no redeem permissions. V2.2 asked a `redeemPermissions` contract about the
@@ -61,18 +87,6 @@ import {Tranche} from "./V3Types.sol";
 ///      `depositPermissions`. A lockup is a matter of the notice period and of `minDelay`, not
 ///      of a permission.
 ///
-///      ---- Relation to ERC-7540 ---------------------------------------------------------------
-///      The request, operator and view functions below have the exact ERC-7540 signatures and
-///      events. PROVISIONAL(G1): three behaviours the plan requires are not allowed by ERC-7540
-///      for an asynchronous redemption vault; the plan's behaviours win and this vault does not
-///      report the ERC-7540 async-redeem interface id.
-///      1. `previewRedeem` / `previewWithdraw` return a price; ERC-7540 says they MUST revert.
-///      2. Queued shares stay in `balanceOf(owner)` under `lockedShares[owner]`; ERC-7540 says
-///         shares MUST leave the owner's custody at `requestRedeem`.
-///      3. Proceeds are claimed per request with `claimRedeem(requestId, receiver)`; ERC-7540 claims
-///         through `redeem` / `withdraw` per controller and defines no claim by request id.
-///      `supportsInterface` returns true for ERC-165 (0x01ffc9a7), the ERC-7540 operator interface
-///      (0xe3bc4e65) and ERC-7575 (0x2f0a18c5), and false for ERC-7540 async redeem (0x620ee8e4).
 interface ITrancheVault is IERC4626, IERC20Permit, IERC5267, IERC165, IV3Errors {
     // ------------------------------------------------------------------
     // Errors (generic errors: IV3Errors; ERC-20 / ERC-4626 errors: OpenZeppelin IERC20Errors, ERC4626)
@@ -92,10 +106,6 @@ interface ITrancheVault is IERC4626, IERC20Permit, IERC5267, IERC165, IV3Errors 
 
     /// @notice The function exists for interface compatibility but is disabled.
     error FunctionNotSupported(bytes4 selector);
-
-    /// @notice A transfer, burn or new request needs more shares than `owner` holds unlocked.
-    /// @param unlocked `balanceOf(owner) - lockedShares(owner)`.
-    error InsufficientUnlockedShares(address owner, uint256 requested, uint256 unlocked);
 
     /// @notice A caller acting for `owner` tried to name a controller other than `owner`.
     error ControllerMustBeOwner(address caller, address owner, address controller);
@@ -145,15 +155,16 @@ interface ITrancheVault is IERC4626, IERC20Permit, IERC5267, IERC165, IV3Errors 
     function rewardHook() external view returns (address);
 
     // ------------------------------------------------------------------
-    // In-place escrow (plan section 4.1)
+    // Shares held for redemption requests
     // ------------------------------------------------------------------
 
-    /// @notice Shares of `owner` committed to unsettled redemption requests. They stay in
-    ///         `balanceOf(owner)`, keep earning, and cannot be transferred or requested again.
-    function lockedShares(address owner) external view returns (uint256);
-
-    /// @notice Sum of `lockedShares` over all owners.
-    function totalLockedShares() external view returns (uint256);
+    /// @notice Shares of `owner` the vault holds for `owner`'s unsettled redemption requests.
+    ///         They are in the vault's own balance, not in `balanceOf(owner)`.
+    /// @dev The sum over all owners is `balanceOf(address(this))`, which is also the queue's
+    ///      `totalPendingShares(tranche)`: the vault holds shares for no other reason
+    ///      (invariants NTC-1, NTC-5). Nobody can transfer, approve or request them; they leave
+    ///      only burned at settlement or returned to their owner by a cancellation.
+    function escrowedShares(address owner) external view returns (uint256);
 
     // ------------------------------------------------------------------
     // Operators (ERC-7540; plan sections 8.2 and 11.1)
@@ -163,7 +174,8 @@ interface ITrancheVault is IERC4626, IERC20Permit, IERC5267, IERC165, IV3Errors 
     function isOperator(address controller, address operator) external view returns (bool status);
 
     /// @notice ERC-7540. Approves or revokes `operator` for the caller. Always returns true.
-    /// @dev An operator can request, cancel and claim for the caller. What it claims is paid to
+    /// @dev An operator can request, cancel and claim for the caller, as in ERC-7540. This
+    ///      vault adds one restriction the standard does not have: what an operator claims is paid to
     ///      the caller and to no one else, and it can never name a controller other than the
     ///      caller. There is no list of other addresses an operator may pay.
     function setOperator(address operator, bool approved) external returns (bool success);
@@ -173,33 +185,36 @@ interface ITrancheVault is IERC4626, IERC20Permit, IERC5267, IERC165, IV3Errors 
     // ------------------------------------------------------------------
 
     /// @notice ERC-7540. Requests redemption of `shares` of `owner`, maturing after the pool's
-    ///         notice period. Same as the five-argument overload with `minDelay == 0` and no
-    ///         idempotency key.
+    ///         notice period, and takes the shares into the vault. Same as the five-argument
+    ///         overload with `minDelay == 0` and no idempotency key.
     function requestRedeem(uint256 shares, address controller, address owner) external returns (uint256 requestId);
 
     /// @notice Requests redemption of `shares` of `owner`.
-    /// @dev Authorization: the caller is `owner`, or an operator of `owner`, or holds an ERC-20
+    /// @dev Authorization, as ERC-7540: the caller is `owner`, or an operator of `owner`, or holds an ERC-20
     ///      allowance from `owner` of at least `shares` (which is consumed), otherwise
     ///      `Unauthorized(caller, VaultRoles.OWNER_OR_OPERATOR)`. A caller other than `owner` must pass
     ///      `controller == owner` (`ControllerMustBeOwner`). No permissions contract is asked.
     ///
-    ///      Effects: `lockedShares[owner] += shares` (reverts `InsufficientUnlockedShares` if `owner`
-    ///      has fewer unlocked shares); the queue records the request, which waits for the longer
-    ///      of the notice period and `minDelay` (`IRedemptionQueueV3.requestRedeem` gives the
-    ///      exact `matureAt`); emits `RedeemRequest`.
-    ///      No reward hook call is made: balances do not change. The call then settles matured
-    ///      requests, so with `noticePeriod == 0`, liquidity and nothing queued ahead, the request is
-    ///      claimable when this returns.
+    ///      Effects: `shares` move from `owner` to the vault (OpenZeppelin's
+    ///      `ERC20InsufficientBalance` if `owner` holds fewer) and `escrowedShares[owner]` rises
+    ///      by `shares`; the queue records the request, which waits for the longer of the
+    ///      notice period and `minDelay` (`IRedemptionQueueV3.requestRedeem` gives the exact
+    ///      `matureAt`); emits `RedeemRequest`.
+    ///      The move is not a transfer between holders: no deposit permission is checked, and
+    ///      no reward hook call is made, so for a reward distributor the shares stay the
+    ///      owner's and keep earning until they are burned (`IRewardHook`). The call then
+    ///      settles matured requests, so with `noticePeriod == 0`, liquidity and nothing queued
+    ///      ahead, the request is claimable when this returns.
     /// @param shares Shares to redeem. Non-zero.
     /// @param controller Account that will control the request: it can cancel and claim.
-    /// @param owner Account whose shares are locked.
+    /// @param owner Account whose shares the vault takes.
     /// @param minDelay Shortest time, in seconds from the block of this call, the caller wants
-    ///        the shares to stay locked before they can settle (0 for none). It does not add to
+    ///        the request to wait before it can settle (0 for none). It does not add to
     ///        the notice period: the request waits for the longer of the two. It is a duration,
     ///        not a date, so a caller who wants 30 days passes 30 days whenever the transaction
     ///        lands. Reverts in the queue if above its `maxUnlockHorizon`.
     /// @param idempotencyKey Client-chosen key, or zero for none. A non-zero key can be used once per
-    ///        `owner` (`DuplicateRequest`), so a retried transaction cannot lock shares twice.
+    ///        `owner` (`DuplicateRequest`), so a retried transaction cannot request twice.
     ///        V3.0 has no signed-request path, so the key is the only replay protection a
     ///        request needs; there is no EIP-712 nonce for requests.
     /// @return requestId The new request's id. Ids are unique per pool and never zero.
@@ -214,30 +229,43 @@ interface ITrancheVault is IERC4626, IERC20Permit, IERC5267, IERC165, IV3Errors 
     /// @notice The request id `owner` created with `idempotencyKey`, or 0.
     function requestIdByKey(address owner, bytes32 idempotencyKey) external view returns (uint256 requestId);
 
-    /// @notice ERC-7540. Shares of request `requestId` still locked and unsettled, if `controller`
-    ///         controls it; otherwise 0.
+    /// @notice ERC-7540. Shares of request `requestId` the vault still holds, unsettled, if
+    ///         `controller` controls it; otherwise 0. Never reverts.
     function pendingRedeemRequest(uint256 requestId, address controller) external view returns (uint256 shares);
 
     /// @notice ERC-7540. Shares of request `requestId` already settled whose proceeds are unclaimed,
     ///         if `controller` controls it; otherwise 0. The proceeds are `IPoolCore.pendingClaims`.
     function claimableRedeemRequest(uint256 requestId, address controller) external view returns (uint256 shares);
 
-    /// @notice Cancels the unsettled part of a request and unlocks its shares at once (plan
-    ///         sections 4.1 and 8.1).
+    /// @notice Cancels the unsettled part of a request and returns its shares to the request's
+    ///         owner at once (plan sections 4.1 and 8.1). Not part of ERC-7540.
     /// @dev Caller must be the request's controller or an operator of the controller
     ///      (`Unauthorized(caller, VaultRoles.CONTROLLER_OR_OPERATOR)`). Works before and after maturity, as
-    ///      long as shares remain unsettled. Proceeds already settled stay claimable. This is not
-    ///      the asynchronous cancel of draft ERC-7887, which has a different signature.
-    /// @return sharesUnlocked Shares released from `lockedShares[owner]`.
-    function cancelRedeemRequest(uint256 requestId) external returns (uint256 sharesUnlocked);
+    ///      long as shares remain unsettled. Proceeds already settled stay claimable. The shares
+    ///      go back to the owner they came from, with no deposit permission check and no
+    ///      reward hook call, as on the way in. This is not the asynchronous cancel of draft
+    ///      ERC-7887, which has a different signature.
+    /// @return sharesReturned Shares moved from the vault back to the request's owner.
+    function cancelRedeemRequest(uint256 requestId) external returns (uint256 sharesReturned);
 
-    /// @notice Pulls the settled proceeds of a request to `receiver`.
+    /// @notice What `shares` would settle for now: their value at the realized share price, less
+    ///         the exit fee, rounded down. Excludes accrued, unrealized interest.
+    /// @dev Indicative: a request is priced when it settles, so this is not a promise to a
+    ///      request made now. It is the figure a settlement would use if it ran in this block,
+    ///      and the marketplace floor (plan section 8.4). ERC-7540 forbids `previewRedeem` on
+    ///      this vault; this view carries the same number under a name the standard does not
+    ///      reserve.
+    function quoteRedeem(uint256 shares) external view returns (uint256 assets);
+
+    /// @notice Pays all the settled, unclaimed proceeds of one request to `receiver`. Not part
+    ///         of ERC-7540, whose claim functions (`redeem`, `withdraw`) take no request id.
     /// @dev Caller must be the request's controller or an operator of the controller. When the
     ///      caller is not the controller, `receiver` must be the controller
     ///      (`ReceiverNotAllowed`). No permissions contract is asked: V2.2 checked a redemption's
     ///      owner and receiver at payout, V3 checks neither.
     ///      The queue reverts `NothingToClaim` if nothing is settled, or `NoticeNotMatured` if the
-    ///      request has not matured.
+    ///      request has not matured. Emits the ERC-4626 `Withdraw` event, as `redeem` and
+    ///      `withdraw` do, with the controller as its `owner`.
     /// @return assets Assets transferred to `receiver`.
     function claimRedeem(uint256 requestId, address receiver) external returns (uint256 assets);
 
@@ -270,7 +298,7 @@ interface ITrancheVault is IERC4626, IERC20Permit, IERC5267, IERC165, IV3Errors 
     // Switching from Senior to Junior
     // ------------------------------------------------------------------
 
-    /// @notice Converts `shares` unlocked Senior shares of the caller into Junior shares for
+    /// @notice Converts `shares` Senior shares of the caller into Junior shares for
     ///         `receiver`, in one call and with no notice period. Exists on the Senior vault only.
     /// @dev No asset is paid out: capital moves from the Senior tranche to the Junior tranche
     ///      (`IPoolCore.switchTranche`). That adds first-loss cover and lowers nothing a borrower
@@ -284,8 +312,8 @@ interface ITrancheVault is IERC4626, IERC20Permit, IERC5267, IERC165, IV3Errors 
     ///
     ///      Checks. The switch must pass the Junior vault's deposit permissions for the value
     ///      moved, `checkDeposit(caller, receiver, assets)` (`ComplianceRejected`). Reverts
-    ///      `InsufficientUnlockedShares` when the caller holds
-    ///      fewer unlocked shares, `SlippageExceeded` when fewer than `minJuniorSharesOut` would
+    ///      OpenZeppelin's `ERC20InsufficientBalance` when the caller holds
+    ///      fewer shares, `SlippageExceeded` when fewer than `minJuniorSharesOut` would
     ///      be minted, `IPoolCore.PoolIsClosed` in a closed pool,
     ///      `IPoolCore.TrancheNotConfigured` in a single-tranche pool, and
     ///      `FunctionNotSupported(switchToJunior.selector)` on a Junior vault.
@@ -359,11 +387,12 @@ interface ITrancheVault is IERC4626, IERC20Permit, IERC5267, IERC165, IV3Errors 
     // PoolCore calls
     // ------------------------------------------------------------------
 
-    /// @notice Burns locked shares of `owner` at settlement. PoolCore only.
-    /// @dev Lowers `lockedShares[owner]` by `shares` and burns all of them; the exit fee is taken
-    ///      in assets by PoolCore. This is the only path that reduces `balanceOf(owner)` below
-    ///      what the lock check would allow (invariant NTC-2). Notifies the reward hook like any
-    ///      other burn.
+    /// @notice Burns `shares` the vault holds for a request of `owner`, at settlement. PoolCore
+    ///         only.
+    /// @dev Burns them from the vault's own balance and lowers `escrowedShares[owner]` by
+    ///      `shares`; the exit fee is taken in assets by PoolCore. Apart from a cancellation,
+    ///      this is the only way shares leave the vault's balance (invariant NTC-2). The reward
+    ///      hook is told of a burn from `owner`: for it, the shares never left the owner.
     function burnForSettlement(address owner, uint256 shares) external;
 
     /// @notice Mints to `receiver` the shares a deposit of `assets` by `account` would mint,

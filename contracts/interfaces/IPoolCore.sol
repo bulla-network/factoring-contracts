@@ -194,8 +194,8 @@ interface IPoolCore is IV3Errors, IPayeeSource {
         address indexed module, uint256 recoveredAssets, uint256 seniorRestored, uint256 juniorRestored, uint256 surplus
     );
 
-    /// @notice Locked shares of a redemption request were burned and their value, less the exit
-    ///         fee, moved into the request's pull claim.
+    /// @notice Shares the vault held for a redemption request were burned and their value, less
+    ///         the exit fee, moved into the request's pull claim.
     /// @param sharesBurned Shares burned. Every settled share is burned.
     /// @param assets Assets added to the request's pull claim, net of the exit fee.
     /// @param feeAssets Exit fee, credited to the fee escrow; 0 when `exitFeeBps == 0`. Tranche
@@ -234,7 +234,7 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///         pool closed for good. Emitted once in the life of a pool.
     event PoolClosed(Tranche indexed wipedOutTranche);
 
-    /// @notice A pull claim was paid out.
+    /// @notice A pull claim was paid out, in whole or in part.
     event ClaimPaid(uint256 indexed requestId, address indexed receiver, uint256 assets);
 
     event CreditModuleProposed(address indexed module, uint64 activatableAt);
@@ -354,7 +354,8 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     // ------------------------------------------------------------------
 
     /// @notice Realized capital of `tranche`, in assets: deposits plus realized gains, minus settled
-    ///         redemptions and realized losses. `previewRedeem` prices against this figure.
+    ///         redemptions and realized losses. A settlement, and the vault's `quoteRedeem`, price
+    ///         against this figure.
     function trancheCapital(Tranche tranche) external view returns (uint256);
 
     /// @notice The tranche's share of interest accrued but not yet realized across all credit
@@ -375,8 +376,8 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     /// @notice Assets one credit module has drawn and not yet returned or written off.
     function drawnCapitalOf(address module) external view returns (uint256);
 
-    /// @notice Assets owed to one settled, unclaimed redemption request. Ring-fenced: excluded from
-    ///         tranche capital and from `availableLiquidity`.
+    /// @notice Assets owed to one redemption request for its settled shares and not claimed yet.
+    ///         Ring-fenced: excluded from tranche capital and from `availableLiquidity`.
     function pendingClaims(uint256 requestId) external view returns (uint256);
 
     /// @notice Sum of `pendingClaims` over all requests.
@@ -591,8 +592,8 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     // Redemption queue calls
     // ------------------------------------------------------------------
 
-    /// @notice Settles up to `shares` locked shares of one matured request: burns them at the
-    ///         realized share price and moves their value into `pendingClaims[requestId]`.
+    /// @notice Settles up to `shares` shares the vault holds for one matured request: burns them
+    ///         at the realized share price and moves their value into `pendingClaims[requestId]`.
     /// @dev Caller must be the pool's redemption queue. PoolCore does not check maturity: the queue
     ///      is responsible for calling this only for matured requests (invariant NTC-3).
     ///
@@ -619,13 +620,15 @@ interface IPoolCore is IV3Errors, IPayeeSource {
         external
         returns (uint256 sharesSettled, uint256 assets);
 
-    /// @notice Pays the whole of `pendingClaims[requestId]` to `receiver` and zeroes it.
+    /// @notice Pays `assets` of `pendingClaims[requestId]` to `receiver` and lowers the claim by
+    ///         that amount.
     /// @dev Caller must be the pool's redemption queue, which has already established that the
-    ///      claimant may claim to `receiver`. Reverts `ZeroAmount` when the claim is zero.
-    ///      A transfer failure (for example a blocklisted receiver) reverts this call only; it
-    ///      cannot affect any other request (invariant NTC-9).
-    /// @return assets Assets transferred.
-    function payClaim(uint256 requestId, address receiver) external returns (uint256 assets);
+    ///      claimant may claim to `receiver` and how much of the claim this payment takes: all of
+    ///      it for a claim by request id, part of it when an ERC-7540 `redeem` or `withdraw`
+    ///      stops inside a request. Reverts `ZeroAmount` when `assets` is zero and when it exceeds
+    ///      the claim. A transfer failure (for example a blocklisted receiver) reverts this call
+    ///      only; it cannot affect any other request (invariant NTC-9).
+    function payClaim(uint256 requestId, address receiver, uint256 assets) external;
 
     // ------------------------------------------------------------------
     // Permissionless keeper entrypoints (idempotent: a no-op returns zero, never reverts)
