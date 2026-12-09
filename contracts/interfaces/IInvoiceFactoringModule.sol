@@ -49,7 +49,7 @@ import {IUnderwriterModule} from "./IUnderwriterModule.sol";
 ///      and it can still be unfactored; what comes in then is a recovery. PAID and UNFACTORED
 ///      are final. An invoice becomes IMPAIRED through two entry points that differ only in who
 ///      calls and whether the insurer pays: `impairInvoice` (the insurer, which pays its payout)
-///      and `writeOffInvoice` (the underwriter or the pool owner, no payout). Both leave the
+///      and `writeOffInvoice` (the underwriter module or the pool owner, no payout). Both leave the
 ///      same state, emit the carried `InvoiceImpaired` event and are followed by the same
 ///      recovery order. "Impaired" below covers both.
 ///
@@ -59,17 +59,14 @@ import {IUnderwriterModule} from "./IUnderwriterModule.sol";
 ///      it, which it may do at once on a cancelled invoice and which it pays for itself, or
 ///      the invoice passes its impairment date and is impaired like any other. A debtor cannot
 ///      reject a claim it has accepted (`isBinding` on the adapter), so a pool that funds only
-///      accepted invoices does not meet this case; that rule belongs to the underwriter, not
-///      to this module.
-///      The invoice protocol lets a debtor accept ahead of time, once and not per invoice:
-///      with `BullaApprovalRegistry.approveCreateClaim`, or the signed `permitCreateClaim`,
-///      and `isBindingAllowed`, a debtor allows a contract to create, a number of times the
-///      debtor chooses, claims that bind it from creation. Such a claim is accepted before
-///      the pool funds it, in the same transaction if need be. The approval names a contract,
-///      not a creditor: which creditors may use it is that contract's rule, and the
-///      underwriter module is the place for it (DEV-3282). `BullaInvoice` as installed does
-///      not offer it to creditors: it creates every invoice on behalf of its caller, and only
-///      a claim created on behalf of the debtor can be bound at creation.
+///      accepted invoices does not meet this case; that rule belongs to the underwriter
+///      module, not to this module, and the debtor accepts each invoice itself.
+///      The pool does not bind a debtor on the debtor's behalf. The invoice protocol has a
+///      standing approval by which a debtor lets a contract create claims that bind it from
+///      creation (`BullaApprovalRegistry.approveCreateClaim` with `isBindingAllowed`), and V3
+///      does not use it: the approval limits which contract may use it and how many times,
+///      but neither the creditor nor the amount, so a contract that let creditors use it would
+///      let them create debts the debtor never saw.
 ///
 ///      Fees and premiums. The module keeps none of them. In the call that books one, it hands
 ///      it to the pool's `IFeeEscrow` (`IPoolCore.feeEscrow()`) with one `credit` call for all
