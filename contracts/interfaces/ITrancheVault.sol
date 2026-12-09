@@ -48,9 +48,18 @@ import {Tranche} from "./V3Types.sol";
 ///                            are those of `requestRedeem` followed by `claimRedeem`.
 ///      `maxRedeem(o)` / `maxWithdraw(o)`
 ///                            The largest amount the instant path accepts for `o` now; 0 whenever
-///                            `noticePeriod != 0` or `o` fails `redeemPermissions`.
+///                            `noticePeriod != 0`.
 ///      `maxDeposit(r)`       0 when `depositPermissions.isAllowed(r)` is false or the pool is closed
 ///                            (`IPoolCore.closed`), otherwise `type(uint256).max`.
+///
+///      ---- Exits are not gated ----------------------------------------------------------------
+///      V3 has no redeem permissions. V2.2 asked a `redeemPermissions` contract about the
+///      caller, the owner and the receiver of every redemption; in practice it was the deposit
+///      permissions contract a second time, and it let a pool owner refuse an investor's exit.
+///      In V3 no permissions contract is consulted when an exit is requested, cancelled,
+///      settled or claimed. Deposits, switches into a vault and share transfers stay gated by
+///      `depositPermissions`. A lockup is a matter of the notice period and of `minDelay`, not
+///      of a permission.
 ///
 ///      ---- Relation to ERC-7540 ---------------------------------------------------------------
 ///      The request, operator and view functions below have the exact ERC-7540 signatures and
@@ -115,7 +124,6 @@ interface ITrancheVault is IERC4626, IERC20Permit, IERC5267, IERC165, IV3Errors 
 
     event FeesChanged(uint16 entryFeeBps, uint16 exitFeeBps);
     event DepositPermissionsChanged(address newAddress);
-    event RedeemPermissionsChanged(address newAddress);
 
     // ------------------------------------------------------------------
     // Wiring views
@@ -174,8 +182,7 @@ interface ITrancheVault is IERC4626, IERC20Permit, IERC5267, IERC165, IV3Errors 
     /// @dev Authorization: the caller is `owner`, or an operator of `owner`, or holds an ERC-20
     ///      allowance from `owner` of at least `shares` (which is consumed), otherwise
     ///      `Unauthorized(caller, VaultRoles.OWNER_OR_OPERATOR)`. A caller other than `owner` must pass
-    ///      `controller == owner` (`ControllerMustBeOwner`). The caller and `owner` must pass
-    ///      `redeemPermissions` (`ComplianceRejected`).
+    ///      `controller == owner` (`ControllerMustBeOwner`). No permissions contract is asked.
     ///
     ///      Effects: `lockedShares[owner] += shares` (reverts `InsufficientUnlockedShares` if `owner`
     ///      has fewer unlocked shares); the queue records the request, which waits for the longer
@@ -228,10 +235,8 @@ interface ITrancheVault is IERC4626, IERC20Permit, IERC5267, IERC165, IV3Errors 
     /// @notice Pulls the settled proceeds of a request to `receiver`.
     /// @dev Caller must be the request's controller or an operator of the controller. When the
     ///      caller is not the controller, `receiver` must be the controller
-    ///      (`ReceiverNotAllowed`). The controller and `receiver` must pass
-    ///      `redeemPermissions` (`ComplianceRejected`); the proceeds stay claimable until they do.
-    ///      V2.2 checks a redemption's owner and receiver at payout. V3 has no receiver until the
-    ///      claim, so the owner is checked at settlement and the receiver at the claim.
+    ///      (`ReceiverNotAllowed`). No permissions contract is asked: V2.2 checked a redemption's
+    ///      owner and receiver at payout, V3 checks neither.
     ///      The queue reverts `NothingToClaim` if nothing is settled, or `NoticeNotMatured` if the
     ///      request has not matured.
     /// @return assets Assets transferred to `receiver`.
@@ -317,9 +322,6 @@ interface ITrancheVault is IERC4626, IERC20Permit, IERC5267, IERC165, IV3Errors 
     ///         switch into this vault, with the amount, and about both sides of every transfer.
     function depositPermissions() external view returns (address);
 
-    /// @notice Permissions contract checked on requests, settlements and claims.
-    function redeemPermissions() external view returns (address);
-
     /// @notice `depositPermissions.isDepositAllowed(caller, receiver, assets)`, called as this
     ///         vault: whether a deposit of `assets` by `caller` for `receiver` would pass.
     ///         Permissions contracts that key their rules by caller see this vault's address as
@@ -329,9 +331,6 @@ interface ITrancheVault is IERC4626, IERC20Permit, IERC5267, IERC165, IV3Errors 
     /// @notice `depositPermissions.isAllowed(account)`, called as this vault: what a share
     ///         transfer checks for each of its two sides.
     function isHolderAllowed(address account) external view returns (bool);
-
-    /// @notice `redeemPermissions.isAllowed(account)`, called as this vault.
-    function isRedeemAllowed(address account) external view returns (bool);
 
     /// @notice Entry and exit fees in bps. Both default to 0 and are bounded by the pool's `maxFeeBps`.
     /// @dev Fees are paid in the pool asset, never in shares. The entry fee is taken out of the
@@ -353,9 +352,6 @@ interface ITrancheVault is IERC4626, IERC20Permit, IERC5267, IERC165, IV3Errors 
     ///         adapter described there.
     function setDepositPermissions(address newDepositPermissions) external;
 
-    /// @notice Replaces the redeem permissions contract. Pool owner only. Non-zero.
-    function setRedeemPermissions(address newRedeemPermissions) external;
-
     // ------------------------------------------------------------------
     // PoolCore calls
     // ------------------------------------------------------------------
@@ -376,10 +372,6 @@ interface ITrancheVault is IERC4626, IERC20Permit, IERC5267, IERC165, IV3Errors 
     function mintForSwitch(address account, address receiver, uint256 assets)
         external
         returns (uint256 shares, uint256 feeAssets);
-
-    /// @notice Lowers `lockedShares[owner]` by `shares` without burning, when the queue cancels a
-    ///         request at settlement because the owner lost redeem permission. PoolCore only.
-    function releaseLocked(address owner, uint256 shares) external;
 }
 
 /// @notice `reasonCode` values of `ITrancheVault.ComplianceRejected`: the gate that failed and the
@@ -388,11 +380,10 @@ interface ITrancheVault is IERC4626, IERC20Permit, IERC5267, IERC165, IV3Errors 
 library VaultComplianceReason {
     /// @dev The deposit or the switch as a whole (caller, receiver, amount) was refused.
     uint8 internal constant DEPOSIT = 1;
-    uint8 internal constant REDEEM_CALLER = 2;
-    uint8 internal constant REDEEM_OWNER = 3;
-    uint8 internal constant REDEEM_RECEIVER = 4;
-    uint8 internal constant TRANSFER_FROM = 5;
-    uint8 internal constant TRANSFER_TO = 6;
+    /// @dev The sender of a share transfer may not hold the shares.
+    uint8 internal constant TRANSFER_FROM = 2;
+    /// @dev The recipient of a share transfer may not hold the shares.
+    uint8 internal constant TRANSFER_TO = 3;
 }
 
 /// @notice Role ids the vault names in `IV3Errors.Unauthorized`.

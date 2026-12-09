@@ -18,7 +18,7 @@ import {Tranche} from "./V3Types.sol";
 ///      and settled proceeds are ring-fenced on PoolCore as `pendingClaims[requestId]`. Its mutating
 ///      functions are called only by the pool's TrancheVaults and PoolCore; investors go through
 ///      the vault, `claim` and `cancelRedeemRequest` included, which keeps operator approvals
-///      and compliance checks in one place.
+///      in one place.
 interface IRedemptionQueueV3 is IV3Errors {
     // ------------------------------------------------------------------
     // Types
@@ -41,12 +41,6 @@ interface IRedemptionQueueV3 is IV3Errors {
         uint64 matureAt;
         uint256 pendingShares;
         uint256 settledShares;
-    }
-
-    /// @notice Why a redemption request was cancelled; carried by `RedeemRequestCancelled`.
-    enum CancelReason {
-        BY_CONTROLLER, // the controller or its operator called `cancelRedeemRequest`
-        REDEEM_PERMISSION_REVOKED // the owner failed `redeemPermissions` when the request came up for settlement
     }
 
     // ------------------------------------------------------------------
@@ -86,8 +80,9 @@ interface IRedemptionQueueV3 is IV3Errors {
         uint64 matureAt
     );
 
-    /// @notice The unsettled part of a request was cancelled and its shares unlocked.
-    event RedeemRequestCancelled(uint256 indexed requestId, CancelReason indexed reason, uint256 sharesUnlocked);
+    /// @notice The unsettled part of a request was cancelled by its controller, or the
+    ///         controller's operator, and its shares unlocked. Nothing else cancels a request.
+    event RedeemRequestCancelled(uint256 indexed requestId, uint256 sharesUnlocked);
 
     /// @notice A request has no unsettled shares and no unclaimed proceeds left; it is no longer in
     ///         its owner's active set.
@@ -133,7 +128,7 @@ interface IRedemptionQueueV3 is IV3Errors {
 
     /// @notice Claims a request's settled proceeds to `receiver`. Only the TrancheVault the request
     ///         came from.
-    /// @dev The vault has already checked the caller, the receiver rule and redeem permissions.
+    /// @dev The vault has already checked the caller and the receiver rule.
     ///      Calls `IPoolCore.payClaim(requestId, receiver)`, zeroes `settledShares`, and closes the
     ///      request if nothing is left pending. When nothing is settled, reverts `NoticeNotMatured`
     ///      before maturity and `NothingToClaim` after.
@@ -149,9 +144,8 @@ interface IRedemptionQueueV3 is IV3Errors {
     ///      shares and credits the pull claim. The queue never settles a request before its
     ///      `matureAt`, never commits more than `maxAssetsAvailable` in total, and visits at most
     ///      `maxRequests` requests. A request PoolCore settles only in part stays queued with the
-    ///      remainder and keeps its place, as V2.2; a request whose owner PoolCore reports as
-    ///      blocked is cancelled with reason `REDEEM_PERMISSION_REVOKED`. Returns (0, 0)
-    ///      when nothing is due (plan section 11.5).
+    ///      remainder and keeps its place, as V2.2. Returns (0, 0) when nothing is due (plan
+    ///      section 11.5).
     ///
     ///      Order is the implementation's. `NoticeFifoQueue`: matured day buckets oldest first,
     ///      FIFO within a day, Senior requests before Junior requests. Requests settle by day:

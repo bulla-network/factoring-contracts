@@ -87,15 +87,15 @@ A line that rests on a reading the plan does not settle carries the `PROVISIONAL
 - **NTC-11.** A request id is non-zero, unique across both tranches and never reused; a request's `owner`, `controller`, `tranche`, `submittedAt` and `matureAt` never change. `[S]`
 - **NTC-12.** For every request, shares requested `== pendingShares + settledShares +` shares cancelled; `pendingShares` never rises. `[S]`
 - **NTC-13.** `settleRequest` burns every share it settles, lowers tranche capital by their realized value rounded down, credits the exit fee (rounded up) out of that value to the fee escrow, and raises `C[id]` by the rest: capital lowered `==` claim raised `+` fee credited. `[T]`
-- **NTC-14.** A matured request is never left unsettled, while liquidity is available, because another request is unmatured, blocked by compliance, cancelled, held back by the subordination minimum or part of a tranche with zero capital. `[T]`
+- **NTC-14.** A matured request is never left unsettled, while liquidity is available, because another request is unmatured, cancelled, held back by the subordination minimum or part of a tranche with zero capital. `[T]`
 - **NTC-15.** Among matured requests of one tranche, an earlier day bucket settles before a later one and, within a bucket, an earlier request before a later one; a partly settled request keeps its place; matured Senior requests settle before matured Junior requests. `[T]`
 - **NTC-16.** For `T < noticeHorizon()`, a new request never raises `pendingSharesMaturingBy(t, T)`. `[T]`
 - **NTC-17.** `processRedemptions`, `rebalanceIdle`, `harvestIdleYield` and `reconcileSingleInvoice` return zero and change no state when there is nothing to do; they do not revert. `[T]`
-- **NTC-18.** A request whose owner fails `redeemPermissions` at settlement is cancelled: its shares are unlocked, nothing is burned, no claim is created. `[T]`
+- **NTC-18.** Withdrawn: V3 has no redeem permissions (ACL-3), so no request is cancelled at settlement because of a permission.
 - **NTC-19.** A non-zero idempotency key maps to at most one request per owner, for ever. `[S]`
 - **NTC-20.** `redeem` and `withdraw` either complete in full (shares burned, assets at the receiver, no active request and no claim left behind) or revert; they revert whenever `noticePeriod != 0`. `[T]`
 - **NTC-21.** A failure while settling redemptions at the end of `recordDeposit`, `returnCapital` or `recoverLoss` does not revert the deposit, repayment or recovery. `[T]`
-- **NTC-22.** `requestRedeem`, `cancelRedeemRequest` and `releaseLocked` change no share balance and make no reward hook call. `[T]`
+- **NTC-22.** `requestRedeem` and `cancelRedeemRequest` change no share balance and make no reward hook call. `[T]`
 - **NTC-23.** Unlocked shares stay transferable during a notice period, subject only to ACL-1. `[T]`
 - **NTC-24.** For every `T` from now to before `noticeHorizon()`, `projectedDrawCapacity(T)` is lowered only by a draw and by a loss (a credit loss, an idle-vault loss, and the closing of the pool that a loss causes). No redemption request, cancellation, settlement, claim, deposit, tranche switch, share transfer, proposal or application of a parameter change lowers it by more than the rounding of one share conversion. A paused credit module cannot draw, whatever the figure. `[T]`
 - **NTC-25.** `noticeHorizon()` never decreases, except when the owner lowers the notice period of a closed pool. No request submitted in or after a block matures before the `noticeHorizon()` of that block. `[T]`
@@ -147,11 +147,11 @@ A pool is created with or without a reward distributor, for good. The V3.0 spec 
 
 - **ACL-1.** A share transfer requires `depositPermissions.isAllowed` for both `from` and `to`, and passes no amount. A settlement burn requires it for neither. Shares are minted only by a deposit or a tranche switch, under ACL-2. `[A]`
 - **ACL-2.** `deposit` requires `depositPermissions.isDepositAllowed(caller, receiver, assets)`, with the assets deposited, entry fee included. `switchToJunior` requires the same of the Junior vault's `depositPermissions`, with the value moved. `[A]`
-- **ACL-3.** `redeemPermissions.isAllowed` is required of the caller and the owner at request, of the owner at settlement, and of the controller and the receiver at claim. `[A]`
+- **ACL-3.** No permissions contract is consulted when an exit is requested, cancelled, settled or claimed, and no vault stores a redeem permissions contract: the pool owner cannot refuse or freeze an investor's exit. Only a request's controller, or its operator, cancels a request. `[A]`
 - **ACL-4.** `IPoolCore.recordDeposit` is callable only by the pool's vaults, and `switchTranche` only by the Senior vault. `[A]`
 - **ACL-5.** `IPoolCore.settleRequest` and `payClaim` are callable only by the pool's queue. `[A]`
 - **ACL-6.** `drawCapital` is callable only by an ACTIVE credit module; `returnCapital` and `recoverLoss` by an ACTIVE, PAUSED or RETIRED one. Pausing or retiring a module stops its draws and nothing else. `[A]`
-- **ACL-7.** `ITrancheVault.burnForSettlement`, `releaseLocked` and `mintForSwitch` are callable only by PoolCore. `[A]`
+- **ACL-7.** `ITrancheVault.burnForSettlement` and `mintForSwitch` are callable only by PoolCore. `[A]`
 - **ACL-8.** The queue's `requestRedeem`, `cancelRedeemRequest` and `claim` are callable only by the pool's vaults, each only for requests of its own tranche; `settleMatured` only by PoolCore. `[A]`
 - **ACL-9.** `IRewardDistributor.notifyReward` is callable only by PoolCore, and `onShareBalanceChanged` only by the pool's vaults. `[A]`
 - **ACL-10.** Every setter and every proposal of a delayed change is callable only by the role its NatSpec names (pool owner, or Bulla DAO); applying a delayed change once its delay has elapsed is open to anyone. The owner is read from PoolCore and the DAO from the protocol registry (`IProtocolRegistry.bullaDao()`), each at the moment of the call; no other module stores either. `[A]`
@@ -182,7 +182,7 @@ Rules the V3.0 interfaces impose on a credit module or a rate model added later;
 
 ## 8. V2-equivalence (differential suite, DEV-3251)
 
-A V3 pool is in the V2-equivalence configuration when it has a Senior vault only (`riskTransferBps == 0`, `minJuniorRatioBps == 0`), no reward distributor, `noticePeriod == 0`, no idle vault, zero entry, exit and idle performance fees, no rate model, one `InvoiceFactoringModule` active from creation, `adminFeeRecipient` the owner and the registry's `protocolFeeRecipient` the DAO, and the same insurer, invoice parameters and permissions contracts as the V2.2 pool it is compared with (the deposit permissions contract behind the `IDepositPermissions` adapter).
+A V3 pool is in the V2-equivalence configuration when it has a Senior vault only (`riskTransferBps == 0`, `minJuniorRatioBps == 0`), no reward distributor, `noticePeriod == 0`, no idle vault, zero entry, exit and idle performance fees, no rate model, one `InvoiceFactoringModule` active from creation, `adminFeeRecipient` the owner and the registry's `protocolFeeRecipient` the DAO, and the same insurer, invoice parameters, factoring permissions and deposit permissions as the V2.2 pool it is compared with (the deposit permissions contract behind the `IDepositPermissions` adapter). The V2.2 pool's redeem permissions contract allows every account, since V3 has none.
 
 The claims hold for any sequence of deposits, approvals, fundings, debtor payments, reconciliations, unfactorings, insurer impairments, share transfers and exits that both pools accept, under three conditions:
 

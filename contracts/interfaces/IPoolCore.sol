@@ -596,9 +596,8 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     /// @dev Caller must be the pool's redemption queue. PoolCore does not check maturity: the queue
     ///      is responsible for calling this only for matured requests (invariant NTC-3).
     ///
-    ///      - If `owner` fails the vault's `redeemPermissions`, nothing is settled, PoolCore releases
-    ///        the lock on all `shares` and returns `ownerBlocked == true`; the queue cancels the
-    ///        request, and the owner stays invested.
+    ///      No permissions contract is asked: an exit is not gated (`ITrancheVault`).
+    ///
     ///      - If the tranche has zero capital, which happens only in a closed pool, nothing is
     ///        settled and the request stays queued: burning shares for zero assets would take from
     ///        their holder the claim on a later recovery. The holder can cancel, or wait for a
@@ -616,10 +615,9 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///        always covers `totalPendingClaims`.
     /// @return sharesSettled Shares taken out of the request and burned.
     /// @return assets Assets added to the request's pull claim, net of the exit fee.
-    /// @return ownerBlocked True when the owner failed the redeem permission check.
     function settleRequest(uint256 requestId, Tranche tranche, address owner, uint256 shares)
         external
-        returns (uint256 sharesSettled, uint256 assets, bool ownerBlocked);
+        returns (uint256 sharesSettled, uint256 assets);
 
     /// @notice Pays the whole of `pendingClaims[requestId]` to `receiver` and zeroes it.
     /// @dev Caller must be the pool's redemption queue, which has already established that the

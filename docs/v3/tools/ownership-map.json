@@ -117,10 +117,10 @@
       },
       "redeemPermissions": {
         "to": [
-          "TrancheVault"
+          "REMOVED"
         ],
-        "v3": "ITrancheVault.redeemPermissions()",
-        "note": "As depositPermissions."
+        "v3": "",
+        "note": "V3 has no redeem permissions: no permissions contract is consulted when an exit is requested, settled or claimed (invariant ACL-3). In V2.2 it was in practice the deposit permissions contract a second time, and it let the pool owner refuse an exit."
       },
       "factoringPermissions": {
         "to": [
@@ -557,10 +557,10 @@
       },
       "setRedeemPermissions(address)": {
         "to": [
-          "TrancheVault"
+          "REMOVED"
         ],
-        "v3": "ITrancheVault.setRedeemPermissions",
-        "note": "Adds the non-zero check."
+        "v3": "",
+        "note": "Nothing to set: V3 has no redeem permissions."
       },
       "setFactoringPermissions(address)": {
         "to": [
@@ -960,10 +960,10 @@
       },
       "RedeemPermissionsChanged": {
         "to": [
-          "TrancheVault"
+          "REMOVED"
         ],
-        "v3": "ITrancheVault.RedeemPermissionsChanged",
-        "note": ""
+        "v3": "",
+        "note": "No redeem permissions in V3."
       },
       "RedemptionQueueChanged": {
         "to": [

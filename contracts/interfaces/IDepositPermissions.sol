@@ -17,7 +17,8 @@ pragma solidity ^0.8.20;
 ///      agreement version of `ComplianceDepositPermissions`) is configured for the adapter's
 ///      address.
 ///
-///      Redeem permissions keep the V2.2 shape, `isAllowed(address)`.
+///      There is no counterpart for exits: V3 has no redeem permissions (`ITrancheVault`,
+///      "Exits are not gated").
 interface IDepositPermissions {
     /// @notice Whether `caller` may put `assets` into the vault for shares minted to `receiver`.
     /// @dev Asked on every deposit, with the assets deposited (entry fee included), and on a
