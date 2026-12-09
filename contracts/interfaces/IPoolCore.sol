@@ -242,6 +242,18 @@ interface IPoolCore is IV3Errors, IPayeeSource {
         uint256 sharesMinted
     );
 
+    /// @notice A matured request to switch from Junior to Senior could not settle and was
+    ///         cancelled: its unsettled Junior shares went back to their owner (`settleSwitch`).
+    /// @param requestId The switch request.
+    /// @param controller The request's controller, who would have received the Senior shares.
+    /// @param sharesReturned Junior shares returned to the request's owner.
+    /// @param reason Why: the `ComplianceReasons` code the Senior vault's deposit permissions
+    ///        returned for `controller`, unchanged, or `ComplianceReasons.NONE` when the pool is
+    ///        closed.
+    event SwitchRequestCancelled(
+        uint256 indexed requestId, address indexed controller, uint256 sharesReturned, uint8 reason
+    );
+
     /// @notice A loss left `wipedOutTranche` with shares outstanding and zero capital, and the
     ///         pool closed for good. Emitted once in the life of a pool.
     event PoolClosed(Tranche indexed wipedOutTranche);
@@ -347,7 +359,8 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///      closes the pool instead:
     ///      - `recordDeposit`, for both tranches, and `drawCapital` revert `PoolIsClosed`, for
     ///        ever, including after a recovery has restored capital; no switch of tranche is
-    ///        made either, in either direction;
+    ///        made either, in either direction, and a queued request to switch is cancelled
+    ///        when the queue reaches it (`settleSwitch`);
     ///      - everything that brings money back or lets it out keeps working: `returnCapital`,
     ///        `recoverLoss`, redemption requests, cancellations, settlements and claims, the idle
     ///        vault and the fee escrow;
@@ -673,11 +686,15 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///      switch request (invariant NTC-3). No cash is needed and none moves, so the
     ///      settlement does not depend on `availableLiquidity()`.
     ///
-    ///      - In a closed pool nothing is settled and the request stays queued.
-    ///      - If the Senior vault's deposit permissions refuse the controller
-    ///        (`checkDeposit(controller, controller, capitalMoved)`), nothing is settled and the
-    ///        request stays queued: PoolCore returns `refused == true` and cancels nothing. The
-    ///        controller cancels the request, or the permission is restored.
+    ///      - A request that can never settle, or that Senior will not take, is cancelled, not
+    ///        left in the queue. That is the case in a closed pool, and when the Senior vault's
+    ///        deposit permissions refuse the controller
+    ///        (`checkDeposit(controller, controller, capitalMoved)`). PoolCore then settles
+    ///        nothing, has the Junior vault return `shares` to `owner`
+    ///        (`ITrancheVault.returnCancelledShares`), emits `SwitchRequestCancelled` and returns
+    ///        `cancelled == true`, on which the queue closes the unsettled part of the request
+    ///        as a cancellation by the controller would. The owner holds its Junior shares
+    ///        again and can redeem them, or request the switch again once it is allowed.
     ///      - Otherwise PoolCore settles as many of `shares` as keep `juniorCapital * 10_000 >=
     ///        minJuniorRatioBps * drawnCapital` after the capital has moved. `sharesSettled <
     ///        shares` tells the queue the request stays partly queued and keeps its place.
@@ -687,10 +704,11 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///        Nothing is added to `pendingClaims`: a switch request has nothing to claim.
     /// @return sharesSettled Junior shares taken out of the request and burned.
     /// @return seniorShares Senior shares minted to `controller`.
-    /// @return refused True when the Senior deposit permission refused the controller.
+    /// @return cancelled True when the pool is closed or the Senior deposit permissions refused
+    ///         the controller: `shares` went back to `owner` and the queue cancels them.
     function settleSwitch(uint256 requestId, address owner, address controller, uint256 shares)
         external
-        returns (uint256 sharesSettled, uint256 seniorShares, bool refused);
+        returns (uint256 sharesSettled, uint256 seniorShares, bool cancelled);
 
     /// @notice Pays `assets` of `pendingClaims[requestId]` to `receiver` and lowers the claim by
     ///         that amount.

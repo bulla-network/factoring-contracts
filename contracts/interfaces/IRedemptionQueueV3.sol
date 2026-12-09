@@ -89,9 +89,12 @@ interface IRedemptionQueueV3 is IV3Errors {
         bool isSwitch
     );
 
-    /// @notice The unsettled part of a request was cancelled by its controller, or the
-    ///         controller's operator, and its shares returned to its owner. Nothing else cancels
-    ///         a request.
+    /// @notice The unsettled part of a request was cancelled and its shares returned to its
+    ///         owner: by its controller or the controller's operator, or, for a request to
+    ///         switch only, by the queue when PoolCore reports that it cannot settle
+    ///         (`IPoolCore.settleSwitch`: a closed pool, or a controller the Senior deposit
+    ///         permissions refuse). Nothing else cancels a request, and nothing but its
+    ///         controller cancels a request to redeem.
     event RedeemRequestCancelled(uint256 indexed requestId, uint256 sharesReturned);
 
     /// @notice A request has no unsettled shares and no unclaimed proceeds left; it is no longer in
@@ -198,9 +201,12 @@ interface IRedemptionQueueV3 is IV3Errors {
     ///
     ///      A request to switch is settled with `IPoolCore.settleSwitch`. It needs no cash:
     ///      it is settled even when `maxAssetsAvailable` is zero, it commits none of it, and it
-    ///      is not counted in the two return values. It stays queued, in its place, when
-    ///      PoolCore settles none or only part of it (the Junior minimum, a closed pool, or a
-    ///      controller the Senior deposit permissions refuse).
+    ///      is not counted in the two return values. It stays queued, in its place, when the
+    ///      Junior minimum lets PoolCore settle none or only part of it. When PoolCore returns
+    ///      `cancelled` (a closed pool, or a controller the Senior deposit permissions refuse),
+    ///      the queue cancels the unsettled part of the request in the same pass, exactly as
+    ///      `cancelRedeemRequest` does, and emits `RedeemRequestCancelled`; PoolCore has already
+    ///      had the vault return the shares to the owner.
     ///
     ///      Order is the implementation's. `NoticeFifoQueue`: matured day buckets oldest first,
     ///      FIFO within a day, Senior requests before Junior requests; a switch request takes

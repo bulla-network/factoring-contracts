@@ -391,8 +391,10 @@ interface ITrancheVault is IERC4626, IERC20Permit, IERC5267, IERC165, IV3Errors 
     ///
     ///      Checks. The Senior vault's deposit permissions must allow the controller,
     ///      `checkDeposit(controller, controller, value)`, in this call (`ComplianceRejected`)
-    ///      and again when the request settles; refused then, the request stays queued until
-    ///      the controller cancels it or is allowed again. Reverts
+    ///      and again when the request settles. Refused then, the request is cancelled in the
+    ///      settlement pass and the Junior shares go back to `owner`
+    ///      (`IPoolCore.SwitchRequestCancelled` carries the reason); the same happens to a
+    ///      request that matures in a pool that has closed since. Reverts
     ///      `IPoolCore.PoolIsClosed` in a closed pool, and
     ///      `FunctionNotSupported(requestSwitchToSenior.selector)` on a Senior vault.
     /// @param shares Junior shares to switch. Non-zero.
@@ -481,6 +483,14 @@ interface ITrancheVault is IERC4626, IERC20Permit, IERC5267, IERC165, IV3Errors 
     ///      this is the only way shares leave the vault's balance (invariant NTC-2). The reward
     ///      hook is told of a burn from `owner`: for it, the shares never left the owner.
     function burnForSettlement(address owner, uint256 shares) external;
+
+    /// @notice Returns `shares` the vault holds for a request to switch of `owner` back to
+    ///         `owner`, when the request is cancelled at settlement
+    ///         (`IPoolCore.settleSwitch`). PoolCore only, and only on the Junior vault.
+    /// @dev Moves them from the vault's own balance to `owner` and lowers
+    ///      `escrowedShares[owner]` by `shares`, as `cancelRedeemRequest` does: no deposit
+    ///      permission check and no reward hook call.
+    function returnCancelledShares(address owner, uint256 shares) external;
 
     /// @notice Mints `shares` to `receiver` for a position arriving from the other tranche,
     ///         without pulling any asset and without a fee. PoolCore only, inside a switch
