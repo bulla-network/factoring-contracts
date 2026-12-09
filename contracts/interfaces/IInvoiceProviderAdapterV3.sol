@@ -50,7 +50,7 @@ interface IInvoiceProviderAdapterV3 {
     /// @param isBinding True when the debtor has accepted the claim (BullaClaim `ClaimBinding.Bound`),
     ///        so the debtor can no longer reject it. It says nothing about the title asset, and the
     ///        invoice module does not require it: whether a pool funds only accepted invoices is
-    ///        a rule of its underwriter.
+    ///        a rule of its underwriter module.
     /// @param titleAsset Escrowed title asset, if any.
     struct Invoice {
         address principalToken;
@@ -89,7 +89,7 @@ interface IInvoiceProviderAdapterV3 {
     function getSetPaidInvoiceTarget(uint256 invoiceId) external view returns (address target, bytes4 selector);
 
     /// @notice Target and selector for marking the invoice impaired on the provider.
-    /// @dev Called by both `impairInvoice` (insurer) and `writeOffInvoice` (underwriter or owner), so
+    /// @dev Called by both `impairInvoice` (insurer) and `writeOffInvoice` (underwriter module or owner), so
     ///      the claim is marked impaired on the provider either way.
     function getImpairTarget(uint256 invoiceId) external view returns (address target, bytes4 selector);
 }

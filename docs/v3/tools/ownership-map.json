@@ -77,8 +77,8 @@
         "to": [
           "InvoiceFactoringModule"
         ],
-        "v3": "underwriter",
-        "note": "Moves unchanged. The underwriter is per credit module."
+        "v3": "IInvoiceFactoringModule.underwriterModule()",
+        "note": "Changed: the address is a contract, the underwriter module (IUnderwriterModule), which the invoice module asks at funding. An underwriter address that sends approvals ahead, as V2.2, is a setting of the underwriter module that stores approvals (DEV-3282)."
       },
       "creationTimestamp": {
         "to": [
@@ -163,14 +163,14 @@
           "InvoiceFactoringModule"
         ],
         "v3": "approvedInvoices",
-        "note": "Moves unchanged."
+        "note": "Same struct, read unchanged by FeeCalculations and ApprovalPacking. Changed: the entry is written whole at funding, from the underwriter module's terms and the rate model's quote; no entry exists for an invoice that is not funded."
       },
       "approvalDuration": {
         "to": [
-          "InvoiceFactoringModule"
+          "UnderwriterModule"
         ],
-        "v3": "approvalDuration",
-        "note": "Moves unchanged."
+        "v3": "approvalDuration, on the underwriter module that stores approvals (DEV-3282)",
+        "note": "The invoice module stores no approval ahead of funding (INV-14), so an approval's validity is the underwriter module's."
       },
       "_activeInvoices": {
         "to": [
@@ -346,10 +346,10 @@
       },
       "approveInvoices((uint256,uint16,uint16,uint16,uint256)[])": {
         "to": [
-          "InvoiceFactoringModule"
+          "UnderwriterModule"
         ],
-        "v3": "IInvoiceFactoringModule.approveInvoices((uint256,uint16,uint16,uint256)[])",
-        "note": "Changed: the parameters lose targetYieldBps. The underwriter passes no interest rate; the module reads it from the pool's rate model and stores it in the approval where V2.2 stored the underwriter's (INV-24). Everything else moves unchanged."
+        "v3": "approveInvoices, on the underwriter module that stores approvals (DEV-3282)",
+        "note": "Changed: approvals are not sent to the invoice module. It asks its underwriter module at funding (IUnderwriterModule.underwrite, INV-28); a pool that wants V2.2 approvals uses the underwriter module that stores them and returns them then. The parameters lose targetYieldBps: the rate is the rate model's quote, read at funding (INV-24)."
       },
       "calculateKickbackAmount(uint256)": {
         "to": [
@@ -399,14 +399,14 @@
           "FactoringLens"
         ],
         "v3": "FactoringLens.calculateTargetFees(module, invoiceId, factorerUpfrontBps)",
-        "note": "View."
+        "note": "View. No approval is stored before funding, so the lens gets the terms from IUnderwriterModule.previewUnderwrite and the rate from the rate model."
       },
       "fundInvoices((uint256,uint16,uint8)[],address[])": {
         "to": [
           "InvoiceFactoringModule"
         ],
-        "v3": "fundInvoices, drawing through IPoolCore.drawCapital",
-        "note": "Logic moves unchanged, except that the RedemptionQueueNotEmpty freeze and the totalAssets check become IPoolCore.drawCapital's liquidity guardrail."
+        "v3": "IInvoiceFactoringModule.fundInvoices((uint256,uint16,uint8,bytes)[],address[])",
+        "note": "Changed: each invoice carries underwriterData, and the stored approval is replaced by a call to the underwriter module, which returns the terms or reverts (INV-28). The rate is read from the rate model in this call (INV-24). The RedemptionQueueNotEmpty freeze and the totalAssets check become IPoolCore.drawCapital's liquidity guardrail. The fee math moves unchanged."
       },
       "getActiveInvoices()": {
         "to": [
@@ -494,17 +494,17 @@
       },
       "setApprovalDuration(uint256)": {
         "to": [
-          "InvoiceFactoringModule"
+          "UnderwriterModule"
         ],
-        "v3": "setApprovalDuration",
-        "note": "Moves unchanged."
+        "v3": "setApprovalDuration, on the underwriter module that stores approvals (DEV-3282)",
+        "note": "See approvalDuration."
       },
       "setUnderwriter(address)": {
         "to": [
           "InvoiceFactoringModule"
         ],
-        "v3": "setUnderwriter",
-        "note": "Moves unchanged."
+        "v3": "IInvoiceFactoringModule.setUnderwriterModule",
+        "note": "Changed: sets the underwriter module; reverts for the zero address and for a module that does not serve this credit module (INV-29)."
       },
       "withdrawProtocolFees()": {
         "to": [
@@ -820,10 +820,10 @@
       },
       "ApprovalDurationChanged": {
         "to": [
-          "InvoiceFactoringModule"
+          "UnderwriterModule"
         ],
-        "v3": "ApprovalDurationChanged",
-        "note": "Moves unchanged."
+        "v3": "ApprovalDurationChanged, on the underwriter module that stores approvals (DEV-3282)",
+        "note": "See approvalDuration."
       },
       "BullaDaoAddressChanged": {
         "to": [
@@ -897,10 +897,10 @@
       },
       "InvoiceApproved": {
         "to": [
-          "InvoiceFactoringModule"
+          "UnderwriterModule"
         ],
-        "v3": "InvoiceApproved",
-        "note": "Moves unchanged."
+        "v3": "InvoiceApproved, on the underwriter module that stores approvals (DEV-3282); IInvoiceFactoringModule.InvoiceUnderwritten reports the terms at funding",
+        "note": "The invoice module has no approval step. The terms an invoice is funded on are in InvoiceUnderwritten, emitted in fundInvoices."
       },
       "InvoiceFunded": {
         "to": [
@@ -990,8 +990,8 @@
         "to": [
           "InvoiceFactoringModule"
         ],
-        "v3": "UnderwriterChanged",
-        "note": "Moves unchanged."
+        "v3": "IInvoiceFactoringModule.UnderwriterModuleChanged",
+        "note": "Renamed with the setter."
       },
       "Withdraw": {
         "to": [

@@ -42,6 +42,7 @@ const MODULES = [
     'TrancheVault',
     'NoticeFifoQueue',
     'InvoiceFactoringModule',
+    'UnderwriterModule',
     'FeeEscrow',
     'FactoringLens',
     'PoolFactory',

@@ -12,10 +12,11 @@ pragma solidity ^0.8.20;
 ///      outside that range.
 ///
 ///      How a quote binds a loan is the credit module's rule. For invoices
-///      (`IInvoiceFactoringModule`, "Pricing"): the quote, clamped, is the invoice's interest
-///      rate; the underwriter does not set it and can only add the spread on top. Every pool
-///      has a rate model (`IPoolCore.rateModel()` is never zero). The V2-equivalence
-///      configuration uses a test model that returns the rate the V2.2 underwriter passes.
+///      (`IInvoiceFactoringModule`, "Pricing"): the quote, clamped, read when the invoice is
+///      funded, is its interest rate; the underwriter module does not set it and can only add
+///      the spread on top. Every pool has a rate model (`IPoolCore.rateModel()` is never
+///      zero). The V2-equivalence configuration uses a test model that returns the rate the
+///      V2.2 underwriter passes.
 interface IRateModel {
     /// @notice Annualized borrow rate for a draw, in basis points.
     /// @param pool The PoolCore the draw is against.
