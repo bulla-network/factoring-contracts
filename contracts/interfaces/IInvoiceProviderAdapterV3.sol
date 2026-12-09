@@ -51,7 +51,8 @@ interface IInvoiceProviderAdapterV3 {
     ///        so the debtor can no longer reject it. It says nothing about the title asset, and the
     ///        invoice module does not require it: whether a pool funds only accepted invoices is
     ///        a rule of its underwriter module.
-    /// @param titleAsset Escrowed title asset, if any.
+    /// @param titleAsset Title asset, if any, and whether it is in escrow. The invoice module
+    ///        does not require the escrow either: that too is a rule of the underwriter module.
     struct Invoice {
         address principalToken;
         uint256 principalAmount;

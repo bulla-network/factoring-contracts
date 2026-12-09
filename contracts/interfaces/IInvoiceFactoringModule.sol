@@ -126,12 +126,11 @@ import {IUnderwriterModule} from "./IUnderwriterModule.sol";
 ///        `factorerUpfrontBps` from 1 to `upfrontBps`;
 ///      - the protocol fee and the premium taken at funding are less than the amount drawn
 ///        (the carried `FeesExceedFundedAmount`).
-///      For an invoice with a title asset it also checks the escrow ("Title asset" below).
 ///      Every other rule is the underwriter module's: who may be a factorer and who may
 ///      receive an advance (the V2.2 `factoringPermissions`, which this module neither stores
-///      nor checks), a maximum advance rate, a maximum time
-///      to the due date, who the debtor is, whether the debtor has accepted the invoice, a cap
-///      per borrower. The adapter reports what such rules read
+///      nor checks), a maximum advance rate, a maximum time to the due date, who the debtor
+///      is, whether the debtor has accepted the invoice, whether a title asset is in escrow,
+///      a cap per borrower. The adapter reports what such rules read
 ///      (`IInvoiceProviderAdapterV3.Invoice`).
 ///      The record of a funded invoice is the V2.2 `approvedInvoices` entry, written whole at
 ///      funding: the terms, the rate, the creditor and the paid amount at funding, with
@@ -256,9 +255,10 @@ import {IUnderwriterModule} from "./IUnderwriterModule.sol";
 ///      Title asset (plan section 3B, which calls it collateral). An invoice may come with an
 ///      NFT that the invoice protocol holds in escrow: the title the invoice was created to
 ///      transfer, delivered to the debtor against payment. It is not security in the lending
-///      sense, so the spec calls it the title asset. An invoice with a title asset is funded
-///      only when the adapter reports `titleAsset.isEscrowed`; whether the claim is legally
-///      binding on the debtor is not a condition.
+///      sense, so the spec calls it the title asset. The adapter reports whether it is in
+///      escrow (`titleAsset.isEscrowed`). Whether a pool funds an invoice whose title asset is
+///      not in escrow is a rule of its underwriter module: the pool's books do not depend on
+///      it, so this module does not check it.
 ///      The module never holds or moves the title asset, and has no function that does. The
 ///      invoice protocol holds it for as long as the claim is open and moves it itself:
 ///      - to the debtor, when the debtor has paid the invoice in full;
@@ -286,9 +286,6 @@ interface IInvoiceFactoringModule is ICreditModule, IV3Errors {
 
     /// @notice The invoice is not past its impairment date (due date plus the claim's grace period).
     error WriteOffTooEarly(uint256 invoiceId, uint256 impairmentDate, uint256 nowTs);
-
-    /// @notice The invoice has a title asset that the invoice protocol does not hold in escrow.
-    error TitleAssetNotEscrowed(uint256 invoiceId);
 
     /// @notice The contract proposed as underwriter module does not serve this credit module.
     error UnderwriterModuleMismatch(address underwriterModule, address servedCreditModule);
