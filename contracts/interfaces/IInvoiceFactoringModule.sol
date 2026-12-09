@@ -23,14 +23,17 @@ import {IInvoiceProviderAdapterV3} from "./IInvoiceProviderAdapterV3.sol";
 ///      ---- Rules the carried members follow in V3 ------------------------------------------------
 ///      Capital. `fundInvoices` draws the batch's total `fundedAmountGross` with
 ///      `IPoolCore.drawCapital`. The module pays `fundedAmountNet` to the factorer and keeps the
-///      withheld part. An invoice leaves the active set with exactly one `IPoolCore.returnCapital`
-///      call whose `drawnClosed` is its `fundedAmountGross`: a paid or unfactored invoice returns
-///      all of it with its realized interest; an impaired invoice returns what the loss order
-///      below covers, and PoolCore books the rest as the loss.
+///      withheld part. The `IPoolCore.returnCapital` calls made for an invoice close its
+///      `fundedAmountGross` exactly, in total: any number of early returns while it is ACTIVE,
+///      each of principal only (see "Partial payments" below), and one closing call when it
+///      leaves the active set, for what is left. In the closing call a paid or unfactored
+///      invoice returns all that is left with its realized interest; an impaired invoice
+///      returns what the loss order below covers, and PoolCore books the rest as the loss.
 ///      Three figures, over the active invoices (invariant INV-1):
-///      - `drawnCapital()`: the sum of `fundedAmountGross`, what the module took from PoolCore.
-///        The V2.2 `capitalAtRiskPlusWithheldFees`.
-///      - `deployedCapital()`: the sum of `fundedAmountNet`, what is with borrowers.
+///      - `drawnCapital()`: the sum of `fundedAmountGross - returnedPrincipal`, what the module
+///        took from PoolCore and has not returned. The V2.2 `capitalAtRiskPlusWithheldFees`.
+///      - `deployedCapital()`: the sum of `fundedAmountNet - returnedPrincipal`, what is with
+///        borrowers.
 ///      - `withheldFees()`: what the module holds back for interest, admin fee and spread. The
 ///        carried V2.2 variable.
 ///      `drawnCapital == deployedCapital + withheldFees +` the protocol fees and insurance
@@ -179,14 +182,53 @@ import {IInvoiceProviderAdapterV3} from "./IInvoiceProviderAdapterV3.sol";
 ///          `recoveryProfitRatioBps`, as V2.2 splits the excess, or goes to the investors in
 ///          full on an invoice impaired without the insurer. The investors' part is paid into
 ///          `IPoolCore.recoverLoss`, which restores Senior's loss first, then Junior's.
-///      The money is the debtor's payment of the invoice, reconciled as V2.2 reconciles it, or
-///      the payment of an unfactoring. There is no other way in: the module has no function
-///      that takes a third party's payment against an impaired invoice.
+///      The money is the debtor's payments of the invoice, distributed each time
+///      `reconcileSingleInvoice` is called (see "Partial payments"), or the payment of an
+///      unfactoring, distributed on top of what was already applied. There is no other way
+///      in: the module has no function that takes a third party's payment against an impaired
+///      invoice.
+///
+///      Partial payments. The invoice provider calls the module back only when an invoice
+///      becomes fully paid, so a payment that leaves the invoice unpaid triggers nothing. V2.2
+///      applies such a payment only when the invoice is paid in full, unfactored or impaired
+///      (`reconcileSingleInvoice` reverts `InvoiceNotPaid` before that), so a recovery on an
+///      impaired invoice that is never paid in full never reaches the investors. In V3
+///      `reconcileSingleInvoice`, which anyone can call as in V2.2, applies what has been paid
+///      so far. It reads the paid amount of that invoice from the adapter, never the module's
+///      token balance, reads and writes the state of that one invoice and loops over nothing,
+///      and returns without effect when the invoice has no payment it has not applied.
+///      The pool is correct without it: a payment nobody reconciles waits on the module and
+///      is settled when the invoice closes, with the same amounts. The call only makes the
+///      money usable earlier. Interest is NOT recomputed on a reduced balance: that was
+///      considered and dropped.
+///      - ACTIVE invoice: the module returns principal early. `returnedPrincipal(invoiceId)`
+///        rises to `min(payments since funding, fundedAmountNet)`, where "payments since
+///        funding" is the figure V2.2 unfactoring and the loss order use, and the increase
+///        `x` goes to PoolCore with `returnCapital(x, x, interestToken, 0)`, where it is
+///        liquidity at once. Nothing else changes: interest, admin fee and spread keep
+///        accruing on the whole invoice as V2.2, no fee is credited, no kickback is booked,
+///        and the part of the payments above `fundedAmountNet` waits on the module until the
+///        invoice closes. Every amount computed when the invoice is paid, unfactored or
+///        impaired is the one V2.2 computes; only the closing `returnCapital` is smaller, by
+///        what was returned early (invariant INV-25). The cap is `fundedAmountNet`, what the
+///        pool advanced to the factorer, so `deployedCapital()` never goes below zero.
+///      - IMPAIRED invoice: the module distributes the recovery so far. `recoveryApplied(id)`
+///        rises to the payments received since the impairment, and the increase goes through
+///        the recovery order above. The order is evaluated on the whole recovery to date, and
+///        each party receives the difference from what it had already received, so a recovery
+///        applied in ten parts gives every party exactly what one application of the total
+///        gives (invariant INV-26). The investors' part reaches the tranches through
+///        `IPoolCore.recoverLoss` in that call. This is the case the rule is for: a debtor in
+///        default usually pays in parts and may never pay in full.
+///      Each early return emits `PrincipalReturnedEarly` and each distribution of recovery
+///      money emits `RecoveryApplied`. The carried `ImpairedInvoiceReconciled` and
+///      `InsuranceRecovered` are emitted once, when an impaired invoice becomes PAID, with the
+///      totals over its whole recovery, as V2.2 reports them.
 ///
 ///      Callback. `reconcileSingleInvoice` is the BullaClaim paid callback, and a reverting callback
 ///      reverts the debtor's payment. In V3 it transfers tokens only to PoolCore and to the fee
 ///      escrow, two contracts of the pool, never to a recipient, and it returns without effect
-///      when nothing is due (V2.2 reverts `InvoiceNotPaid`).
+///      when the invoice has nothing to apply.
 ///
 ///      Collateral (plan section 3B). A collateralized invoice is funded only when the adapter
 ///      reports `collateral.isEscrowed`; whether the claim is legally binding on the debtor is
@@ -264,6 +306,32 @@ interface IInvoiceFactoringModule is ICreditModule, IV3Errors {
     ///        `fundInvoices`, false when it was withdrawn with `withdrawKickbacks`.
     event KickbacksPaid(address indexed account, uint256 amount, bool withFunding);
 
+    /// @notice Principal of an ACTIVE invoice was returned to PoolCore ahead of its closing, out
+    ///         of a payment that did not pay the invoice in full.
+    /// @param amount Principal returned in this call.
+    /// @param returnedPrincipal The invoice's `returnedPrincipal` after the call.
+    event PrincipalReturnedEarly(uint256 indexed invoiceId, uint256 amount, uint256 returnedPrincipal);
+
+    /// @notice Money received on an IMPAIRED invoice was distributed by the recovery order.
+    /// @dev Emitted by every call that distributes recovery money, including the one in which
+    ///      the invoice becomes PAID or UNFACTORED. `insurerAmount + adminFeeAmount +
+    ///      investorAmount == amount`.
+    /// @param amount Recovery distributed in this call.
+    /// @param insurerAmount Credited to the pool role `Payees.INSURER`: repayment of the
+    ///        purchase price, and the insurer's part of the split.
+    /// @param adminFeeAmount Credited to the pool role `Payees.ADMIN_FEE` against the invoice's
+    ///        admin fee shortfall.
+    /// @param investorAmount Paid into `IPoolCore.recoverLoss`.
+    /// @param recoveryApplied The invoice's `recoveryApplied` after the call.
+    event RecoveryApplied(
+        uint256 indexed invoiceId,
+        uint256 amount,
+        uint256 insurerAmount,
+        uint256 adminFeeAmount,
+        uint256 investorAmount,
+        uint256 recoveryApplied
+    );
+
     /// @notice The module received the collateral NFT of a defaulted invoice.
     event CollateralSeized(uint256 indexed invoiceId, address indexed token, uint256 tokenId);
 
@@ -292,6 +360,35 @@ interface IInvoiceFactoringModule is ICreditModule, IV3Errors {
     /// @dev Always at most `drawnCapital()`. PoolCore does not read it; the Junior minimum and
     ///      the loss limit are measured against `drawnCapital`.
     function deployedCapital() external view returns (uint256);
+
+    // ------------------------------------------------------------------
+    // Partial payments
+    // ------------------------------------------------------------------
+
+    /// @notice Principal of an invoice that was returned to PoolCore while the invoice was
+    ///         ACTIVE, ahead of its closing. See "Partial payments" above.
+    /// @dev Zero for an invoice no partial payment was reconciled on. At most
+    ///      `min(payments since funding, fundedAmountNet)`. Rises only in
+    ///      `reconcileSingleInvoice` on an ACTIVE invoice and never falls; it keeps its last
+    ///      value once the invoice has left the active set.
+    function returnedPrincipal(uint256 invoiceId) external view returns (uint256);
+
+    /// @notice Money received on an invoice since it became IMPAIRED that the module has
+    ///         already distributed by the recovery order.
+    /// @dev Zero for an invoice that was never impaired. Never falls.
+    function recoveryApplied(uint256 invoiceId) external view returns (uint256);
+
+    /// @notice What the module holds that is neither withheld on an active invoice nor owed
+    ///         as a kickback: `asset.balanceOf(module) - withheldFees() - totalKickbacksOwed()`,
+    ///         floored at zero.
+    /// @dev Constant cost: it reads three stored figures and no invoice. It is the payments
+    ///      received on the module's invoices and not passed on yet, plus any token sent to
+    ///      the module directly. A non-zero value says some invoice may have a payment to
+    ///      reconcile; it is an upper bound on what reconciling can pass on now, not the
+    ///      amount, because the part of the payments above an ACTIVE invoice's
+    ///      `fundedAmountNet` stays until that invoice closes. The module never pays out on
+    ///      this figure: every amount it applies is read per invoice from the adapter.
+    function unreconciledBalance() external view returns (uint256);
 
     // ------------------------------------------------------------------
     // Kickbacks
@@ -323,10 +420,11 @@ interface IInvoiceFactoringModule is ICreditModule, IV3Errors {
     ///      Same computation as V2.2 `impairInvoice` with a zero purchase price: the invoice leaves
     ///      the active set, the claim is marked impaired through the adapter's impair target, the
     ///      accrued admin fee and then the accrued spread are charged against the withheld amount
-    ///      (an admin fee it does not cover is recorded as `adminFeeShortfall`), and the invoice's
-    ///      `fundedAmountGross` is closed with one `IPoolCore.returnCapital` call that returns the
-    ///      principal covered by the rest and by payments since funding; PoolCore books the
-    ///      remainder as the loss.
+    ///      (an admin fee it does not cover is recorded as `adminFeeShortfall`), and what is left
+    ///      of the invoice's `fundedAmountGross` after early returns is closed with one
+    ///      `IPoolCore.returnCapital` call that returns the principal covered by the rest and by
+    ///      payments since funding, less what was returned early; PoolCore books the remainder
+    ///      as the loss, which is the same as without early returns.
     ///      Reverts with the V2.2 errors for an invoice that is not active or already impaired.
     ///
     ///      The invoice becomes IMPAIRED, exactly as after `impairInvoice`, and the call emits

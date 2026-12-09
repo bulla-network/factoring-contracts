@@ -213,7 +213,7 @@
           "PoolCore"
         ],
         "v3": "ICreditModule.drawnCapital(), IPoolCore.drawnCapitalOf(module)",
-        "note": "The sum of fundedAmountGross over active invoices: what the module drew from PoolCore. The module keeps it; PoolCore keeps the matching ledger entry (invariant INV-1). The net amount with borrowers is IInvoiceFactoringModule.deployedCapital()."
+        "note": "The sum of fundedAmountGross over active invoices, less the principal returned early out of partial payments (IInvoiceFactoringModule.returnedPrincipal): what the module drew from PoolCore and has not returned. The module keeps it; PoolCore keeps the matching ledger entry (invariant INV-1). The net amount with borrowers is IInvoiceFactoringModule.deployedCapital()."
       },
       "withheldFees": {
         "to": [
@@ -441,7 +441,7 @@
           "InvoiceFactoringModule"
         ],
         "v3": "reconcileSingleInvoice, returning through IPoolCore.returnCapital",
-        "note": "Stays the BullaClaimV2 paid-callback target, now on the module address. Returns without effect when nothing is due. Admin fee and spread go to the fee escrow in one credit call and the kickback is booked on the receiver's kickback balance on the module; nothing is transferred to a recipient. On an impaired invoice the V2.2 sharing is kept and the investor share is paid into IPoolCore.recoverLoss."
+        "note": "Stays the BullaClaimV2 paid-callback target, now on the module address, and stays callable by anyone. Admin fee and spread go to the fee escrow in one credit call and the kickback is booked on the receiver's kickback balance on the module; nothing is transferred to a recipient. On an impaired invoice the V2.2 sharing is kept and the investor share is paid into IPoolCore.recoverLoss. On an invoice that is not fully paid, V2.2 reverts InvoiceNotPaid; V3 applies what has been paid so far: principal returned early on an ACTIVE invoice (IInvoiceFactoringModule.returnedPrincipal), the recovery order on an IMPAIRED one (IInvoiceFactoringModule.recoveryApplied). It returns without effect when the invoice has nothing to apply."
       },
       "previewUnfactor(uint256)": {
         "to": [
@@ -865,7 +865,7 @@
           "InvoiceFactoringModule"
         ],
         "v3": "ImpairedInvoiceReconciled",
-        "note": "Moves unchanged. PoolCore also emits LossRecovered for the investor share."
+        "note": "Moves unchanged: emitted once, when an impaired invoice becomes PAID, with the totals over its whole recovery. Each distribution of recovery money, partial or final, also emits IInvoiceFactoringModule.RecoveryApplied, and PoolCore emits LossRecovered for the investor share."
       },
       "InsuranceParamsChanged": {
         "to": [
@@ -879,7 +879,7 @@
           "InvoiceFactoringModule"
         ],
         "v3": "InsuranceRecovered",
-        "note": "Moves unchanged."
+        "note": "Moves unchanged: emitted once, when an impaired invoice becomes PAID, with the insurer's total over the whole recovery. Partial distributions are reported by IInvoiceFactoringModule.RecoveryApplied."
       },
       "InsuranceWithdrawn": {
         "to": [
