@@ -9,7 +9,7 @@ import {IInvoiceProviderAdapterV3} from "./IInvoiceProviderAdapterV3.sol";
 /// @notice What V3 adds to, or changes in, the invoice logic carved out of `BullaFactoringV2_2`.
 ///         Invariants: docs/v3/invariants.md, group INV.
 /// @dev This interface holds only the new members. The carve (DEV-3250) merges into it the invoice
-///      members of `IBullaFactoring.sol` that move unchanged (`approveInvoices`, `fundInvoices`,
+///      members of `IBullaFactoring.sol` that move unchanged (`fundInvoices`,
 ///      `reconcileSingleInvoice`, `unfactorInvoice`, `impairInvoice`, the fee and insurance setters
 ///      and withdrawals, their structs, events and errors), so the structs the audited
 ///      `FeeCalculations` and `ApprovalPacking` libraries take keep their types. Which V2.2 symbol
@@ -116,23 +116,24 @@ import {IInvoiceProviderAdapterV3} from "./IInvoiceProviderAdapterV3.sol";
 ///      module is not part of the V3.0 core; DEV-3282 specifies it.
 ///
 ///      Pricing. An invoice's interest rate is the V2.2 `targetYieldBps` of its approval, and
-///      the pool owner's margin on top of it is the V2.2 `spreadBps`. Who sets the interest
-///      rate depends on the pool:
-///      - no rate model (`IPoolCore.rateModel() == address(0)`): the underwriter passes it in
-///        `approveInvoices`, as V2.2;
-///      - with a rate model: the module takes it from the model, in `approveInvoices`,
+///      the pool owner's margin on top of it is the V2.2 `spreadBps`. In V3 the underwriter
+///      does not set the interest rate. Every pool has a rate model (`IPoolCore.rateModel()`,
+///      never zero), and the module takes the rate from it, in `approveInvoices`:
 ///
 ///          targetYieldBps = clamp(IRateModel.getBorrowRateBps(poolCore, drawAmount, tenorSeconds),
 ///                                 minRateBps, maxRateBps)
 ///
-///        where `drawAmount` is the most the approval lets the pool fund (the invoice's value
-///        times the approved `upfrontBps`), `tenorSeconds` is the time to the due date (zero
-///        once it has passed) and the bounds are the module's immutable `rateBounds()`. The
-///        underwriter passes `targetYieldBps == 0` (`RateSetByModel` otherwise): it can
-///        neither lower nor raise the rate. What it adds is the spread, on top. The rate is
-///        fixed in the approval, like every other term, for as long as the approval is valid.
-///      The model's quote is therefore the floor of what a factorer pays, and the spread is the
-///      only thing added to it.
+///      where `drawAmount` is the most the approval lets the pool fund (the invoice's value
+///      times the approved `upfrontBps`), `tenorSeconds` is the time to the due date (zero
+///      once it has passed) and the bounds are the module's immutable `rateBounds()`. The
+///      result is stored in the approval where V2.2 stored the underwriter's rate, so
+///      `FeeCalculations` and `ApprovalPacking` read it unchanged, and it is fixed there, like
+///      every other term, for as long as the approval is valid. `approveInvoices` therefore
+///      takes no rate: its parameters are the V2.2 ones less `targetYieldBps`
+///      (`ApproveInvoiceParams` below). The underwriter can neither lower nor raise the rate.
+///      What it adds is the spread, on top. The model's quote is the floor of what a factorer
+///      pays, and the spread is the only thing added to it. The V2.2 pool-level
+///      `targetYieldBps`, an owner-set figure no formula read, has no V3 equivalent.
 ///
 ///      Kickbacks. A kickback is owed to the invoice's receiver when the invoice is paid. V2.2
 ///      transfers it inside the payment callback. V3 books it on `kickbackBalance(receiver)` and
@@ -264,10 +265,6 @@ interface IInvoiceFactoringModule is ICreditModule, IV3Errors {
     /// @notice The invoice has collateral that the provider does not hold in escrow.
     error CollateralNotEscrowed(uint256 invoiceId);
 
-    /// @notice The pool has a rate model, so the invoice's interest rate comes from it and the
-    ///         underwriter must pass zero.
-    error RateSetByModel(uint256 invoiceId, uint16 targetYieldBps);
-
     /// @notice The module holds no seized collateral for this invoice.
     error NoSeizedCollateral(uint256 invoiceId);
 
@@ -284,6 +281,20 @@ interface IInvoiceFactoringModule is ICreditModule, IV3Errors {
         IMPAIRED,
         PAID,
         UNFACTORED
+    }
+
+    /// @notice One invoice to approve: the V2.2 `IBullaFactoringV2_2.ApproveInvoiceParams` less
+    ///         `targetYieldBps`, which the rate model sets ("Pricing" above).
+    /// @param invoiceId The invoice.
+    /// @param spreadBps Pool owner's margin, in bps a year, added on top of the rate.
+    /// @param upfrontBps Most the pool may advance, in bps of the invoice's value.
+    /// @param initialInvoiceValueOverride Invoice value to price on; 0 uses the adapter's, as
+    ///        V2.2.
+    struct ApproveInvoiceParams {
+        uint256 invoiceId;
+        uint16 spreadBps;
+        uint16 upfrontBps;
+        uint256 initialInvoiceValueOverride;
     }
 
     // ------------------------------------------------------------------
@@ -348,9 +359,21 @@ interface IInvoiceFactoringModule is ICreditModule, IV3Errors {
     /// @notice Status of an invoice; NONE for an invoice the module never funded.
     function invoiceStatus(uint256 invoiceId) external view returns (InvoiceStatus);
 
-    /// @notice Bounds the module clamps a rate model's quote to before using it as an invoice's
-    ///         interest rate, in bps a year. Immutable. Unused in a pool without a rate model.
+    /// @notice Bounds the module clamps the rate model's quote to before using it as an invoice's
+    ///         interest rate, in bps a year. Immutable.
     function rateBounds() external view returns (uint16 minRateBps, uint16 maxRateBps);
+
+    // ------------------------------------------------------------------
+    // Approval
+    // ------------------------------------------------------------------
+
+    /// @notice Approves invoices for funding. Underwriter only. V2.2 `approveInvoices` with one
+    ///         change: the underwriter passes no interest rate.
+    /// @dev Checks, approval validity, storage and the carried `InvoiceApproved` event are those
+    ///      of V2.2. The interest rate of each approval is the rate model's quote, clamped
+    ///      ("Pricing" above), read in this call; the event reports it in
+    ///      `feeParams.targetYieldBps`. Reverts if the rate model reverts.
+    function approveInvoices(ApproveInvoiceParams[] calldata params) external;
 
     // ------------------------------------------------------------------
     // Capital views

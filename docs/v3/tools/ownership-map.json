@@ -96,10 +96,10 @@
       },
       "targetYieldBps": {
         "to": [
-          "InvoiceFactoringModule"
+          "REMOVED"
         ],
-        "v3": "targetYieldBps",
-        "note": "Moves unchanged. Informational default; each approval carries its own rate."
+        "v3": "",
+        "note": "No V3 equivalent. In V2.2 it was an owner-set figure that no formula read (each approval carried the underwriter's rate). In V3 the rate of every approval is the quote of the pool's rate model (IPoolCore.rateModel)."
       },
       "gracePeriodDays": {
         "to": [
@@ -348,8 +348,8 @@
         "to": [
           "InvoiceFactoringModule"
         ],
-        "v3": "approveInvoices",
-        "note": "Moves unchanged."
+        "v3": "IInvoiceFactoringModule.approveInvoices((uint256,uint16,uint16,uint256)[])",
+        "note": "Changed: the parameters lose targetYieldBps. The underwriter passes no interest rate; the module reads it from the pool's rate model and stores it in the approval where V2.2 stored the underwriter's (INV-24). Everything else moves unchanged."
       },
       "calculateKickbackAmount(uint256)": {
         "to": [
@@ -571,10 +571,10 @@
       },
       "setTargetYield(uint16)": {
         "to": [
-          "InvoiceFactoringModule"
+          "REMOVED"
         ],
-        "v3": "setTargetYield",
-        "note": "Moves unchanged."
+        "v3": "",
+        "note": "No V3 equivalent: see targetYieldBps. The owner changes pricing with IPoolCore.setRateModel."
       },
       "setInsurer(address)": {
         "to": [
@@ -616,7 +616,7 @@
           "FactoringLens"
         ],
         "v3": "FactoringLens.getFundInfo(pool) / getPoolSnapshot(pool)",
-        "note": "View."
+        "note": "View. FundInfo.targetYieldBps has no source in V3: the pool-level figure is removed (see targetYieldBps)."
       },
       "redeem(uint256,address,address)": {
         "to": [
@@ -974,10 +974,10 @@
       },
       "TargetYieldChanged": {
         "to": [
-          "InvoiceFactoringModule"
+          "REMOVED"
         ],
-        "v3": "TargetYieldChanged",
-        "note": "Moves unchanged."
+        "v3": "",
+        "note": "No V3 equivalent: see targetYieldBps. A change of rate model emits IPoolCore.RateModelChanged."
       },
       "Transfer": {
         "to": [

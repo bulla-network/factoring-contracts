@@ -39,9 +39,9 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     /// @param feeEscrow The pool's `IFeeEscrow`: holds fees and insurance premiums until their
     ///        payees claim them. Never zero. PoolCore and the credit modules credit it.
     /// @param creditModules Every registered credit module that is not RETIRED, in registration order.
-    /// @param rateModel Borrow-rate model, or zero when credit modules price without one. One
-    ///        pointer for the pool, stored here and set by the owner; every credit module reads
-    ///        it and clamps what it returns to its own immutable bounds.
+    /// @param rateModel Borrow-rate model. Never zero: every pool has one. One pointer for the
+    ///        pool, stored here and set by the owner; every credit module reads it and clamps
+    ///        what it returns to its own immutable bounds.
     struct Topology {
         address asset;
         address seniorVault;
@@ -451,10 +451,10 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///      `drawCapital`, which holds cash back for the requests that have already matured.
     function projectedDrawCapacity(uint64 targetTimestamp) external view returns (uint256);
 
-    /// @notice The pool's borrow-rate model (`IRateModel`), or zero when credit modules price
-    ///         without one. One pointer for the whole pool; each credit module reads it when it
-    ///         prices a loan and clamps the result to its own immutable bounds. Owner-editable
-    ///         (`setRateModel`).
+    /// @notice The pool's borrow-rate model (`IRateModel`). Never zero: a pool is initialized
+    ///         with one and cannot be left without one. One pointer for the whole pool; each
+    ///         credit module reads it when it prices a loan and clamps the result to its own
+    ///         immutable bounds. Owner-editable (`setRateModel`).
     function rateModel() external view returns (address);
 
     /// @notice Minimum Junior first-loss cover, in bps of drawn capital. See `drawCapital`.
@@ -796,7 +796,9 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     /// @notice Sets the cash buffer target. Owner only.
     function setCashBufferTarget(uint256 newTarget) external;
 
-    /// @notice Sets the rate model credit modules read. Owner only. Zero disables it.
+    /// @notice Sets the rate model credit modules read. Owner only. Reverts `ZeroAddress` for
+    ///         the zero address: a pool always has a rate model. A loan already priced keeps
+    ///         its rate.
     function setRateModel(address newRateModel) external;
 
     /// @notice Sets the minimum Junior ratio. Owner only. Bounded below by `minJuniorRatioFloor`
