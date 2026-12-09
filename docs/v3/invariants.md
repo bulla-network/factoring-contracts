@@ -99,6 +99,7 @@ A line that rests on a reading the plan does not settle carries the `PROVISIONAL
 - **NTC-23.** Unlocked shares stay transferable during a notice period, subject only to ACL-1. `[T]`
 - **NTC-24.** For every `T` from now to before `noticeHorizon()`, `projectedDrawCapacity(T)` is lowered only by a draw and by a loss (a credit loss, an idle-vault loss, and the closing of the pool that a loss causes). No redemption request, cancellation, settlement, claim, deposit, tranche switch, share transfer, proposal or application of a parameter change lowers it by more than the rounding of one share conversion. A paused credit module cannot draw, whatever the figure. `[T]`
 - **NTC-25.** `noticeHorizon()` never decreases, except when the owner lowers the notice period of a closed pool. No request submitted in or after a block matures before the `noticeHorizon()` of that block. `[T]`
+- **NTC-26.** `drawCapital` succeeds only while `principal <= availableLiquidity() -` the current value of every matured, unsettled redemption request: a draw never takes cash a matured request is waiting for. A request that has not matured restricts no draw, whatever the draw's expected maturity. `[T]`
 
 ## 4. Reward boundary (`PoolCore`, `TrancheVault`)
 

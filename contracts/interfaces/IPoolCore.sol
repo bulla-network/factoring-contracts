@@ -99,8 +99,8 @@ interface IPoolCore is IV3Errors, IPayeeSource {
 
     /// @notice The pool cannot commit `requested` assets to a draw now.
     /// @param requested Assets the draw needed.
-    /// @param available Liquid assets minus the amount reserved for redemption requests maturing on
-    ///        or before the draw's expected maturity.
+    /// @param available Liquid assets minus the amount reserved for redemption requests that have
+    ///        matured and are not settled yet.
     /// @param nextMaturityDay Earliest day (unix timestamp / 1 days) holding an unsettled redemption
     ///        request, or 0 if the queue is empty.
     error InsufficientLiquidity(uint256 requested, uint256 available, uint256 nextMaturityDay);
@@ -419,8 +419,7 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///      Two limits. It is a figure about capital, not about cash: it says the capital stays
     ///      in the pool, not that the idle vault will let PoolCore withdraw it on that day
     ///      (`availableLiquidity`). And a draw is still subject to the liquidity check of
-    ///      `drawCapital`, which reserves for the requests maturing by the draw's own maturity:
-    ///      the figure is firm for a draw that is due back before the horizon.
+    ///      `drawCapital`, which holds cash back for the requests that have already matured.
     function projectedDrawCapacity(uint64 targetTimestamp) external view returns (uint256);
 
     /// @notice Minimum Junior first-loss cover, in bps of drawn capital. See `drawCapital`.
@@ -464,10 +463,13 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///
     ///      Reverts `InsufficientLiquidity(principal, available, nextMaturityDay)` when `principal`
     ///      exceeds `availableLiquidity()` minus the current value of every redemption request
-    ///      maturing on or before `expectedMaturity`. PROVISIONAL(G3): the plan names a
-    ///      "maturity-aware funding guardrail" without a formula; reserving for every request that
-    ///      matures by the draw's maturity is the conservative reading.
-    ///      A request that matures after `expectedMaturity` does not restrict the draw.
+    ///      that has matured and is not settled yet. That is the whole funding guardrail: a draw
+    ///      never takes cash a matured request is waiting for, and a request that has not matured
+    ///      does not restrict a draw, whatever the maturity of either. The pool can therefore
+    ///      lend cash that a request maturing tomorrow will want; that request is then paid from
+    ///      repayments, in queue order, before any later draw. The notice period guarantees the
+    ///      wait before a request can settle and what `projectedDrawCapacity` tells borrowers;
+    ///      it does not guarantee that the cash is there on the day of maturity.
     ///
     ///      Reverts `SubordinationBreached(currentBps, minBps)` when, after the draw,
     ///      `juniorCapital * 10_000 < minJuniorRatioBps * drawnCapital`. The minimum is measured
@@ -479,6 +481,8 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     /// @param principal Assets to draw. For the invoice module this is the invoice's
     ///        `fundedAmountGross`.
     /// @param expectedMaturity Timestamp by which the module expects the principal back.
+    ///        PoolCore applies no rule to it; `CapitalDrawn` carries it so the maturity profile
+    ///        of drawn capital can be rebuilt off chain.
     function drawCapital(uint256 principal, uint256 expectedMaturity) external;
 
     /// @notice Closes `drawnClosed` of the caller's drawn capital: `principalReturned` of it comes
