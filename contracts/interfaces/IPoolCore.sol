@@ -35,7 +35,8 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     /// @param queue Redemption queue. Never zero.
     /// @param rewardDistributor Reward distributor, or zero when realized interest accumulates into
     ///        tranche capital.
-    /// @param idleVault ERC-4626 idle strategy, or zero when idle capital stays as cash.
+    /// @param idleVault ERC-4626 idle vault. Never zero: a pool that keeps its idle capital as
+    ///        cash names an empty idle vault (`setIdleVault`).
     /// @param feeEscrow The pool's `IFeeEscrow`: holds fees and insurance premiums until their
     ///        payees claim them. Never zero. PoolCore and the credit modules credit it.
     /// @param creditModules Every registered credit module that is not RETIRED, in registration order.
@@ -736,7 +737,9 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     function processRedemptions(uint256 maxRequests) external returns (uint256 assetsSettled, uint256 sharesBurned);
 
     /// @notice Moves cash above `cashBufferTarget` into the idle vault, or pulls from the idle vault
-    ///         to restore the buffer. No-op when `idleVault == address(0)` or nothing needs to move.
+    ///         to restore the buffer. Parks no more than the idle vault accepts
+    ///         (`idleVault.maxDeposit`). No-op when nothing needs to move or nothing can, which
+    ///         is always the case with an empty idle vault.
     /// @return assetsIn Assets parked in the idle vault.
     /// @return assetsOut Assets pulled from the idle vault.
     function rebalanceIdle() external returns (uint256 assetsIn, uint256 assetsOut);
@@ -788,9 +791,18 @@ interface IPoolCore is IV3Errors, IPayeeSource {
 
     /// @notice Replaces the idle vault. Owner only.
     /// @dev The current idle position must be fully withdrawn (`IdleVaultNotEmpty`). `newIdleVault`
-    ///      must be zero or an ERC-4626 vault the registry allows
+    ///      must be an ERC-4626 vault the registry allows
     ///      (`IProtocolRegistry.isIdleVaultAllowed`, else `NotAllowlisted`) whose `asset()` is the
-    ///      pool asset (`IdleVaultAssetMismatch`).
+    ///      pool asset (`IdleVaultAssetMismatch`). Reverts `ZeroAddress` for the zero address: a
+    ///      pool always has an idle vault, from its initialization.
+    ///
+    ///      A pool that keeps its idle capital as cash names an empty idle vault: an allowed
+    ///      ERC-4626 vault of the pool asset whose `maxDeposit` is 0 for every address. PoolCore
+    ///      then never parks anything, `idleAssetsBooked()` stays 0, a harvest books nothing
+    ///      and all the pool's cash stays on PoolCore. PoolCore has no separate code path for
+    ///      a pool without an idle strategy: it treats the empty vault as any vault that
+    ///      accepts nothing at the moment. The empty vault holds nothing and has no owner, so
+    ///      one per asset serves every pool.
     function setIdleVault(address newIdleVault) external;
 
     /// @notice Sets the cash buffer target. Owner only.

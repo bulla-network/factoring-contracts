@@ -50,6 +50,8 @@ interface IProtocolRegistry {
     function isCreditModuleImplementationAllowed(address implementation) external view returns (bool);
 
     /// @notice Whether the DAO allows `vault` as an idle vault. Checked by `IPoolCore.setIdleVault`.
+    /// @dev Every pool has an idle vault. For each asset that pools use, the DAO therefore
+    ///      allows an empty idle vault: one that accepts no deposit (`IPoolCore.setIdleVault`).
     function isIdleVaultAllowed(address vault) external view returns (bool);
 }
 
