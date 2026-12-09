@@ -146,6 +146,7 @@ A pool is created with or without a reward distributor, for good. The V3.0 spec 
 - **INV-21.** `adminFeeShortfall(id)` is zero for an invoice that was never IMPAIRED. It is set once, when the invoice becomes IMPAIRED, to the admin fee accrued then minus the admin fee charged then, and afterwards only falls, each time by exactly the amount credited to the pool role `Payees.ADMIN_FEE` for that invoice in the same call. The admin fee of an invoice stops accruing when the invoice leaves the active set. `[T]`
 - **INV-22.** `kickbackBalance(a)` rises only when an invoice whose receiver is `a` is paid, by its kickback, or when the pool owner unfactors an invoice whose original creditor is `a`, by the refund. It falls only to zero, in `fundInvoices` for a receiver `a` or in `withdrawKickbacks(a)`, with exactly that amount transferred to `a` in the same call. `[T]`
 - **INV-23.** The protocol fee of an invoice is fixed in `fundInvoices`: `initialInvoiceValue * rate * (dueDate - fundingTime) / (10_000 * 365 days)`, rounded down, where `rate` is the registry's `protocolFeeAprBps` read in that call and applied as at most 1_000, and zero when `dueDate <= fundingTime`. It is credited to `Payees.PROTOCOL_FEE` in that call. No later call changes it, refunds part of it or adds to it, whenever the invoice is paid. `[T]`
+- **INV-24.** In a pool with a rate model (`IPoolCore.rateModel() != address(0)`), the `targetYieldBps` of an approval is the model's quote at the time of `approveInvoices`, clamped to the module's immutable `rateBounds()`, and `approveInvoices` reverts when the underwriter passes a non-zero rate. The underwriter's `spreadBps` is added on top and is the only term that raises what the factorer pays above the quote. In a pool without a rate model the underwriter sets the rate, as V2.2. `[T]`
 
 ## 6. Access control and compliance
 
@@ -180,7 +181,7 @@ Rules the V3.0 interfaces impose on a credit module or a rate model added later;
 - **V31-2.** Withdrawn: internal to the Tap Credit module. DEV-3264 states it.
 - **V31-3.** Withdrawn: internal to the Tap Credit module. DEV-3264 states it; ACL-17 already binds every signature a V3 contract verifies.
 - **V31-4.** Withdrawn: internal to the adaptive rate model. DEV-3263 states it; V31-5 already bounds what any rate model can do to a pool.
-- **V31-5.** Whatever an `IRateModel` returns, the credit module clamps it to its immutable bounds before use. `[T]` PROVISIONAL(G13)
+- **V31-5.** Whatever an `IRateModel` returns, the credit module clamps it to its immutable bounds before use. `[T]`
 - **V31-6.** For every credit module `m` on a pool, `m.drawnCapital() == IPoolCore.drawnCapitalOf(m)`, so SOL-5 holds with any number of modules. `[S]`
 - **V31-7.** A module whose interest token differs from the pool asset never passes interest as principal or principal as interest: `returnCapital` pulls `principalReturned` in `asset()` and `realizedInterest` in `interestToken()` only. `[T]`
 

@@ -438,6 +438,12 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///      `drawCapital`, which holds cash back for the requests that have already matured.
     function projectedDrawCapacity(uint64 targetTimestamp) external view returns (uint256);
 
+    /// @notice The pool's borrow-rate model (`IRateModel`), or zero when credit modules price
+    ///         without one. One pointer for the whole pool; each credit module reads it when it
+    ///         prices a loan and clamps the result to its own immutable bounds. Owner-editable
+    ///         (`setRateModel`).
+    function rateModel() external view returns (address);
+
     /// @notice Minimum Junior first-loss cover, in bps of drawn capital. See `drawCapital`.
     ///         The owner lowers it at once and raises it only after a delay
     ///         (`setMinJuniorRatioBps`).

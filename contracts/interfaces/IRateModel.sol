@@ -11,9 +11,11 @@ pragma solidity ^0.8.20;
 ///      `[minRateBps, maxRateBps]` before use (plan section 10), so a faulty model cannot price
 ///      outside that range.
 ///
-///      PROVISIONAL(G13): the plan does not say how the quote binds an invoice approval; until
-///      DEV-3256 settles it, `IPoolCore.rateModel == address(0)` means the underwriter sets the rate
-///      as in V2.2 (required by the V2-equivalence configuration).
+///      How a quote binds a loan is the credit module's rule. For invoices
+///      (`IInvoiceFactoringModule`, "Pricing"): with a rate model set, the quote, clamped, is
+///      the invoice's interest rate; the underwriter does not set it and can only add the
+///      spread on top. With `IPoolCore.rateModel() == address(0)` the underwriter sets the rate
+///      as in V2.2, which the V2-equivalence configuration requires.
 interface IRateModel {
     /// @notice Annualized borrow rate for a draw, in basis points.
     /// @param pool The PoolCore the draw is against.

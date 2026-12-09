@@ -89,6 +89,25 @@ import {IInvoiceProviderAdapterV3} from "./IInvoiceProviderAdapterV3.sol";
 ///      An invoice funded 30 days before its due date at 730 bps a year pays 730 * 30 / 365 =
 ///      60 bps of its value, exactly what a V2.2 pool with a 60 bps flat fee charges.
 ///
+///      Pricing. An invoice's interest rate is the V2.2 `targetYieldBps` of its approval, and
+///      the pool owner's margin on top of it is the V2.2 `spreadBps`. Who sets the interest
+///      rate depends on the pool:
+///      - no rate model (`IPoolCore.rateModel() == address(0)`): the underwriter passes it in
+///        `approveInvoices`, as V2.2;
+///      - with a rate model: the module takes it from the model, in `approveInvoices`,
+///
+///          targetYieldBps = clamp(IRateModel.getBorrowRateBps(poolCore, drawAmount, tenorSeconds),
+///                                 minRateBps, maxRateBps)
+///
+///        where `drawAmount` is the most the approval lets the pool fund (the invoice's value
+///        times the approved `upfrontBps`), `tenorSeconds` is the time to the due date (zero
+///        once it has passed) and the bounds are the module's immutable `rateBounds()`. The
+///        underwriter passes `targetYieldBps == 0` (`RateSetByModel` otherwise): it can
+///        neither lower nor raise the rate. What it adds is the spread, on top. The rate is
+///        fixed in the approval, like every other term, for as long as the approval is valid.
+///      The model's quote is therefore the floor of what a factorer pays, and the spread is the
+///      only thing added to it.
+///
 ///      Kickbacks. A kickback is owed to the invoice's receiver when the invoice is paid. V2.2
 ///      transfers it inside the payment callback. V3 books it on `kickbackBalance(receiver)` and
 ///      moves no token there, so a receiver that cannot take the token cannot block a debtor's
@@ -180,6 +199,10 @@ interface IInvoiceFactoringModule is ICreditModule, IV3Errors {
     /// @notice The invoice has collateral that the provider does not hold in escrow.
     error CollateralNotEscrowed(uint256 invoiceId);
 
+    /// @notice The pool has a rate model, so the invoice's interest rate comes from it and the
+    ///         underwriter must pass zero.
+    error RateSetByModel(uint256 invoiceId, uint16 targetYieldBps);
+
     /// @notice The module holds no seized collateral for this invoice.
     error NoSeizedCollateral(uint256 invoiceId);
 
@@ -233,6 +256,10 @@ interface IInvoiceFactoringModule is ICreditModule, IV3Errors {
 
     /// @notice Status of an invoice; NONE for an invoice the module never funded.
     function invoiceStatus(uint256 invoiceId) external view returns (InvoiceStatus);
+
+    /// @notice Bounds the module clamps a rate model's quote to before using it as an invoice's
+    ///         interest rate, in bps a year. Immutable. Unused in a pool without a rate model.
+    function rateBounds() external view returns (uint16 minRateBps, uint16 maxRateBps);
 
     // ------------------------------------------------------------------
     // Capital views
