@@ -47,6 +47,15 @@ import {IInvoiceProviderAdapterV3} from "./IInvoiceProviderAdapterV3.sol";
 ///      same state, emit the carried `InvoiceImpaired` event and are followed by the same
 ///      recovery order. "Impaired" below covers both.
 ///
+///      A rejected or rescinded invoice (the adapter's `isCanceled`) is handled as in V2.2.
+///      It cannot be funded (`InvoiceCanceled`). If it is cancelled after funding, it stays
+///      ACTIVE and will never be paid, so it ends in one of two ways: the pool owner unfactors
+///      it, which it may do at once on a cancelled invoice and which it pays for itself, or
+///      the invoice passes its impairment date and is impaired like any other. A debtor cannot
+///      reject a claim it has accepted (`isBinding` on the adapter), so a pool that funds only
+///      accepted invoices does not meet this case; that rule belongs to the underwriter, not
+///      to this module.
+///
 ///      Fees and premiums. The module keeps none of them. In the call that books one, it hands
 ///      it to the pool's `IFeeEscrow` (`IPoolCore.feeEscrow()`) with one `credit` call for all
 ///      amounts of that call: it approves the escrow for exactly their sum, and `credit` pulls
