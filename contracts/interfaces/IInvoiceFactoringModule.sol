@@ -165,9 +165,10 @@ import {IInvoiceProviderAdapterV3} from "./IInvoiceProviderAdapterV3.sol";
 ///      are not defined here; DEV-3278 defines them with the collateral manager. The module
 ///      never pulls a sale price from anyone.
 ///
-///      Errors. PROVISIONAL(G25): the carried members keep their V2.2 errors, unparameterized, so
-///      the carried tests keep matching; plan section 11.4 asks for parameters everywhere, and
-///      DEV-3256 adds them together with the tests.
+///      Errors. At the carve (DEV-3250) the carried members keep their V2.2 errors,
+///      unparameterized, so the carried tests keep matching. Plan section 11.4 asks for
+///      parameters on every error; DEV-3256 adds them to the carried errors together with the
+///      tests.
 interface IInvoiceFactoringModule is ICreditModule, IV3Errors {
     // ------------------------------------------------------------------
     // Errors (generic errors: IV3Errors)

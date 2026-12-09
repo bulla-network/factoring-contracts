@@ -39,9 +39,9 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     /// @param feeEscrow The pool's `IFeeEscrow`: holds fees and insurance premiums until their
     ///        payees claim them. Never zero. PoolCore and the credit modules credit it.
     /// @param creditModules Every registered credit module that is not RETIRED, in registration order.
-    /// @param rateModel Borrow-rate model, or zero when credit modules price without one.
-    ///        PROVISIONAL(G27): the plan lists `rateModel` in the topology yet clamps its output
-    ///        "inside credit module"; the pointer is stored on PoolCore and read by credit modules.
+    /// @param rateModel Borrow-rate model, or zero when credit modules price without one. One
+    ///        pointer for the pool, stored here and set by the owner; every credit module reads
+    ///        it and clamps what it returns to its own immutable bounds.
     struct Topology {
         address asset;
         address seniorVault;
@@ -632,9 +632,9 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     /// @notice Settles matured redemption requests with available liquidity, visiting at most
     ///         `maxRequests` requests.
     /// @dev Calls the queue's `settleMatured(availableLiquidity(), maxRequests)`. Returns (0, 0)
-    ///      when nothing is due or no liquidity is available (plan section 11.5). PROVISIONAL(G18):
-    ///      the plan writes `processRedemptions()` with no argument; the bound replaces the V2.2
-    ///      queue's `maxQueueSize`, which capped the loop's gas by capping the queue.
+    ///      when nothing is due or no liquidity is available (plan section 11.5). The queue has
+    ///      no maximum size, so the caller bounds the gas of one call with `maxRequests`; V2.2
+    ///      bounded it by capping the queue (`maxQueueSize`).
     /// @return assetsSettled Assets moved into pull claims.
     /// @return sharesBurned Shares taken out of requests and burned.
     function processRedemptions(uint256 maxRequests) external returns (uint256 assetsSettled, uint256 sharesBurned);
