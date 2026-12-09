@@ -131,6 +131,9 @@ interface ITrancheVault is IERC4626, IERC20Permit, IERC5267, IERC165, IV3Errors 
     /// @notice ERC-7540. `controller` approved or revoked `operator`.
     event OperatorSet(address indexed controller, address indexed operator, bool approved);
 
+    /// @notice `principal` allowed or disallowed `sink` as an address its operators may pay.
+    event PayoutSinkSet(address indexed principal, address indexed sink, bool allowed);
+
     event FeesChanged(uint16 entryFeeBps, uint16 exitFeeBps);
     event DepositPermissionsChanged(address newAddress);
 
@@ -167,7 +170,7 @@ interface ITrancheVault is IERC4626, IERC20Permit, IERC5267, IERC165, IV3Errors 
     function escrowedShares(address owner) external view returns (uint256);
 
     // ------------------------------------------------------------------
-    // Operators (ERC-7540; plan sections 8.2 and 11.1)
+    // Operators and payout sinks (ERC-7540 operators; plan sections 8.2 and 11.1)
     // ------------------------------------------------------------------
 
     /// @notice ERC-7540. Whether `operator` may act for `controller`.
@@ -176,9 +179,22 @@ interface ITrancheVault is IERC4626, IERC20Permit, IERC5267, IERC165, IV3Errors 
     /// @notice ERC-7540. Approves or revokes `operator` for the caller. Always returns true.
     /// @dev An operator can request, cancel and claim for the caller, as in ERC-7540. This
     ///      vault adds one restriction the standard does not have: what an operator claims is paid to
-    ///      the caller and to no one else, and it can never name a controller other than the
-    ///      caller. There is no list of other addresses an operator may pay.
+    ///      the caller or to one of the caller's payout sinks, never to an address the caller did
+    ///      not choose, and an operator can never name a controller other than the caller.
     function setOperator(address operator, bool approved) external returns (bool success);
+
+    /// @notice Whether `principal` listed `sink` as an address its operators may pay.
+    function isPayoutSink(address principal, address sink) external view returns (bool);
+
+    /// @notice Allows or disallows `sink` as a receiver for the caller's operators: a contract
+    ///         the caller wants its proceeds sent to by a keeper, such as an auto-compounder or
+    ///         a collateral position proxy.
+    /// @dev Only the account itself lists its sinks: an operator cannot add one for its
+    ///      principal (invariant ACL-19), so approving an operator never lets it choose where
+    ///      the money goes. A sink is not an operator and gets no right from being listed. The
+    ///      account can always claim to any receiver itself; sinks only widen what its
+    ///      operators can do.
+    function setPayoutSink(address sink, bool allowed) external;
 
     // ------------------------------------------------------------------
     // Redemption requests
@@ -260,8 +276,8 @@ interface ITrancheVault is IERC4626, IERC20Permit, IERC5267, IERC165, IV3Errors 
     /// @notice Pays all the settled, unclaimed proceeds of one request to `receiver`. Not part
     ///         of ERC-7540, whose claim functions (`redeem`, `withdraw`) take no request id.
     /// @dev Caller must be the request's controller or an operator of the controller. When the
-    ///      caller is not the controller, `receiver` must be the controller
-    ///      (`ReceiverNotAllowed`). No permissions contract is asked: V2.2 checked a redemption's
+    ///      caller is not the controller, `receiver` must be the controller or one of the
+    ///      controller's payout sinks (`ReceiverNotAllowed`). No permissions contract is asked: V2.2 checked a redemption's
     ///      owner and receiver at payout, V3 checks neither.
     ///      The queue reverts `NothingToClaim` if nothing is settled, or `NoticeNotMatured` if the
     ///      request has not matured. Emits the ERC-4626 `Withdraw` event, as `redeem` and

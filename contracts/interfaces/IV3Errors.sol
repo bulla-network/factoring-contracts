@@ -35,8 +35,9 @@ interface IV3Errors {
     /// @notice There is no pending change of `parameter` to apply.
     error NoPendingChange(bytes32 parameter);
 
-    /// @notice A caller acting for `principal` named a `receiver` other than `principal`. An
-    ///         operator can only pay the account it acts for (plan section 11.1).
+    /// @notice A caller acting for `principal` named a `receiver` that is neither `principal` nor
+    ///         one of the payout sinks `principal` listed. An operator can only pay the account
+    ///         it acts for or an address that account chose (plan section 11.1).
     error ReceiverNotAllowed(address caller, address principal, address receiver);
 }
 
