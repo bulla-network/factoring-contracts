@@ -429,6 +429,34 @@ interface IInvoiceFactoringModule is ICreditModule, IV3Errors {
         external
         returns (uint256[] memory fundedAmounts);
 
+    /// @notice What the underwriter module would answer if `factorer` asked now to fund the
+    ///         existing invoice `invoiceId`. Changes nothing.
+    /// @dev Reads the invoice from the adapter, builds the request exactly as `fundInvoices`
+    ///      would for these arguments and returns what
+    ///      `IUnderwriterModule.previewUnderwrite(request, underwriterData)` returns.
+    ///      It answers for the underwriter module only: it does not make the module's own
+    ///      checks ("Underwriting" above), read the rate or look at the pool's capital, so
+    ///      `allowed` does not promise that `fundInvoices` succeeds. Reverts as the adapter
+    ///      does (`InvoiceNotFound`) when the invoice does not exist or was not initialized
+    ///      there. For an invoice not created yet, call the underwriter module's
+    ///      `previewUnderwrite` with the details the invoice will have.
+    /// @param invoiceId The invoice.
+    /// @param factorer The account that would call `fundInvoices`.
+    /// @param receiver Address the advance would be paid to; the zero address stands for
+    ///        `factorer`, as in `fundInvoices`.
+    /// @param factorerUpfrontBps Advance asked for, in bps of the invoice's value.
+    /// @param underwriterData What `FundInvoiceParams.underwriterData` would carry.
+    /// @return allowed Whether the underwriter module would let the invoice be funded.
+    /// @return terms The terms, when `allowed`.
+    /// @return refusal When not `allowed`, the error data `underwrite` would revert with.
+    function previewUnderwriteById(
+        uint256 invoiceId,
+        address factorer,
+        address receiver,
+        uint16 factorerUpfrontBps,
+        bytes calldata underwriterData
+    ) external view returns (bool allowed, IUnderwriterModule.Terms memory terms, bytes memory refusal);
+
     // ------------------------------------------------------------------
     // Capital views
     // ------------------------------------------------------------------

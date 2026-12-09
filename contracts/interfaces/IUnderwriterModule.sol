@@ -11,8 +11,8 @@ import {IInvoiceProviderAdapterV3} from "./IInvoiceProviderAdapterV3.sol";
 ///      (`IInvoiceFactoringModule.underwriterModule()`) and calls it inside `fundInvoices`. It
 ///      holds every rule about which invoices a pool funds, and for whom, so that the credit
 ///      module holds none: who may be a factorer and who may receive an advance (the V2.2
-///      factoring permissions) are its rules too. PoolCore, the vaults and the queue do not know it exists, and a credit module of
-///      another kind may have none.
+///      factoring permissions) are its rules too. PoolCore, the vaults and the queue do not
+///      know it exists, and a credit module of another kind may have none.
 ///
 ///      How it decides is its own business, and is what lets one credit module serve pools
 ///      that work differently. Three kinds are planned (DEV-3282); none is part of this
@@ -38,6 +38,13 @@ import {IInvoiceProviderAdapterV3} from "./IInvoiceProviderAdapterV3.sol";
 ///      - `fundInvoices` cannot be re-entered, so a call back into the credit module from
 ///        `underwrite` reverts.
 ///
+///      What it judges. The invoice in the request, as given: it does not look the invoice
+///      up at the invoice protocol. In `underwrite` the request comes from the credit module,
+///      which read the invoice from the adapter in that call. In `previewUnderwrite` it comes
+///      from whoever asks, so the preview also answers for an invoice that does not exist
+///      yet: a factorer can learn whether the pool would fund an invoice, and on what terms,
+///      before creating it.
+///
 ///      What it cannot do. It returns an advance rate and a spread; it does not set the
 ///      interest rate, which is the quote of the pool's rate model
 ///      (`IInvoiceFactoringModule`, "Pricing"). It holds no asset of the pool, needs no
@@ -46,11 +53,12 @@ import {IInvoiceProviderAdapterV3} from "./IInvoiceProviderAdapterV3.sol";
 ///      underwriter address, and for nothing else.
 interface IUnderwriterModule {
     /// @notice One invoice a factorer asks the pool to fund.
-    /// @param invoiceId The invoice.
+    /// @param invoiceId The invoice. 0 in a preview for an invoice that is not created yet.
     /// @param factorer The caller of `fundInvoices`: the invoice's creditor.
     /// @param receiver Address the advance is paid to: the factorer, or the address it named.
     /// @param factorerUpfrontBps Advance the factorer asks for, in bps of the invoice's value.
-    /// @param invoice The invoice as the adapter reports it in the funding call.
+    /// @param invoice The invoice as the adapter reports it in the funding call. In a preview
+    ///        for an invoice not created yet, the details it will have.
     struct Request {
         uint256 invoiceId;
         address factorer;
@@ -88,8 +96,20 @@ interface IUnderwriterModule {
 
     /// @notice What `underwrite` would do for the same arguments in the current state, without
     ///         changing anything. For factorers, front ends and the lens.
-    /// @dev Never reverts on a refusal. `allowed` is true, with the same `terms`, exactly when
-    ///      `underwrite` called now by the credit module would return them.
+    /// @dev Never reverts on a refusal, and never because the invoice does not exist: the
+    ///      invoice is `request.invoice` as given, and is not looked up. `allowed` is true,
+    ///      with the same `terms`, exactly when `underwrite` called now by the credit module
+    ///      with the same arguments would return them.
+    ///
+    ///      Called with `invoiceId` 0 and the details of an invoice not created yet, it says
+    ///      whether that invoice would be funded once it exists with those details. An
+    ///      implementation whose approvals are tied to an invoice id (stored approvals)
+    ///      answers `allowed == false` there. The answer commits nobody: the module's limits
+    ///      and configuration can change before the funding, and only an approval the module
+    ///      accepts at funding (a signature, for the signed kind) is a commitment.
+    ///
+    ///      To preview an existing invoice by its id, with the request built as
+    ///      `fundInvoices` builds it, use `IInvoiceFactoringModule.previewUnderwriteById`.
     /// @return allowed Whether the invoice would be funded.
     /// @return terms The terms, when `allowed`.
     /// @return refusal When not `allowed`, the error data `underwrite` would revert with.
