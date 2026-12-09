@@ -10,7 +10,7 @@ pragma solidity ^0.8.20;
 ///      its compiled artifact. This interface keeps the `V3` suffix permanently: adapters are
 ///      versioned by name (`BullaClaimV2InvoiceProviderAdapterV2`).
 ///
-///      Two changes from V2.2:
+///      Three changes from V2.2:
 ///      1. Principal and interest are separate fields. The V2.2 adapter folded interest into
 ///         `invoiceAmount` and `paidAmount`, which cannot work when the two are paid in different
 ///         tokens. The V2.2 figures are recovered as
@@ -20,6 +20,7 @@ pragma solidity ^0.8.20;
 ///         principalToken`, which keeps V2.2 fee math unchanged in that case.
 ///      2. `CollateralInfo` describes an NFT escrowed against the invoice
 ///         (delivery-versus-payment).
+///      3. `isBinding` reports whether the debtor has accepted the claim.
 interface IInvoiceProviderAdapterV3 {
     /// @notice NFT collateral escrowed against an invoice.
     /// @param token Collateral NFT contract; zero for an unsecured invoice.
@@ -44,6 +45,10 @@ interface IInvoiceProviderAdapterV3 {
     /// @param debtor Debtor.
     /// @param isCanceled True when the claim was rejected or rescinded.
     /// @param isPaid True when the provider reports the invoice fully paid.
+    /// @param isBinding True when the debtor has accepted the claim (BullaClaim `ClaimBinding.Bound`),
+    ///        so the debtor can no longer reject it. It says nothing about collateral, and the
+    ///        invoice module does not require it: whether a pool funds only accepted invoices is
+    ///        a rule of its underwriter.
     /// @param collateral Escrowed NFT collateral, if any.
     struct Invoice {
         address principalToken;
@@ -58,6 +63,7 @@ interface IInvoiceProviderAdapterV3 {
         address debtor;
         bool isCanceled;
         bool isPaid;
+        bool isBinding;
         CollateralInfo collateral;
     }
 
