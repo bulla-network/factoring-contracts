@@ -11,8 +11,9 @@ import {Tranche} from "./V3Types.sol";
 /// @title ITrancheVault
 /// @notice Share token of one tranche of a V3 pool: a non-rebasing ERC-20 with a synchronous
 ///         ERC-4626 deposit side and an asynchronous redemption side that complies with
-///         ERC-7540. It holds the shares of unsettled redemption requests and no assets; custody
-///         of assets and pricing inputs are on PoolCore. Invariants: docs/v3/invariants.md.
+///         ERC-7540. It holds the shares of unsettled requests (to redeem, or to switch
+///         tranche) and no assets; custody of assets and pricing inputs are on PoolCore.
+///         Invariants: docs/v3/invariants.md.
 /// @dev One vault per tranche, deployed as an EIP-1167 clone. This is the only contract an investor,
 ///      feeder vault, marketplace or agent calls to deposit, request, cancel and claim.
 ///
@@ -177,11 +178,11 @@ interface ITrancheVault is IERC4626, IERC20Permit, IERC5267, IERC165, IV3Errors 
     function rewardHook() external view returns (address);
 
     // ------------------------------------------------------------------
-    // Shares held for redemption requests
+    // Shares held for requests
     // ------------------------------------------------------------------
 
-    /// @notice Shares of `owner` the vault holds for `owner`'s unsettled redemption requests.
-    ///         They are in the vault's own balance, not in `balanceOf(owner)`.
+    /// @notice Shares of `owner` the vault holds for `owner`'s unsettled requests, to redeem or
+    ///         to switch tranche. They are in the vault's own balance, not in `balanceOf(owner)`.
     /// @dev The sum over all owners is `balanceOf(address(this))`, which is also the queue's
     ///      `totalPendingShares(tranche)`: the vault holds shares for no other reason
     ///      (invariants NTC-1, NTC-5). Nobody can transfer, approve or request them; they leave
@@ -297,8 +298,8 @@ interface ITrancheVault is IERC4626, IERC20Permit, IERC5267, IERC165, IV3Errors 
     ///         of ERC-7540, whose claim functions (`redeem`, `withdraw`) take no request id.
     /// @dev Caller must be the request's controller or an operator of the controller. When the
     ///      caller is not the controller, `receiver` must be the controller or one of the
-    ///      controller's payout sinks (`ReceiverNotAllowed`). No permissions contract is asked: V2.2 checked a redemption's
-    ///      owner and receiver at payout, V3 checks neither.
+    ///      controller's payout sinks (`ReceiverNotAllowed`). No permissions contract is asked:
+    ///      V2.2 checked a redemption's owner and receiver at payout, V3 checks neither.
     ///      The queue reverts `NothingToClaim` if nothing is settled, or `NoticeNotMatured` if the
     ///      request has not matured. Emits the ERC-4626 `Withdraw` event, as `redeem` and
     ///      `withdraw` do, with the controller as its `owner`.
