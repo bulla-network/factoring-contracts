@@ -89,6 +89,29 @@ import {IInvoiceProviderAdapterV3} from "./IInvoiceProviderAdapterV3.sol";
 ///      An invoice funded 30 days before its due date at 730 bps a year pays 730 * 30 / 365 =
 ///      60 bps of its value, exactly what a V2.2 pool with a 60 bps flat fee charges.
 ///
+///      Underwriting. The module holds one `underwriter` address, as V2.2, and
+///      `approveInvoices` is callable by it alone. The module itself checks what V2.2 checks
+///      (the invoice's token, that it is unpaid and not cancelled, that its creditor and paid
+///      amount have not changed since approval, the approval's expiry, the factorer's
+///      permission) and, for a collateralized invoice, the escrow. Every other rule about
+///      which invoices a pool funds is the underwriter's, not this module's.
+///      The underwriter may be a contract: an underwriter module. That is where a pool puts
+///      the checks that can run on chain (a maximum advance rate, a maximum time to the due
+///      date, "the debtor has accepted the invoice", limits per debtor) and decides how an
+///      approval is obtained: on those checks alone, or on the signature of a credit officer
+///      who judged what cannot be read on chain. It keeps such rules, and their gas, out of
+///      the core module. The invoice module gives it three things and needs to know nothing
+///      else about it:
+///      - `underwriter` may be any address, a contract or not, set by the pool owner as V2.2;
+///      - no time has to pass between `approveInvoices` and `fundInvoices`. An invoice can be
+///        created, approved and funded in one transaction when the underwriter module approves
+///        in that transaction, so an invoice does not have to exist ahead of its approval;
+///      - the adapter reports what such checks read (`IInvoiceProviderAdapterV3.Invoice`:
+///        amounts, due date, debtor, `isBinding`, collateral).
+///      A pool whose underwriter module approves on its checks alone runs without a human
+///      underwriter, and is exposed to exactly what those checks let through. The underwriter
+///      module is not part of the V3.0 core; DEV-3282 specifies it.
+///
 ///      Pricing. An invoice's interest rate is the V2.2 `targetYieldBps` of its approval, and
 ///      the pool owner's margin on top of it is the V2.2 `spreadBps`. Who sets the interest
 ///      rate depends on the pool:
