@@ -145,8 +145,8 @@ A pool is created with or without a reward distributor, for good. The V3.0 spec 
 
 ## 6. Access control and compliance
 
-- **ACL-1.** A share transfer requires `depositPermissions.isAllowed` for both `from` and `to`, and passes no amount. A settlement burn requires it for neither. Shares are minted only by a deposit or a tranche switch, under ACL-2. `[A]`
-- **ACL-2.** `deposit` requires `depositPermissions.isDepositAllowed(caller, receiver, assets)`, with the assets deposited, entry fee included. `switchToJunior` requires the same of the Junior vault's `depositPermissions`, with the value moved. `[A]`
+- **ACL-1.** A share transfer requires `depositPermissions.checkHolder` to allow both `from` and `to`, and passes no amount. A settlement burn requires it for neither. Shares are minted only by a deposit or a tranche switch, under ACL-2. `[A]`
+- **ACL-2.** `deposit` requires `depositPermissions.checkDeposit(caller, receiver, assets)` to allow it, with the assets deposited, entry fee included. A refusal reverts `ComplianceRejected` carrying the reason code the permissions contract returned, unchanged; the vault decides on `allowed` alone and never on the code. `switchToJunior` requires the same of the Junior vault's `depositPermissions`, with the value moved. `[A]`
 - **ACL-3.** No permissions contract is consulted when an exit is requested, cancelled, settled or claimed, and no vault stores a redeem permissions contract: the pool owner cannot refuse or freeze an investor's exit. Only a request's controller, or its operator, cancels a request. `[A]`
 - **ACL-4.** `IPoolCore.recordDeposit` is callable only by the pool's vaults, and `switchTranche` only by the Senior vault. `[A]`
 - **ACL-5.** `IPoolCore.settleRequest` and `payClaim` are callable only by the pool's queue. `[A]`

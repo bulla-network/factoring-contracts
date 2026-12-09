@@ -113,7 +113,7 @@
           "TrancheVault"
         ],
         "v3": "ITrancheVault.depositPermissions()",
-        "note": "One pointer per vault. The vault asks IDepositPermissions.isDepositAllowed(caller, receiver, assets) on a deposit and isAllowed(account) on a transfer; a V2.2 Permissions contract is used behind an adapter. The permissions contract sees the vault (or the adapter) as the pool (plan gap G9)."
+        "note": "One pointer per vault. The vault asks IDepositPermissions.checkDeposit(caller, receiver, assets) on a deposit and checkHolder(account) on a transfer, and each answer carries a reason code the vault passes on; a V2.2 Permissions contract is used behind an adapter. The permissions contract sees the vault (or the adapter) as the pool."
       },
       "redeemPermissions": {
         "to": [
