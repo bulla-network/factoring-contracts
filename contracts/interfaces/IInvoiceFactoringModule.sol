@@ -58,6 +58,15 @@ import {IInvoiceProviderAdapterV3} from "./IInvoiceProviderAdapterV3.sol";
 ///      reject a claim it has accepted (`isBinding` on the adapter), so a pool that funds only
 ///      accepted invoices does not meet this case; that rule belongs to the underwriter, not
 ///      to this module.
+///      The invoice protocol lets a debtor accept ahead of time, once and not per invoice:
+///      with `BullaApprovalRegistry.approveCreateClaim`, or the signed `permitCreateClaim`,
+///      and `isBindingAllowed`, a debtor allows a contract to create, a number of times the
+///      debtor chooses, claims that bind it from creation. Such a claim is accepted before
+///      the pool funds it, in the same transaction if need be. The approval names a contract,
+///      not a creditor: which creditors may use it is that contract's rule, and the
+///      underwriter module is the place for it (DEV-3282). `BullaInvoice` as installed does
+///      not offer it to creditors: it creates every invoice on behalf of its caller, and only
+///      a claim created on behalf of the debtor can be bound at creation.
 ///
 ///      Fees and premiums. The module keeps none of them. In the call that books one, it hands
 ///      it to the pool's `IFeeEscrow` (`IPoolCore.feeEscrow()`) with one `credit` call for all
