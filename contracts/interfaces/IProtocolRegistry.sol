@@ -51,10 +51,6 @@ interface IProtocolRegistry {
 
     /// @notice Whether the DAO allows `vault` as an idle vault. Checked by `IPoolCore.setIdleVault`.
     function isIdleVaultAllowed(address vault) external view returns (bool);
-
-    /// @notice Whether the DAO allows `collateralManager` to receive seized collateral. Checked by
-    ///         `IInvoiceFactoringModule.transferSeizedCollateral`.
-    function isCollateralManagerAllowed(address collateralManager) external view returns (bool);
 }
 
 /// @notice Hard caps on what a pool takes from the registry. Constants of the pool contracts:

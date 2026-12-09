@@ -455,7 +455,7 @@
           "InvoiceFactoringModule"
         ],
         "v3": "unfactorInvoice",
-        "note": "Logic moves unchanged; also returns any seized collateral NFT (plan section 3B). A refund is paid to the original creditor when it is the caller, and booked on its kickback balance when the pool owner unfactors."
+        "note": "Logic moves unchanged. A refund is paid to the original creditor when it is the caller, and booked on its kickback balance when the pool owner unfactors. A title asset is not touched: it stays in the invoice protocol's escrow against the claim."
       },
       "totalAssets()": {
         "to": [

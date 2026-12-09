@@ -345,8 +345,8 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     /// @notice The protocol registry (`IProtocolRegistry`). Immutable.
     /// @dev Holds what is the same for every pool and is stored on none: the Bulla DAO address,
     ///      the protocol fee recipient, the protocol's share of the tranche fees and of the idle
-    ///      performance fee, and the DAO's allowlists of credit module implementations, idle
-    ///      vaults and collateral managers. PoolCore and the other modules of the pool read a
+    ///      performance fee, and the DAO's allowlists of credit module implementations and idle
+    ///      vaults. PoolCore and the other modules of the pool read a
     ///      value in the call that uses it. A fee share above
     ///      `ProtocolLimits.MAX_PROTOCOL_FEE_SHARE_BPS` is applied as that cap.
     function registry() external view returns (address);

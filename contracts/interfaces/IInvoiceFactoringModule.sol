@@ -96,7 +96,7 @@ import {IInvoiceProviderAdapterV3} from "./IInvoiceProviderAdapterV3.sol";
 ///      `approveInvoices` is callable by it alone. The module itself checks what V2.2 checks
 ///      (the invoice's token, that it is unpaid and not cancelled, that its creditor and paid
 ///      amount have not changed since approval, the approval's expiry, the factorer's
-///      permission) and, for a collateralized invoice, the escrow. Every other rule about
+///      permission) and, for an invoice with a title asset, the escrow. Every other rule about
 ///      which invoices a pool funds is the underwriter's, not this module's.
 ///      The underwriter may be a contract: an underwriter module. That is where a pool puts
 ///      the checks that can run on chain (a maximum advance rate, a maximum time to the due
@@ -110,7 +110,7 @@ import {IInvoiceProviderAdapterV3} from "./IInvoiceProviderAdapterV3.sol";
 ///        created, approved and funded in one transaction when the underwriter module approves
 ///        in that transaction, so an invoice does not have to exist ahead of its approval;
 ///      - the adapter reports what such checks read (`IInvoiceProviderAdapterV3.Invoice`:
-///        amounts, due date, debtor, `isBinding`, collateral).
+///        amounts, due date, debtor, `isBinding`, the title asset).
 ///      A pool whose underwriter module approves on its checks alone runs without a human
 ///      underwriter, and is exposed to exactly what those checks let through. The underwriter
 ///      module is not part of the V3.0 core; DEV-3282 specifies it.
@@ -231,24 +231,27 @@ import {IInvoiceProviderAdapterV3} from "./IInvoiceProviderAdapterV3.sol";
 ///      escrow, two contracts of the pool, never to a recipient, and it returns without effect
 ///      when the invoice has nothing to apply.
 ///
-///      Collateral (plan section 3B). A collateralized invoice is funded only when the adapter
-///      reports `collateral.isEscrowed`; whether the claim is legally binding on the debtor is
-///      not a condition. The NFT is rarely security in the
-///      lending sense: it is usually the title the invoice was created to transfer, and it goes
-///      to the debtor when the debtor pays. While the provider holds it in escrow, the provider
-///      does that. Once a default has released it to the module (`CollateralSeized`), the module
-///      holds it, does not sell it, and lets it go in three ways only:
-///      - to the debtor, once the invoice is PAID (`releaseCollateralToDebtor`, callable by
-///        anyone);
-///      - back to the original creditor, in `unfactorInvoice`;
-///      - to a collateral manager the registry allows, while the invoice is IMPAIRED
-///        (`transferSeizedCollateral`, pool owner).
-///      A collateral manager is a separate contract: an auction house, or a contract through
-///      which the pool owner sells to a named buyer in one transaction. What a default does to
-///      the invoice on the provider, whether the debtor can still pay once the NFT has been
-///      handed over, and how sale proceeds reach the pool depend on the invoice protocol. They
-///      are not defined here; DEV-3278 defines them with the collateral manager. The module
-///      never pulls a sale price from anyone.
+///      Title asset (plan section 3B, which calls it collateral). An invoice may come with an
+///      NFT that the invoice protocol holds in escrow: the title the invoice was created to
+///      transfer, delivered to the debtor against payment. It is not security in the lending
+///      sense, so the spec calls it the title asset. An invoice with a title asset is funded
+///      only when the adapter reports `titleAsset.isEscrowed`; whether the claim is legally
+///      binding on the debtor is not a condition.
+///      The module never holds or moves the title asset, and has no function that does. The
+///      invoice protocol holds it for as long as the claim is open and moves it itself:
+///      - to the debtor, when the debtor has paid the invoice in full;
+///      - nowhere, when the pool unfactors: the claim goes back to the original creditor and
+///        the asset stays in escrow against it.
+///      Not specified here: an IMPAIRED invoice. While its claim is open the asset stays in the
+///      invoice protocol's escrow, so the pool cannot take it and sell it. The intended way to
+///      sell it to a third party is that the pool closes the impaired claim and issues a new
+///      claim to the buyer, as debtor, for the agreed price, with the title asset following the
+///      new claim; what the buyer pays is recovery on the impaired invoice. The installed
+///      invoice protocol cannot do that: a creditor can cancel a claim only while it is
+///      unpaid and not impaired. The contract that holds the asset therefore needs a new
+///      operation, and it must hold two things: a payment by the debtor that is less than the
+///      full amount, however small, neither blocks the sale nor releases the asset to the
+///      debtor. DEV-3278 specifies that operation and the module function that uses it.
 ///
 ///      Errors. At the carve (DEV-3250) the carried members keep their V2.2 errors,
 ///      unparameterized, so the carried tests keep matching. Plan section 11.4 asks for
@@ -262,11 +265,8 @@ interface IInvoiceFactoringModule is ICreditModule, IV3Errors {
     /// @notice The invoice is not past its impairment date (due date plus the claim's grace period).
     error WriteOffTooEarly(uint256 invoiceId, uint256 impairmentDate, uint256 nowTs);
 
-    /// @notice The invoice has collateral that the provider does not hold in escrow.
-    error CollateralNotEscrowed(uint256 invoiceId);
-
-    /// @notice The module holds no seized collateral for this invoice.
-    error NoSeizedCollateral(uint256 invoiceId);
+    /// @notice The invoice has a title asset that the invoice protocol does not hold in escrow.
+    error TitleAssetNotEscrowed(uint256 invoiceId);
 
     // ------------------------------------------------------------------
     // Types
@@ -342,15 +342,6 @@ interface IInvoiceFactoringModule is ICreditModule, IV3Errors {
         uint256 investorAmount,
         uint256 recoveryApplied
     );
-
-    /// @notice The module received the collateral NFT of a defaulted invoice.
-    event CollateralSeized(uint256 indexed invoiceId, address indexed token, uint256 tokenId);
-
-    /// @notice Seized collateral was handed to an allowlisted collateral manager.
-    event SeizedCollateralTransferred(uint256 indexed invoiceId, address indexed collateralManager);
-
-    /// @notice The collateral the module held for a paid invoice was handed to the debtor.
-    event CollateralReleasedToDebtor(uint256 indexed invoiceId, address indexed debtor);
 
     // ------------------------------------------------------------------
     // Lifecycle view
@@ -459,30 +450,6 @@ interface IInvoiceFactoringModule is ICreditModule, IV3Errors {
     /// @dev Zero for an invoice that was never impaired. Set once, at the impairment; falls
     ///      only as money received on the invoice pays it.
     function adminFeeShortfall(uint256 invoiceId) external view returns (uint256);
-
-    // ------------------------------------------------------------------
-    // Seized collateral (plan section 3B)
-    // ------------------------------------------------------------------
-
-    /// @notice Collateral NFT the module holds for a defaulted invoice; `token` is zero if none.
-    function seizedCollateral(uint256 invoiceId) external view returns (IInvoiceProviderAdapterV3.CollateralInfo memory);
-
-    /// @notice Hands the seized collateral of `invoiceId` to a collateral manager. Pool owner only.
-    /// @dev `collateralManager` must be allowed by the pool's registry
-    ///      (`IProtocolRegistry.isCollateralManagerAllowed`), else the call reverts
-    ///      `IPoolCore.NotAllowlisted`. The invoice must be IMPAIRED (carried error
-    ///      `InvoiceNotImpaired`): the collateral of a paid invoice belongs to the debtor.
-    ///      Transfers the NFT and nothing else: the module takes no payment in this call. What
-    ///      the collateral manager does with it, and how proceeds come back, is defined with
-    ///      that contract (DEV-3278).
-    function transferSeizedCollateral(uint256 invoiceId, address collateralManager) external;
-
-    /// @notice Hands the collateral the module holds for a PAID invoice to the invoice's debtor.
-    /// @dev Callable by anyone: the destination is the debtor, never the caller. Reverts with
-    ///      the carried `InvoiceNotPaid` unless the invoice is PAID, and `NoSeizedCollateral`
-    ///      when the module holds none. It is a separate call, not part of the payment
-    ///      callback, so an NFT that cannot be transferred cannot block the debtor's payment.
-    function releaseCollateralToDebtor(uint256 invoiceId) external;
 }
 
 /// @notice Role ids the invoice module names in `IV3Errors.Unauthorized`.

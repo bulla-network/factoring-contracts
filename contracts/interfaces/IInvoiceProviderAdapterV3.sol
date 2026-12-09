@@ -18,15 +18,17 @@ pragma solidity ^0.8.20;
 ///           paidAmount    = paidPrincipal + paidInterest
 ///         and the invoice module computes with those sums whenever `interestToken ==
 ///         principalToken`, which keeps V2.2 fee math unchanged in that case.
-///      2. `CollateralInfo` describes an NFT escrowed against the invoice
-///         (delivery-versus-payment).
+///      2. `TitleAssetInfo` describes an NFT escrowed against the invoice
+///         (delivery-versus-payment): the title the invoice transfers, which the plan calls
+///         collateral. The invoice protocol holds it and moves it; the pool never does.
 ///      3. `isBinding` reports whether the debtor has accepted the claim.
 interface IInvoiceProviderAdapterV3 {
-    /// @notice NFT collateral escrowed against an invoice.
-    /// @param token Collateral NFT contract; zero for an unsecured invoice.
-    /// @param tokenId Collateral token id.
+    /// @notice Title asset of an invoice: an NFT the invoice provider holds in escrow and
+    ///         delivers to the debtor against full payment.
+    /// @param token NFT contract; zero for an invoice without a title asset.
+    /// @param tokenId Token id.
     /// @param isEscrowed True while the invoice provider holds the NFT in escrow.
-    struct CollateralInfo {
+    struct TitleAssetInfo {
         address token;
         uint256 tokenId;
         bool isEscrowed;
@@ -46,10 +48,10 @@ interface IInvoiceProviderAdapterV3 {
     /// @param isCanceled True when the claim was rejected or rescinded.
     /// @param isPaid True when the provider reports the invoice fully paid.
     /// @param isBinding True when the debtor has accepted the claim (BullaClaim `ClaimBinding.Bound`),
-    ///        so the debtor can no longer reject it. It says nothing about collateral, and the
+    ///        so the debtor can no longer reject it. It says nothing about the title asset, and the
     ///        invoice module does not require it: whether a pool funds only accepted invoices is
     ///        a rule of its underwriter.
-    /// @param collateral Escrowed NFT collateral, if any.
+    /// @param titleAsset Escrowed title asset, if any.
     struct Invoice {
         address principalToken;
         uint256 principalAmount;
@@ -64,7 +66,7 @@ interface IInvoiceProviderAdapterV3 {
         bool isCanceled;
         bool isPaid;
         bool isBinding;
-        CollateralInfo collateral;
+        TitleAssetInfo titleAsset;
     }
 
     /// @notice The invoice id does not exist, or `initializeInvoice` was not called for it.
