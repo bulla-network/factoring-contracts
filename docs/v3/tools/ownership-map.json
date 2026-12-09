@@ -124,10 +124,10 @@
       },
       "factoringPermissions": {
         "to": [
-          "InvoiceFactoringModule"
+          "UnderwriterModule"
         ],
-        "v3": "factoringPermissions",
-        "note": "Moves unchanged."
+        "v3": "a rule of the underwriter module (DEV-3282)",
+        "note": "Who may be a factorer, and who may receive an advance, is a rule on what the pool funds: the invoice module neither stores nor checks it (INV-14). IUnderwriterModule.underwrite is given the factorer and the receiver."
       },
       "redemptionQueue": {
         "to": [
@@ -564,10 +564,10 @@
       },
       "setFactoringPermissions(address)": {
         "to": [
-          "InvoiceFactoringModule"
+          "UnderwriterModule"
         ],
-        "v3": "setFactoringPermissions",
-        "note": "Adds the non-zero check."
+        "v3": "a setter of the underwriter module (DEV-3282)",
+        "note": "See factoringPermissions."
       },
       "setTargetYield(uint16)": {
         "to": [
@@ -848,10 +848,10 @@
       },
       "FactoringPermissionsChanged": {
         "to": [
-          "InvoiceFactoringModule"
+          "UnderwriterModule"
         ],
-        "v3": "FactoringPermissionsChanged",
-        "note": "Moves unchanged."
+        "v3": "an event of the underwriter module (DEV-3282)",
+        "note": "See factoringPermissions."
       },
       "GracePeriodDaysChanged": {
         "to": [

@@ -9,8 +9,9 @@ import {IInvoiceProviderAdapterV3} from "./IInvoiceProviderAdapterV3.sol";
 ///         INV-28, INV-29).
 /// @dev It sits under one credit module (`creditModule()`), which names it
 ///      (`IInvoiceFactoringModule.underwriterModule()`) and calls it inside `fundInvoices`. It
-///      holds every rule about which invoices a pool funds, so that the credit module holds
-///      none. PoolCore, the vaults and the queue do not know it exists, and a credit module of
+///      holds every rule about which invoices a pool funds, and for whom, so that the credit
+///      module holds none: who may be a factorer and who may receive an advance (the V2.2
+///      factoring permissions) are its rules too. PoolCore, the vaults and the queue do not know it exists, and a credit module of
 ///      another kind may have none.
 ///
 ///      How it decides is its own business, and is what lets one credit module serve pools
@@ -47,11 +48,13 @@ interface IUnderwriterModule {
     /// @notice One invoice a factorer asks the pool to fund.
     /// @param invoiceId The invoice.
     /// @param factorer The caller of `fundInvoices`: the invoice's creditor.
+    /// @param receiver Address the advance is paid to: the factorer, or the address it named.
     /// @param factorerUpfrontBps Advance the factorer asks for, in bps of the invoice's value.
     /// @param invoice The invoice as the adapter reports it in the funding call.
     struct Request {
         uint256 invoiceId;
         address factorer;
+        address receiver;
         uint16 factorerUpfrontBps;
         IInvoiceProviderAdapterV3.Invoice invoice;
     }
@@ -76,7 +79,7 @@ interface IUnderwriterModule {
     /// @dev Callable only by `creditModule()` (`IV3Errors.Unauthorized` otherwise): the call
     ///      may use up an approval or count against a limit, so nobody else may make it.
     ///      A refusal reverts with an error of the implementation that says why.
-    /// @param request The invoice, the factorer and the advance asked for.
+    /// @param request The invoice, the factorer, the receiver and the advance asked for.
     /// @param data Whatever the implementation needs from the factorer, passed through
     ///        unread by the credit module (`FundInvoiceParams.underwriterData`): a signed
     ///        approval, or nothing.

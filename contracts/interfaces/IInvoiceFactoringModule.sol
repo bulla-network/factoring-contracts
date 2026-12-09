@@ -108,8 +108,9 @@ import {IUnderwriterModule} from "./IUnderwriterModule.sol";
 ///      approval ahead of funding. It has an underwriter module (`underwriterModule()`,
 ///      `IUnderwriterModule`), a contract the pool owner names, and asks it inside
 ///      `fundInvoices`: for each invoice it calls `underwrite` with the invoice as the adapter
-///      reports it, the factorer and the advance asked for, and funds on the terms that come
-///      back (the most the pool may advance, the spread, an optional value to price on). If
+///      reports it, the factorer, the receiver and the advance asked for, and funds on the
+///      terms that come back (the most the pool may advance, the spread, an optional value to
+///      price on). If
 ///      the call reverts, the funding reverts. V2.2 `approveInvoices`, `approvalDuration` and
 ///      the `underwriter` address do not exist on this module: a pool that wants approvals
 ///      sent ahead by an underwriter, as V2.2, uses an underwriter module that stores them.
@@ -124,10 +125,11 @@ import {IUnderwriterModule} from "./IUnderwriterModule.sol";
 ///      - the terms are within range: `upfrontBps` from 1 to 10_000, and the factorer's
 ///        `factorerUpfrontBps` from 1 to `upfrontBps`;
 ///      - the protocol fee and the premium taken at funding are less than the amount drawn
-///        (the carried `FeesExceedFundedAmount`);
-///      - the factorer's permission, and the receiver's, as V2.2 (`factoringPermissions`).
+///        (the carried `FeesExceedFundedAmount`).
 ///      For an invoice with a title asset it also checks the escrow ("Title asset" below).
-///      Every other rule is the underwriter module's: a maximum advance rate, a maximum time
+///      Every other rule is the underwriter module's: who may be a factorer and who may
+///      receive an advance (the V2.2 `factoringPermissions`, which this module neither stores
+///      nor checks), a maximum advance rate, a maximum time
 ///      to the due date, who the debtor is, whether the debtor has accepted the invoice, a cap
 ///      per borrower. The adapter reports what such rules read
 ///      (`IInvoiceProviderAdapterV3.Invoice`).
@@ -418,8 +420,8 @@ interface IInvoiceFactoringModule is ICreditModule, IV3Errors {
     /// @dev The caller is the factorer and the creditor of every invoice, as V2.2. For each
     ///      invoice the module, in this order: reads the invoice from the adapter (initializing
     ///      it there if needed) and makes its own checks ("Underwriting" above); calls
-    ///      `IUnderwriterModule.underwrite` with the invoice, the caller, `factorerUpfrontBps`
-    ///      and `underwriterData`, and checks the terms returned; reads the rate ("Pricing"
+    ///      `IUnderwriterModule.underwrite` with the invoice, the caller, the receiver,
+    ///      `factorerUpfrontBps` and `underwriterData`, and checks the terms returned; reads the rate ("Pricing"
     ///      above); computes the amounts with the V2.2 `FeeCalculations`; writes the invoice's
     ///      record and takes the claim. It then draws the batch's total `fundedAmountGross` with
     ///      one `IPoolCore.drawCapital` call and pays the advances, as V2.2. Emits
