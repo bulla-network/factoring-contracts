@@ -30,9 +30,13 @@ pragma solidity ^0.8.20;
 interface IDepositPermissions {
     /// @notice Whether `caller` may put `assets` into the vault for shares minted to `receiver`,
     ///         and why not.
-    /// @dev Asked on every deposit, with the assets deposited (entry fee included), and on a
-    ///      switch from Senior to Junior, by the Junior vault, with the value moved.
-    /// @param caller Account that pays the assets, or whose Senior shares are converted.
+    /// @dev Asked on every deposit, with the assets deposited (entry fee included), and on
+    ///      every switch into the vault, with the capital moved: by the Junior vault in a switch
+    ///      from Senior to Junior; by the Senior vault when a switch from Junior to Senior is
+    ///      requested and again when it settles, with the request's controller as both caller
+    ///      and receiver.
+    /// @param caller Account that pays the assets, or whose shares of the other tranche are
+    ///        converted.
     /// @param receiver Account the shares are minted to.
     /// @param assets Amount, in the vault's asset.
     /// @return allowed True when the deposit may go ahead.

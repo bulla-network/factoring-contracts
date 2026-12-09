@@ -218,16 +218,28 @@ interface IPoolCore is IV3Errors, IPayeeSource {
         Tranche indexed tranche, bool indexed isExit, uint256 feeAssets, uint256 protocolFeeAssets
     );
 
-    /// @notice An investor switched from Senior to Junior: `assets` of capital moved from the
-    ///         Senior tranche to the Junior tranche, less the Junior entry fee.
-    /// @param account The investor whose Senior shares were burned.
-    /// @param receiver Account the Junior shares were minted to.
-    /// @param assets Realized value of the Senior shares burned; Senior capital fell by it.
-    /// @param juniorShares Junior shares minted.
-    /// @param feeAssets Junior entry fee, credited to the fee escrow; Junior capital rose by
-    ///        `assets - feeAssets`.
+    /// @notice An investor's position moved from tranche `from` to the other tranche. No asset
+    ///         moved and no fee was charged (`switchTranche`).
+    /// @param from The tranche left: SENIOR for the immediate switch, JUNIOR for a switch request
+    ///        that settled.
+    /// @param account The investor whose shares of `from` were burned.
+    /// @param receiver Account the shares of the other tranche were minted to.
+    /// @param requestId The switch request that settled, or 0 for the immediate switch.
+    /// @param sharesBurned Shares of `from` burned.
+    /// @param capitalMoved Realized value of those shares: capital of `from` fell by it and
+    ///        capital of the other tranche rose by it.
+    /// @param accruedMoved Accrued, unrealized interest that followed the capital to the other
+    ///        tranche and was counted in the shares minted.
+    /// @param sharesMinted Shares of the other tranche minted to `receiver`.
     event TrancheSwitched(
-        address indexed account, address indexed receiver, uint256 assets, uint256 juniorShares, uint256 feeAssets
+        Tranche indexed from,
+        address indexed account,
+        address indexed receiver,
+        uint256 requestId,
+        uint256 sharesBurned,
+        uint256 capitalMoved,
+        uint256 accruedMoved,
+        uint256 sharesMinted
     );
 
     /// @notice A loss left `wipedOutTranche` with shares outstanding and zero capital, and the
@@ -334,7 +346,8 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///      can be accepted there; V2.2 reverts with a division by zero and stays stuck. V3
     ///      closes the pool instead:
     ///      - `recordDeposit`, for both tranches, and `drawCapital` revert `PoolIsClosed`, for
-    ///        ever, including after a recovery has restored capital;
+    ///        ever, including after a recovery has restored capital; no switch of tranche is
+    ///        made either, in either direction;
     ///      - everything that brings money back or lets it out keeps working: `returnCapital`,
     ///        `recoverLoss`, redemption requests, cancellations, settlements and claims, the idle
     ///        vault and the fee escrow;
@@ -393,7 +406,8 @@ interface IPoolCore is IV3Errors, IPayeeSource {
 
     /// @notice Lower bound on tranche capital that will still be in the pool at `targetTimestamp`:
     ///         total tranche capital minus the current value of every redemption request maturing on
-    ///         or before `targetTimestamp` (plan section 4.3).
+    ///         or before `targetTimestamp` (plan section 4.3). A request to switch tranche is not
+    ///         counted: it takes no capital out of the pool.
     /// @dev A request submitted from now on cannot mature before the queue's `noticeHorizon()`,
     ///      so for `targetTimestamp < noticeHorizon()` the figure can only be raised by later calls
     ///      (cancellations), never lowered by new requests. The comparison is strict: a request
@@ -406,7 +420,8 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///         - capital: `projectedAvailableCapital(targetTimestamp) - drawnCapital()`;
     ///         - Junior cover: `juniorCapitalAt * 10_000 / minJuniorRatioAt - drawnCapital()`,
     ///           where `juniorCapitalAt` is Junior capital minus the current value of every
-    ///           Junior redemption request maturing on or before `targetTimestamp`, and
+    ///           Junior request, to redeem or to switch to Senior, maturing on or before
+    ///           `targetTimestamp`, and
     ///           `minJuniorRatioAt` is `minJuniorRatioBps`, or the pending raise when it is
     ///           applicable on or before `targetTimestamp`. No limit when `minJuniorRatioAt` is 0.
     ///         Zero in a closed pool.
@@ -563,28 +578,53 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///        rounded up. At most `assets`.
     function recordDeposit(uint256 assets, uint256 feeAssets) external;
 
-    /// @notice Moves `assets` of capital from the Senior tranche to the Junior tranche, for an
-    ///         investor switching tranche (`ITrancheVault.switchToJunior`).
-    /// @dev Caller must be the pool's Senior vault, which has just burned Senior shares of
-    ///      `account` worth `assets` at the realized share price. Reverts `PoolIsClosed` in a
-    ///      closed pool and `TrancheNotConfigured(JUNIOR)` in a single-tranche pool.
+    /// @notice Moves an investor's position from the Senior tranche to the Junior tranche, at
+    ///         once (`ITrancheVault.switchToJunior`).
+    /// @dev Caller must be the pool's Senior vault, which has just burned `sharesBurned` Senior
+    ///      shares of `account` worth `capitalMoved` at the realized share price. Reverts
+    ///      `PoolIsClosed` in a closed pool and `TrancheNotConfigured(JUNIOR)` in a
+    ///      single-tranche pool.
     ///
-    ///      PoolCore lowers Senior capital by `assets` and calls the Junior vault's
-    ///      `mintForSwitch(account, receiver, assets)`, which checks the deposit permissions,
-    ///      computes the Junior entry fee and the shares as a deposit of `assets` would, and
-    ///      mints them. PoolCore then raises Junior capital by `assets - feeAssets` and credits
-    ///      `feeAssets` to the fee escrow, split as in `recordDeposit`, pulling from the idle
-    ///      vault if cash is short. The fee is the only asset that moves: nothing is paid to the
-    ///      investor and nothing leaves the pool's capital.
+    ///      The switch rule, the same in both directions (this call and `settleSwitch`):
+    ///      1. `capitalMoved` is the realized value of the source shares burned, rounded down.
+    ///         The source tranche's capital falls by it and the destination's rises by it. No
+    ///         asset is transferred and no fee of either vault is charged: a switch costs the
+    ///         investor nothing and takes nothing out of the pool's capital.
+    ///      2. `accruedMoved` is the rise of `trancheAccruedProfits(destination)` that the move
+    ///         of capital causes: the accrued, unrealized interest that follows the capital,
+    ///         under the same waterfall split as always. Zero in a pool with a reward
+    ///         distributor.
+    ///      3. The switcher receives destination shares worth `capitalMoved + accruedMoved` at
+    ///         the destination's deposit price as it stood before the move:
+    ///           sharesMinted = (capitalMoved + accruedMoved) * destinationSupply
+    ///                          / (destinationCapital + destinationAccruedProfits)
+    ///         rounded down; one share per unit of value when the destination has no shares.
+    ///         PoolCore calls the destination vault's `mintForSwitch`, which checks its deposit
+    ///         permissions and mints.
+    ///      What the rule guarantees (invariants WTF-17, WTF-18): the source tranche's realized
+    ///      share price and the destination's deposit price do not move, so no holder who stays
+    ///      loses anything, and the switcher cannot arrive with more than it left with. Entering
+    ///      at the deposit price is what stops a switch from capturing interest the destination
+    ///      tranche accrued before the switcher was in it.
+    ///      - Senior to Junior: `accruedMoved` is the whole of the switcher's part of Senior's
+    ///        accrued interest, so the switcher loses nothing either.
+    ///      - Junior to Senior: `accruedMoved` is what the capital accrues at the Senior rate.
+    ///        The first-loss premium accrued on interest not yet realized stays in Junior, with
+    ///        the holders who carry the first loss until that interest is paid. Example: Senior
+    ///        800, Junior 200, `riskTransferBps` 2_000, 50 of accrued interest (Senior's part
+    ///        32, Junior's 18). A holder of half of Junior (100 of capital, 9 accrued) switches:
+    ///        100 of capital moves, Senior's accrued part rises to 36, and the holder receives
+    ///        Senior shares worth 104. The other 5 stay with the remaining Junior holders.
     ///
-    ///      There is no call in the other direction. Capital moving up to Junior adds first-loss
-    ///      cover and takes nothing from a borrower, so it needs no notice; capital leaving
-    ///      Junior removes cover and goes through a redemption request and the notice period.
+    ///      Capital moving up to Junior adds first-loss cover and takes nothing from a borrower,
+    ///      so this direction needs no notice. Capital leaving Junior removes cover: the other
+    ///      direction is a request that waits the notice period (`settleSwitch`).
     /// @param account The investor switching.
     /// @param receiver Account that receives the Junior shares.
-    /// @param assets Realized value of the Senior shares the vault burned.
+    /// @param sharesBurned Senior shares the vault burned.
+    /// @param capitalMoved Realized value of those shares.
     /// @return juniorShares Junior shares minted to `receiver`.
-    function switchTranche(address account, address receiver, uint256 assets)
+    function switchTranche(address account, address receiver, uint256 sharesBurned, uint256 capitalMoved)
         external
         returns (uint256 juniorShares);
 
@@ -620,6 +660,32 @@ interface IPoolCore is IV3Errors, IPayeeSource {
         external
         returns (uint256 sharesSettled, uint256 assets);
 
+    /// @notice Settles up to `shares` shares of one matured request to switch from Junior to
+    ///         Senior: burns the Junior shares the vault holds for it and mints Senior shares to
+    ///         the request's controller, by the switch rule of `switchTranche`.
+    /// @dev Caller must be the pool's redemption queue, which calls this only for a matured
+    ///      switch request (invariant NTC-3). No cash is needed and none moves, so the
+    ///      settlement does not depend on `availableLiquidity()`.
+    ///
+    ///      - In a closed pool nothing is settled and the request stays queued.
+    ///      - If the Senior vault's deposit permissions refuse the controller
+    ///        (`checkDeposit(controller, controller, capitalMoved)`), nothing is settled and the
+    ///        request stays queued: PoolCore returns `refused == true` and cancels nothing. The
+    ///        controller cancels the request, or the permission is restored.
+    ///      - Otherwise PoolCore settles as many of `shares` as keep `juniorCapital * 10_000 >=
+    ///        minJuniorRatioBps * drawnCapital` after the capital has moved. `sharesSettled <
+    ///        shares` tells the queue the request stays partly queued and keeps its place.
+    ///      - Settlement burns the settled shares from the Junior vault's balance
+    ///        (`burnForSettlement`), moves their realized value from Junior capital to Senior
+    ///        capital, mints the Senior shares to `controller` and emits `TrancheSwitched`.
+    ///        Nothing is added to `pendingClaims`: a switch request has nothing to claim.
+    /// @return sharesSettled Junior shares taken out of the request and burned.
+    /// @return seniorShares Senior shares minted to `controller`.
+    /// @return refused True when the Senior deposit permission refused the controller.
+    function settleSwitch(uint256 requestId, address owner, address controller, uint256 shares)
+        external
+        returns (uint256 sharesSettled, uint256 seniorShares, bool refused);
+
     /// @notice Pays `assets` of `pendingClaims[requestId]` to `receiver` and lowers the claim by
     ///         that amount.
     /// @dev Caller must be the pool's redemption queue, which has already established that the
@@ -637,7 +703,8 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     /// @notice Settles matured redemption requests with available liquidity, visiting at most
     ///         `maxRequests` requests.
     /// @dev Calls the queue's `settleMatured(availableLiquidity(), maxRequests)`. Returns (0, 0)
-    ///      when nothing is due or no liquidity is available (plan section 11.5). The queue has
+    ///      when nothing is due or no liquidity is available (plan section 11.5); a matured
+    ///      request to switch tranche settles in this call even then, since it needs no cash. The queue has
     ///      no maximum size, so the caller bounds the gas of one call with `maxRequests`; V2.2
     ///      bounded it by capping the queue (`maxQueueSize`).
     /// @return assetsSettled Assets moved into pull claims.

@@ -5,8 +5,9 @@ import {IV3Errors} from "./IV3Errors.sol";
 import {Tranche} from "./V3Types.sol";
 
 /// @title IRedemptionQueueV3
-/// @notice Redemption queue of a V3 pool: records requests, decides when and in what order they
-///         settle, and tracks which are claimable. Implementation #1 is `NoticeFifoQueue` (notice
+/// @notice Redemption queue of a V3 pool: records requests to redeem, and requests to switch
+///         from Junior to Senior, decides when and in what order they settle, and tracks which
+///         are claimable. Implementation #1 is `NoticeFifoQueue` (notice
 ///         period, daily maturity buckets, FIFO within a day); `EpochQueue` is planned for V3.1.
 ///         Plan section 4. Invariants: docs/v3/invariants.md.
 /// @dev Named `IRedemptionQueueV3` because the V2.2 `IRedemptionQueue` in `IRedemptionQueue.sol`
@@ -25,10 +26,13 @@ interface IRedemptionQueueV3 is IV3Errors {
     // Types
     // ------------------------------------------------------------------
 
-    /// @notice One redemption request.
+    /// @notice One request: to redeem, or to switch from Junior to Senior.
     /// @param owner Account the shares came from; a cancellation returns them to it.
     /// @param controller Account that may cancel and claim.
     /// @param tranche Tranche of the vault the request came from.
+    /// @param isSwitch True for a request to switch from Junior to Senior (`requestSwitch`). Its
+    ///        settled shares become Senior shares of the controller at settlement, so its
+    ///        `settledShares` is always zero and it has nothing to claim.
     /// @param submittedAt Block timestamp of the request.
     /// @param matureAt Earliest timestamp at which the request may settle: a day boundary,
     ///        unless the request had no wait. Never changes.
@@ -39,6 +43,7 @@ interface IRedemptionQueueV3 is IV3Errors {
         address owner;
         address controller;
         Tranche tranche;
+        bool isSwitch;
         uint64 submittedAt;
         uint64 matureAt;
         uint256 pendingShares;
@@ -71,7 +76,8 @@ interface IRedemptionQueueV3 is IV3Errors {
     // Events
     // ------------------------------------------------------------------
 
-    /// @notice A request was recorded. Pairs with the vault's ERC-7540 `RedeemRequest`.
+    /// @notice A request was recorded. Pairs with the vault's ERC-7540 `RedeemRequest`, or with
+    ///         its `SwitchRequest` when `isSwitch` is true.
     event RedeemRequestQueued(
         uint256 indexed requestId,
         Tranche indexed tranche,
@@ -79,7 +85,8 @@ interface IRedemptionQueueV3 is IV3Errors {
         address controller,
         uint256 shares,
         uint64 submittedAt,
-        uint64 matureAt
+        uint64 matureAt,
+        bool isSwitch
     );
 
     /// @notice The unsettled part of a request was cancelled by its controller, or the
@@ -122,7 +129,21 @@ interface IRedemptionQueueV3 is IV3Errors {
         external
         returns (uint256 requestId, uint64 matureAt);
 
-    /// @notice Cancels the unsettled part of a request. Only the TrancheVault the request came from.
+    /// @notice Records a request to switch `shares` from Junior to Senior. Junior TrancheVault
+    ///         only.
+    /// @dev As `requestRedeem` in every respect (the vault has taken the shares, the same wait,
+    ///      the same day bucket, the same active sets, the same id sequence), with `isSwitch`
+    ///      set. The request is a Junior request for the order of settlement and for every view
+    ///      that counts unsettled Junior shares; `pendingSwitchSharesMaturingBy` tells the
+    ///      switch requests apart.
+    /// @return requestId New request id; unique per pool, never zero.
+    /// @return matureAt The request's maturity.
+    function requestSwitch(address owner, address controller, uint256 shares, uint64 minDelay)
+        external
+        returns (uint256 requestId, uint64 matureAt);
+
+    /// @notice Cancels the unsettled part of a request, to redeem or to switch. Only the
+    ///         TrancheVault the request came from.
     /// @dev The vault has already checked that its caller is the controller or the controller's
     ///      operator, and returns the shares to `owner`. Reverts `RequestNotFound` for an unknown id
     ///      or a request of the other vault, and `NothingToCancel` when no shares are unsettled.
@@ -175,10 +196,19 @@ interface IRedemptionQueueV3 is IV3Errors {
     ///      remainder and keeps its place, as V2.2. Returns (0, 0) when nothing is due (plan
     ///      section 11.5).
     ///
+    ///      A request to switch is settled with `IPoolCore.settleSwitch`. It needs no cash:
+    ///      it is settled even when `maxAssetsAvailable` is zero, it commits none of it, and it
+    ///      is not counted in the two return values. It stays queued, in its place, when
+    ///      PoolCore settles none or only part of it (the Junior minimum, a closed pool, or a
+    ///      controller the Senior deposit permissions refuse).
+    ///
     ///      Order is the implementation's. `NoticeFifoQueue`: matured day buckets oldest first,
-    ///      FIFO within a day, Senior requests before Junior requests. Requests settle by day:
-    ///      `matureAt` is the start of the request's day (see `requestRedeem`), so the day bucket
-    ///      and the maturity agree.
+    ///      FIFO within a day, Senior requests before Junior requests; a switch request takes
+    ///      its place among the Junior requests. Requests settle by day: `matureAt` is the start
+    ///      of the request's day (see `requestRedeem`), so the day bucket and the maturity agree.
+    ///      A request that cannot settle in a pass does not stop the ones behind it: a
+    ///      redemption waiting for cash does not hold back a switch, which needs none. Both
+    ///      draw on the same room above the Junior minimum, each pass in queue order.
     /// @param maxAssetsAvailable Liquidity PoolCore can commit to this pass.
     /// @param maxRequests Most requests to visit.
     /// @return assetsSettled Assets moved into pull claims.
@@ -250,8 +280,13 @@ interface IRedemptionQueueV3 is IV3Errors {
         returns (uint256[] memory requestIds);
 
     /// @notice Unsettled shares of `tranche` maturing on or before `targetTimestamp`, including
-    ///         matured requests not yet settled.
+    ///         matured requests not yet settled, and including requests to switch.
     function pendingSharesMaturingBy(Tranche tranche, uint64 targetTimestamp) external view returns (uint256 shares);
+
+    /// @notice The part of `pendingSharesMaturingBy(JUNIOR, targetTimestamp)` that belongs to
+    ///         requests to switch to Senior: Junior shares that will leave Junior without
+    ///         leaving the pool.
+    function pendingSwitchSharesMaturingBy(uint64 targetTimestamp) external view returns (uint256 shares);
 
     /// @notice Unsettled shares of `tranche` in the bucket of `day` (unix timestamp / 1 days).
     function scheduledSharesByDay(Tranche tranche, uint256 day) external view returns (uint256 shares);

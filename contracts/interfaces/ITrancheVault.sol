@@ -128,6 +128,12 @@ interface ITrancheVault is IERC4626, IERC20Permit, IERC5267, IERC165, IV3Errors 
         address indexed controller, address indexed owner, uint256 indexed requestId, address sender, uint256 shares
     );
 
+    /// @notice A request to switch `shares` from Junior to Senior was submitted
+    ///         (`requestSwitchToSenior`). Same fields as `RedeemRequest`.
+    event SwitchRequest(
+        address indexed controller, address indexed owner, uint256 indexed requestId, address sender, uint256 shares
+    );
+
     /// @notice ERC-7540. `controller` approved or revoked `operator`.
     event OperatorSet(address indexed controller, address indexed operator, bool approved);
 
@@ -245,8 +251,9 @@ interface ITrancheVault is IERC4626, IERC20Permit, IERC5267, IERC165, IV3Errors 
     /// @notice The request id `owner` created with `idempotencyKey`, or 0.
     function requestIdByKey(address owner, bytes32 idempotencyKey) external view returns (uint256 requestId);
 
-    /// @notice ERC-7540. Shares of request `requestId` the vault still holds, unsettled, if
-    ///         `controller` controls it; otherwise 0. Never reverts.
+    /// @notice ERC-7540. Shares of redemption request `requestId` the vault still holds,
+    ///         unsettled, if `controller` controls it; otherwise 0, and 0 for a request to
+    ///         switch tranche, which redeems nothing (`pendingSwitchRequest`). Never reverts.
     function pendingRedeemRequest(uint256 requestId, address controller) external view returns (uint256 shares);
 
     /// @notice ERC-7540. Shares of request `requestId` already settled whose proceeds are unclaimed,
@@ -311,23 +318,27 @@ interface ITrancheVault is IERC4626, IERC20Permit, IERC5267, IERC165, IV3Errors 
     ) external returns (uint256 shares);
 
     // ------------------------------------------------------------------
-    // Switching from Senior to Junior
+    // Switching tranche
     // ------------------------------------------------------------------
+    // An investor can move its position between the two tranches without leaving the pool. No
+    // asset is paid out and no fee is charged in either direction. The price rule is stated
+    // once, on `IPoolCore.switchTranche`: the investor's realized value moves, together with
+    // the accrued interest that follows it, into shares of the other tranche at that tranche's
+    // deposit price. Senior to Junior is immediate; Junior to Senior waits the notice period.
 
     /// @notice Converts `shares` Senior shares of the caller into Junior shares for
     ///         `receiver`, in one call and with no notice period. Exists on the Senior vault only.
-    /// @dev No asset is paid out: capital moves from the Senior tranche to the Junior tranche
+    /// @dev Capital moves from the Senior tranche to the Junior tranche
     ///      (`IPoolCore.switchTranche`). That adds first-loss cover and lowers nothing a borrower
-    ///      relies on, which is why it needs no notice. The other direction does not exist: an
-    ///      investor leaves Junior only with `requestRedeem` and the notice period.
+    ///      relies on, which is why it needs no notice.
     ///
-    ///      Price. The Senior shares are valued at the realized share price with no exit fee
-    ///      (`convertToAssets(shares)`, rounded down). That value is put into the Junior vault
-    ///      exactly as a deposit of the same amount would be: at the Junior deposit price, less
-    ///      the Junior entry fee (the Junior vault's `previewDeposit`).
+    ///      Price. The switch rule of `IPoolCore.switchTranche`, with no entry fee and no exit
+    ///      fee. In this direction the investor loses nothing: the Junior shares it receives
+    ///      are worth, at the Junior deposit price, the realized value of the Senior shares
+    ///      burned plus its part of Senior's accrued interest.
     ///
-    ///      Checks. The switch must pass the Junior vault's deposit permissions for the value
-    ///      moved, `checkDeposit(caller, receiver, assets)` (`ComplianceRejected`). Reverts
+    ///      Checks. The switch must pass the Junior vault's deposit permissions for the capital
+    ///      moved, `checkDeposit(caller, receiver, capitalMoved)` (`ComplianceRejected`). Reverts
     ///      OpenZeppelin's `ERC20InsufficientBalance` when the caller holds
     ///      fewer shares, `SlippageExceeded` when fewer than `minJuniorSharesOut` would
     ///      be minted, `IPoolCore.PoolIsClosed` in a closed pool,
@@ -342,6 +353,51 @@ interface ITrancheVault is IERC4626, IERC20Permit, IERC5267, IERC165, IV3Errors 
     function switchToJunior(uint256 shares, address receiver, uint256 minJuniorSharesOut)
         external
         returns (uint256 juniorShares);
+
+    /// @notice Requests the switch of `shares` Junior shares of `owner` into Senior shares for
+    ///         `controller`, after the notice period. Exists on the Junior vault only.
+    /// @dev Leaving Junior removes first-loss cover, so this direction waits like an exit: the
+    ///      request is queued with the Junior redemption requests and matures like them
+    ///      (`IRedemptionQueueV3.requestSwitch`). It is not an ERC-7540 redemption: nothing is
+    ///      redeemed and there is nothing to claim.
+    ///
+    ///      Authorization, custody, `minDelay` and `idempotencyKey` are those of `requestRedeem`:
+    ///      the shares move into the vault and stay there until the request settles or is
+    ///      cancelled with `cancelRedeemRequest`. Emits `SwitchRequest`.
+    ///
+    ///      Settlement. Once the request has matured, the next settlement pass
+    ///      (`IPoolCore.processRedemptions`, or the pass that ends a deposit, a repayment or a
+    ///      request) burns the Junior shares and mints Senior shares to `controller`
+    ///      (`IPoolCore.settleSwitch`). The investor sends no second transaction. The price is
+    ///      that of the settlement, by the switch rule: the realized value of the Junior shares
+    ///      and the interest it accrues at the Senior rate; the first-loss premium accrued on
+    ///      interest not yet realized stays in Junior. No cash is needed, so the settlement
+    ///      does not wait for liquidity. It does wait for the Junior minimum
+    ///      (`minJuniorRatioBps`), and settles in part when only part fits.
+    ///
+    ///      Checks. The Senior vault's deposit permissions must allow the controller,
+    ///      `checkDeposit(controller, controller, value)`, in this call (`ComplianceRejected`)
+    ///      and again when the request settles; refused then, the request stays queued until
+    ///      the controller cancels it or is allowed again. Reverts
+    ///      `IPoolCore.PoolIsClosed` in a closed pool, and
+    ///      `FunctionNotSupported(requestSwitchToSenior.selector)` on a Senior vault.
+    /// @param shares Junior shares to switch. Non-zero.
+    /// @param controller Account that controls the request and receives the Senior shares.
+    /// @param owner Account whose Junior shares the vault takes.
+    /// @param minDelay As in `requestRedeem`.
+    /// @param idempotencyKey As in `requestRedeem`; keys are shared between the two functions.
+    /// @return requestId The new request's id, from the same sequence as redemption requests.
+    function requestSwitchToSenior(
+        uint256 shares,
+        address controller,
+        address owner,
+        uint64 minDelay,
+        bytes32 idempotencyKey
+    ) external returns (uint256 requestId);
+
+    /// @notice Junior shares of switch request `requestId` the vault still holds, unsettled, if
+    ///         `controller` controls it; otherwise 0. Never reverts.
+    function pendingSwitchRequest(uint256 requestId, address controller) external view returns (uint256 shares);
 
     // ------------------------------------------------------------------
     // Share approvals by signature (plan section 11.3)
@@ -380,7 +436,8 @@ interface ITrancheVault is IERC4626, IERC20Permit, IERC5267, IERC165, IV3Errors 
     function checkHolder(address account) external view returns (bool allowed, uint8 reason);
 
     /// @notice Entry and exit fees in bps. Both default to 0 and are bounded by the pool's `maxFeeBps`.
-    /// @dev Fees are paid in the pool asset, never in shares. The entry fee is taken out of the
+    /// @dev Neither fee applies to a switch of tranche, in either direction.
+    ///      Fees are paid in the pool asset, never in shares. The entry fee is taken out of the
     ///      assets deposited: the depositor receives shares for the rest. The exit fee is taken out
     ///      of the assets a settlement produces: every settled share is burned and the request's
     ///      claim is their value less the fee. A fee rounds up, so what the investor receives rounds
@@ -411,15 +468,19 @@ interface ITrancheVault is IERC4626, IERC20Permit, IERC5267, IERC165, IV3Errors 
     ///      hook is told of a burn from `owner`: for it, the shares never left the owner.
     function burnForSettlement(address owner, uint256 shares) external;
 
-    /// @notice Mints to `receiver` the shares a deposit of `assets` by `account` would mint,
-    ///         without pulling any asset. PoolCore only, and only on the Junior vault, inside
-    ///         `IPoolCore.switchTranche`.
-    /// @dev Applies the same deposit permission check, deposit price and entry fee as `deposit`.
-    /// @return shares Junior shares minted.
-    /// @return feeAssets Entry fee inside `assets`, which PoolCore credits to the fee escrow.
-    function mintForSwitch(address account, address receiver, uint256 assets)
-        external
-        returns (uint256 shares, uint256 feeAssets);
+    /// @notice Mints `shares` to `receiver` for a position arriving from the other tranche,
+    ///         without pulling any asset and without a fee. PoolCore only, inside a switch
+    ///         (`IPoolCore.switchTranche` on the Junior vault, `IPoolCore.settleSwitch` on the
+    ///         Senior vault).
+    /// @dev PoolCore has computed `shares` by the switch rule. The vault checks its deposit
+    ///      permissions, `checkDeposit(account, receiver, capitalMoved)`, reverts
+    ///      `ComplianceRejected` on a refusal, and mints, with the reward hook call of any mint.
+    /// @param account The investor switching: the caller of `switchToJunior`, or the controller
+    ///        of a switch request.
+    /// @param receiver Account the shares are minted to.
+    /// @param capitalMoved Capital arriving in this tranche, the amount the permission check sees.
+    /// @param shares Shares to mint.
+    function mintForSwitch(address account, address receiver, uint256 capitalMoved, uint256 shares) external;
 }
 
 /// @notice `gate` values of `ITrancheVault.ComplianceRejected`: which check of the vault refused,
