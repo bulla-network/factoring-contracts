@@ -78,6 +78,19 @@ import {Tranche} from "./V3Types.sol";
 ///      synchronous (the standard has no cancellation; this is not the asynchronous cancel of
 ///      draft ERC-7887), and a narrower rule on whom an operator may pay (`setOperator`).
 ///
+///      ---- Secondary market: reserved for a later fee -----------------------------------------
+///      A share trades between two prices this vault publishes: what a seller would get by
+///      redeeming (`quoteRedeem`, the floor) and what a buyer would pay by depositing
+///      (`previewMint`, the ceiling). A later contract, planned for V3.2 and not part of V3.0,
+///      is meant to charge a protocol fee on such trades as a share of what each side saves
+///      against those prices: a buyer who pays `p` for a share pays the fee rate on
+///      `ceiling - p`, and a seller who receives `p` pays it on `p - floor`. At the floor the
+///      buyer pays it on the whole spread and the seller nothing; at the middle each pays it
+///      on half the spread. V3.0 only has to leave room for it, and does: both prices are
+///      views, and a share transfer is gated by `depositPermissions` alone, so a marketplace
+///      contract can settle trades between allowed holders. No V3.0 change may take either
+///      away.
+///
 ///      ---- Exits are not gated ----------------------------------------------------------------
 ///      V3 has no redeem permissions. V2.2 asked a `redeemPermissions` contract about the
 ///      caller, the owner and the receiver of every redemption; in practice it was the deposit
