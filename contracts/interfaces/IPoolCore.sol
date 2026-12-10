@@ -126,7 +126,8 @@ interface IPoolCore is IV3Errors, IPayeeSource {
         EXPIRED,
         MODULE_NOT_ACTIVE,
         POOL_CLOSED,
-        FILL_FAILED
+        FILL_FAILED,
+        REMOVED_BY_OWNER
     }
 
     // ------------------------------------------------------------------
@@ -175,6 +176,11 @@ interface IPoolCore is IV3Errors, IPayeeSource {
 
     /// @notice The pool is closed (`closed()`): it accepts no deposit and no draw, for good.
     error PoolIsClosed();
+
+    /// @notice A credit module tried to draw outside a fill while a funding demand is open.
+    ///         The demands asked first: post a demand, or wait until the queue is empty.
+    /// @param oldestDemandId The demand at the head of the queue.
+    error DemandsOpen(uint256 oldestDemandId);
 
     /// @notice `demandId` is not an open funding demand.
     error DemandNotOpen(uint256 demandId);
@@ -381,6 +387,7 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     event AdminFeeRecipientChanged(address indexed oldRecipient, address indexed newRecipient);
     event InsurerChanged(address indexed oldInsurer, address indexed newInsurer);
     event DemandFillFeeChanged(uint256 oldFee, uint256 newFee);
+    event MaxDemandLifetimeChanged(uint64 oldLifetime, uint64 newLifetime);
 
     // ------------------------------------------------------------------
     // Discovery and configuration views
@@ -562,6 +569,11 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///         fee in force when it was posted (`Demand.fillFee`).
     function demandFillFee() external view returns (uint256);
 
+    /// @notice The longest a funding demand can stay open, in seconds: `postDemand` accepts no
+    ///         `expiry` later than this from now. It bounds how long one demand can hold back
+    ///         the draws behind it. Owner-editable (`setMaxDemandLifetime`).
+    function maxDemandLifetime() external view returns (uint64);
+
     /// @notice What the oldest open demand is missing to be filled, in assets.
     /// @dev Both figures are capital the pool must gain, after any entry fee. They are zero
     ///      when the demand can be filled now, and when no demand is open.
@@ -638,10 +650,12 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///      Effects: pulls from the idle vault if cash is short; `drawnCapitalOf(msg.sender)`
     ///      and `drawnCapital` rise by `principal`; transfers `principal` assets to the caller.
     ///
-    ///      A draw outside a fill ignores the funding demands: nothing is reserved for them.
-    ///      Inside the fill of a demand, the draws of the module being filled are subject to
-    ///      the same checks and may not exceed the demand's `amount` in total
-    ///      (`DrawExceedsDemand`).
+    ///      A draw outside a fill reverts `DemandsOpen` while a funding demand is open that
+    ///      can still be filled: the demands asked first, and no draw passes ahead of the
+    ///      queue. Demands at the head that can no longer be filled (expired, or of a module
+    ///      that is not ACTIVE) do not count and are removed by the call. Inside the fill of a
+    ///      demand, the draws of the module being filled are subject to the same two checks
+    ///      and may not exceed the demand's `amount` in total (`DrawExceedsDemand`).
     /// @param principal Assets to draw. For the invoice module this is the invoice's
     ///        `fundedAmountGross`.
     /// @param expectedMaturity Timestamp by which the module expects the principal back.
@@ -720,13 +734,17 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     /// @notice Posts a funding demand for `amount` assets. Credit module only.
     /// @dev Caller must be an ACTIVE credit module (`CreditModuleNotActive`). Reverts
     ///      `PoolIsClosed` in a closed pool, `ZeroAmount` for a zero `amount`, and
-    ///      `ParameterOutOfBounds` when `maxCoverBps > 10_000` or `expiry <= block.timestamp`.
-    ///      Moves no asset and changes no capital and no price. Nothing is reserved for a
-    ///      demand: it does not restrict a direct draw, of this module or another. Ids rise by
-    ///      one from 1, in posting order.
+    ///      `ParameterOutOfBounds` when `maxCoverBps > 10_000`, `expiry <= block.timestamp` or
+    ///      `expiry > block.timestamp + maxDemandLifetime`. Moves no asset and changes no
+    ///      capital and no price. Ids rise by one from 1, in posting order.
     ///
     ///      Order. Demands are filled oldest first and none is passed over: a demand is filled
-    ///      only when every older one has left the queue.
+    ///      only when every older one has left the queue. And the queue comes before any
+    ///      direct draw: while a demand is open, no credit module can draw outside a fill
+    ///      (`drawCapital`, `DemandsOpen`). The capital that arrives goes to the demands in
+    ///      the order they asked. So that one demand the pool cannot fill does not hold back
+    ///      the others for long, a demand lives at most `maxDemandLifetime`, its module can
+    ///      cancel it, and the pool owner can remove it (`removeDemand`).
     ///
     ///      When a demand can be filled. When `drawCapital(amount)` by its module would pass
     ///      its two checks now: the liquidity not held for matured redemption requests, and
@@ -827,6 +845,12 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     /// @dev Reverts `DemandNotOpen` when the demand is not open. Works whatever the module's
     ///      status and in a closed pool. Emits `DemandRemoved` with `CANCELLED`.
     function cancelDemand(uint256 demandId) external;
+
+    /// @notice Removes an open demand. Pool owner only.
+    /// @dev The owner's way to clear a demand that holds the queue back. Reverts
+    ///      `DemandNotOpen` when the demand is not open. Emits `DemandRemoved` with
+    ///      `REMOVED_BY_OWNER`.
+    function removeDemand(uint256 demandId) external;
 
     // ------------------------------------------------------------------
     // TrancheVault calls
@@ -1128,6 +1152,10 @@ interface IPoolCore is IV3Errors, IPayeeSource {
 
     /// @notice Sets the pool's insurer. Owner only, as V2.2. Zero means the pool has no insurance.
     function setInsurer(address newInsurer) external;
+
+    /// @notice Sets `maxDemandLifetime`. Owner only. Takes effect for demands posted from now
+    ///         on; an open demand keeps its `expiry`.
+    function setMaxDemandLifetime(uint64 newLifetime) external;
 
     /// @notice Sets `demandFillFee`. Owner only. Takes effect for demands posted from now on;
     ///         an open demand keeps its fee.

@@ -181,8 +181,9 @@ import {IUnderwriterModule} from "./IUnderwriterModule.sol";
 ///      Until it is filled a request moves nothing: the factorer remains the creditor of the
 ///      invoice, is paid by the debtor as before, and can cancel (`cancelFundingRequest`). The
 ///      module holds no claim and no money for an open request. A request ends when its
-///      demand leaves PoolCore's queue: filled, cancelled, expired or removed. `fundInvoices`
-///      on an invoice with an open request funds it directly and cancels the request.
+///      demand leaves PoolCore's queue: filled, cancelled, expired or removed. While any
+///      demand is open on the pool, `fundInvoices` reverts (`IPoolCore.DemandsOpen`): the
+///      queue comes first, so an invoice is then funded through a request.
 ///
 ///      Kickbacks. A kickback is owed to the invoice's receiver when the invoice is paid. V2.2
 ///      transfers it inside the payment callback. V3 books it on `kickbackBalance(receiver)` and
@@ -454,7 +455,7 @@ interface IInvoiceFactoringModule is ICreditModule, IV3Errors {
         uint256 indexed invoiceId, uint256 indexed demandId, uint256 charge, uint256 received
     );
 
-    /// @notice A funding request was cancelled, by its factorer or by a direct `fundInvoices`.
+    /// @notice A funding request was cancelled by its factorer.
     event FundingRequestCancelled(uint256 indexed invoiceId, uint256 indexed demandId);
 
     /// @notice Principal of an ACTIVE invoice was returned to PoolCore ahead of its closing, out
@@ -521,8 +522,8 @@ interface IInvoiceFactoringModule is ICreditModule, IV3Errors {
     ///      record and takes the claim. It then draws the batch's total `fundedAmountGross` with
     ///      one `IPoolCore.drawCapital` call and pays the advances, as V2.2. Emits
     ///      `InvoiceUnderwritten` and the carried `InvoiceFunded` for each invoice. Not
-    ///      reentrant. An invoice with an open funding request is funded as any other, and
-    ///      its request is cancelled.
+    ///      reentrant. Reverts `IPoolCore.DemandsOpen` while a funding demand is open on the
+    ///      pool: the draw would pass ahead of the queue ("Funding requests").
     /// @param params The invoices to fund.
     /// @param receiverAddresses Addresses the advances are paid to, referenced by index; the
     ///        zero address stands for the caller, as V2.2.
@@ -540,8 +541,8 @@ interface IInvoiceFactoringModule is ICreditModule, IV3Errors {
     ///      `FundingRequestExists` when the invoice has an open request. Posts one demand
     ///      with `IPoolCore.postDemand`: its `amount` is the `fundedAmountGross` the invoice
     ///      would have if funded in this call, and its `fillGas` is the module's own figure.
-    ///      Takes no claim and moves no asset. A factorer whose invoice the pool could fund
-    ///      at once should call `fundInvoices`: a request would only add the fill fee.
+    ///      Takes no claim and moves no asset. When no demand is open and the pool can fund
+    ///      the invoice, `fundInvoices` is the cheaper call: a request adds the fill fee.
     /// @return demandId The demand posted on PoolCore.
     function requestFunding(RequestFundingParams calldata params) external returns (uint256 demandId);
 
