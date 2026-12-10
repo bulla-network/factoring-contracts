@@ -619,6 +619,15 @@ interface IPoolCore is IV3Errors, IPayeeSource {
         view
         returns (uint256 coverShares);
 
+    /// @notice Junior cover shares a switch from Senior to Junior moving `capitalMoved` made
+    ///         now would earn: the second value `switchTranche` would return for it. The
+    ///         Senior vault's `previewSwitchToJunior` adds them to the shares of the switch.
+    /// @dev By the same rule as `previewCoverShares` (`postDemand`, "The preview"). Never
+    ///      reverts. Zero unless the Junior minimum is what holds the oldest demand back and
+    ///      the switch brings enough Junior capital.
+    /// @param capitalMoved Realized value of the Senior shares the switch would burn.
+    function previewSwitchCoverShares(uint256 capitalMoved) external view returns (uint256 coverShares);
+
     /// @notice The pool's borrow-rate model (`IRateModel`). Never zero: a pool is initialized
     ///         with one and cannot be left without one. One pointer for the whole pool; each
     ///         credit module reads it when it prices a loan and clamps the result to its own
@@ -889,6 +898,9 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///      view and fill disagree, or, since every answer is given on the state before the
     ///      deposit, one fill of the deposit changing whether a later one succeeds. The
     ///      deposit never depends on the view: it attempts every fill whatever the view says.
+    ///      A switch from Senior to Junior is previewed by the same rule:
+    ///      `previewSwitchCoverShares`, which the Senior vault's `previewSwitchToJunior`
+    ///      includes.
     /// @param amount The most the module will draw when the demand is filled. Non-zero.
     /// @param maxCoverBps The most the borrower pays of a filler's entry cost, in bps.
     /// @param coverRamp Seconds over which the cover rises from 0 to `maxCoverBps`.

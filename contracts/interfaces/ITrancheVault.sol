@@ -383,8 +383,10 @@ interface ITrancheVault is IERC4626, IERC20Permit, IERC5267, IERC165, IV3Errors 
     ///      Funding demands. A switch that brings the Junior capital a funding demand was held
     ///      back by funds it in the same call and earns cover shares: Junior shares minted to
     ///      `receiver` on top (`IPoolCore.postDemand`, "A switch from Senior to Junior").
-    ///      `minJuniorSharesOut` is checked against the shares of the switch itself.
-    ///      `previewSwitchCover` gives the cover.
+    ///      `previewSwitchToJunior` gives the whole of what a switch would mint, and
+    ///      `minJuniorSharesOut` is compared with that whole, cover shares included. A bound
+    ///      above the shares of the switch itself is therefore the caller's choice to revert
+    ///      when a fill it counted on fails.
     /// @param shares Senior shares of the caller to convert. Non-zero.
     /// @param receiver Account that receives the Junior shares.
     /// @param minJuniorSharesOut Fewest Junior shares the caller accepts.
@@ -531,12 +533,20 @@ interface ITrancheVault is IERC4626, IERC20Permit, IERC5267, IERC165, IV3Errors 
     /// @param shares Shares to mint.
     function mintForSwitch(address account, address receiver, uint256 capitalMoved, uint256 shares) external;
 
-    /// @notice Junior cover shares a `switchToJunior` of `shares` made now would earn, for the
-    ///         funding demands it would fill. On the Senior vault only; 0 on a Junior vault.
-    /// @dev Indicative: it assumes every fill the switch triggers succeeds, and a fill that
-    ///      fails gives no cover. Zero unless the Junior minimum is what holds the oldest
-    ///      demand back and the switch brings enough Junior capital. Never reverts.
-    function previewSwitchCover(uint256 shares) external view returns (uint256 coverShares);
+    /// @notice Junior shares a `switchToJunior` of `shares` made now would mint to its
+    ///         receiver: the shares of the switch itself, by the switch rule of
+    ///         `IPoolCore.switchTranche`, plus the cover shares it would earn for the funding
+    ///         demands it would fill (`IPoolCore.previewSwitchCoverShares`). On the Senior
+    ///         vault only.
+    /// @dev The cover is counted as in `previewDeposit`: only for the demands whose module
+    ///      says the funding would go through (`IPoolCore.postDemand`, "The preview"). It is
+    ///      zero unless the Junior minimum is what holds the oldest demand back and the
+    ///      switch brings enough Junior capital. A `switchToJunior` in the same transaction
+    ///      mints exactly this when each fill does what its module's view answered, and the
+    ///      shares of the switch itself otherwise.
+    ///      Checks neither a balance nor the deposit permissions. Returns 0 on a Junior
+    ///      vault, in a closed pool and in a single-tranche pool, and never reverts.
+    function previewSwitchToJunior(uint256 shares) external view returns (uint256 juniorShares);
 
     /// @notice Mints `shares` cover shares to `receiver`. PoolCore only, inside the fill of a
     ///         funding demand (`IPoolCore.postDemand`).
