@@ -1,0 +1,69 @@
+# V3 spec checks (DEV-3248). Kept apart from tests.yml so the release/v2.2 forward merges never touch it.
+#
+# 1. The V2.2 -> V3 ownership map must assign every V2.2 state variable, function and event to a V3 module.
+# 2. Every PROVISIONAL(Gn) reading in the V3 NatSpec is listed in a comment on the pull request, so the points
+#    where the plan is silent stay visible until they are settled.
+name: V3 spec
+
+on:
+    pull_request:
+
+permissions:
+    contents: read
+    pull-requests: write
+
+jobs:
+    spec:
+        name: 'V3 spec'
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v2
+              with:
+                  submodules: recursive
+
+            - name: Setup Node.js
+              uses: actions/setup-node@v3
+              with:
+                  node-version: 24
+                  check-latest: true
+                  cache: 'yarn'
+
+            - name: Install Foundry
+              uses: onbjerg/foundry-toolchain@v1
+              with:
+                  version: v0.3.0
+
+            - name: Install dependencies
+              run: |
+                  forge install
+                  yarn --ignore-engines
+
+            - name: Check the V2.2 -> V3 ownership map
+              run: node_modules/.bin/ts-node docs/v3/tools/ownership-map.ts --check
+
+            - name: List the open PROVISIONAL readings
+              id: provisional
+              run: |
+                  node_modules/.bin/ts-node docs/v3/tools/provisional.ts \
+                      --link-base "${{ github.server_url }}/${{ github.repository }}/blob/${{ github.event.pull_request.head.sha }}" \
+                      > provisional.md
+                  cat provisional.md >> "$GITHUB_STEP_SUMMARY"
+                  count=$(grep -c '^| G' provisional.md || true)
+                  if [ "$count" -gt 0 ]; then
+                      echo "::warning title=V3 spec::$count PROVISIONAL readings are still open. See the comment on this pull request."
+                  fi
+
+            # One comment per pull request, updated on every push. A pull request from a fork gets a read-only
+            # token, so there the list is only in the job summary.
+            - name: Post the list on the pull request
+              continue-on-error: true
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  COMMENTS: repos/${{ github.repository }}/issues/${{ github.event.pull_request.number }}/comments
+              run: |
+                  id=$(gh api "$COMMENTS" --paginate --jq '.[] | select(.body | startswith("<!-- v3-provisional -->")) | .id' | head -n 1)
+                  if [ -n "$id" ]; then
+                      gh api -X PATCH "repos/${{ github.repository }}/issues/comments/$id" -F body=@provisional.md > /dev/null
+                  else
+                      gh api -X POST "$COMMENTS" -F body=@provisional.md > /dev/null
+                  fi

@@ -14,3 +14,6 @@ contracts/artifacts
 dist/
 .DS_Store
 typechain-types/
+
+# V3 spec: generated from the contracts by docs/v3/tools/*.ts
+/docs/v3/generated/
