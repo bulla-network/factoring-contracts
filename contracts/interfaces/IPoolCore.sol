@@ -107,6 +107,8 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///        is `maxCoverBps` from the start.
     /// @param expiry Timestamp from which the demand is no longer filled.
     /// @param fillGas Gas PoolCore gives the module's `fillDemand`.
+    /// @param fillFee The pool's `demandFillFee` when the demand was posted, in assets: what
+    ///        the borrower pays whoever's call fills the demand.
     struct Demand {
         address module;
         uint256 amount;
@@ -115,6 +117,7 @@ interface IPoolCore is IV3Errors, IPayeeSource {
         uint32 coverRamp;
         uint64 expiry;
         uint32 fillGas;
+        uint256 fillFee;
     }
 
     /// @notice Why a demand left the queue without being filled; carried by `DemandRemoved`.
@@ -313,7 +316,8 @@ interface IPoolCore is IV3Errors, IPayeeSource {
         uint256 amount,
         uint16 maxCoverBps,
         uint32 coverRamp,
-        uint64 expiry
+        uint64 expiry,
+        uint256 fillFee
     );
 
     /// @notice A funding demand was filled: its module drew `drawn` and funded its borrower.
@@ -326,6 +330,9 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     /// @param cover Assets the borrower paid towards the entry cost of `coveredAssets`; the
     ///        tranche's capital rose by it.
     /// @param coverShares Shares minted for `cover`.
+    /// @param filler Account whose call filled the demand: the caller of the vault's `deposit`
+    ///        or `switchToJunior`, or of `processDemands`.
+    /// @param fillFee Assets paid to `filler`.
     event DemandFilled(
         uint256 indexed demandId,
         address indexed module,
@@ -334,7 +341,9 @@ interface IPoolCore is IV3Errors, IPayeeSource {
         uint256 drawn,
         uint256 coveredAssets,
         uint256 cover,
-        uint256 coverShares
+        uint256 coverShares,
+        address filler,
+        uint256 fillFee
     );
 
     /// @notice A funding demand left the queue without being filled.
@@ -371,6 +380,7 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     event IdlePerformanceFeeBpsChanged(uint16 oldBps, uint16 newBps);
     event AdminFeeRecipientChanged(address indexed oldRecipient, address indexed newRecipient);
     event InsurerChanged(address indexed oldInsurer, address indexed newInsurer);
+    event DemandFillFeeChanged(uint256 oldFee, uint256 newFee);
 
     // ------------------------------------------------------------------
     // Discovery and configuration views
@@ -546,6 +556,11 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///         bps: `maxCoverBps * min(now - postedAt, coverRamp) / coverRamp`, or `maxCoverBps`
     ///         when `coverRamp` is 0. Zero for a demand that is not open or has expired.
     function demandCoverBps(uint256 demandId) external view returns (uint256 coverBps);
+
+    /// @notice The flat fee, in assets, a borrower pays whoever's call fills its demand, for
+    ///         the gas of the funding. Owner-editable (`setDemandFillFee`). A demand keeps the
+    ///         fee in force when it was posted (`Demand.fillFee`).
+    function demandFillFee() external view returns (uint256);
 
     /// @notice What the oldest open demand is missing to be filled, in assets.
     /// @dev Both figures are capital the pool must gain, after any entry fee. They are zero
@@ -725,7 +740,7 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///      A fill, of the oldest demand, in this order:
     ///      1. PoolCore works out the cover (below) and calls
     ///         `ICreditModule.fillDemand(demandId, charge)` on the demand's module, with
-    ///         `fillGas` gas. `charge` is the cover.
+    ///         `fillGas` gas. `charge` is the cover plus the demand's `fillFee`.
     ///      2. In that call the module funds its borrower as it would in a direct funding,
     ///         except that the borrower receives `charge` less. It draws with `drawCapital`:
     ///         more than zero, and at most `amount` in total.
@@ -733,6 +748,8 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///         the tranche the deposit went into (`CapitalChangeReason.DEMAND_COVER`) and has
     ///         that vault mint the cover shares to the deposit's receiver
     ///         (`ITrancheVault.mintForCover`).
+    ///      4. PoolCore pays the `fillFee` to the filler: the account whose call triggered the
+    ///         fill.
     ///      The demand leaves the queue and `DemandFilled` is emitted. `surplus` (invariant
     ///      SOL-1) does not change: cash falls by the draw less the cover, drawn capital rises
     ///      by the draw and tranche capital by the cover.
@@ -745,6 +762,15 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///      fill only with `fillGas` gas left for it and reverts the whole call otherwise
     ///      (`InsufficientGasForFill`), so that nobody can make a fill fail, and a demand be
     ///      removed, by sending too little gas.
+    ///
+    ///      The fill fee. A funding runs inside someone else's deposit, and that depositor
+    ///      pays its gas. The fee repays it: a flat amount per demand, in the pool asset, set
+    ///      by the pool owner (`setDemandFillFee`) and fixed for a demand when it is posted.
+    ///      The borrower pays it out of its advance, as it pays the cover. The filler is the
+    ///      caller of the vault's `deposit` or `switchToJunior`, or the caller of
+    ///      `processDemands`. A fee PoolCore cannot pay reverts the whole call and is not a
+    ///      failed fill, so an account that cannot receive the asset cannot have a demand
+    ///      removed.
     ///
     ///      A demand is removed without a call to its module when it has expired
     ///      (`EXPIRED`), when its module is no longer ACTIVE (`MODULE_NOT_ACTIVE`) and in a
@@ -820,10 +846,12 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     /// @param assets Assets the vault transferred in, entry fee included.
     /// @param feeAssets Entry fee inside `assets`, computed by the vault from its `feeConfig`,
     ///        rounded up. At most `assets`.
+    /// @param sender The caller of the vault's `deposit`; the fill fees of the demands this
+    ///        deposit fills go to it.
     /// @param receiver Account the deposit's shares were minted to; cover shares go to it.
     /// @return coverShares Cover shares PoolCore had the vault mint to `receiver` for the
     ///         demands this deposit filled. Zero when it earned no cover.
-    function recordDeposit(uint256 assets, uint256 feeAssets, address receiver)
+    function recordDeposit(uint256 assets, uint256 feeAssets, address sender, address receiver)
         external
         returns (uint256 coverShares);
 
@@ -871,7 +899,8 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///
     ///      Ends, once the Junior shares are minted, by filling the funding demands this switch
     ///      lets PoolCore fill (`postDemand`, "A switch from Senior to Junior").
-    /// @param account The investor switching.
+    /// @param account The investor switching; the fill fees of the demands the switch fills
+    ///        go to it.
     /// @param receiver Account that receives the Junior shares.
     /// @param sharesBurned Senior shares the vault burned.
     /// @param capitalMoved Realized value of those shares.
@@ -974,7 +1003,8 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///         be filled any more, oldest first, visiting at most `maxDemands` demands.
     /// @dev For liquidity that did not come with a deposit, such as a repayment: a repayment
     ///      does not fill demands itself, so that a debtor's payment never runs a funding.
-    ///      Fills as `postDemand` describes, with no cover. Stops at the first demand that is
+    ///      Fills as `postDemand` describes, with no cover; the fill fees go to the caller,
+    ///      which is what pays a keeper to make this call. Stops at the first demand that is
     ///      open and cannot be filled. Returns (0, 0) when there is nothing to do.
     /// @return filled Demands filled.
     /// @return removed Demands removed: expired, of a module that is not ACTIVE, in a closed
@@ -1098,6 +1128,10 @@ interface IPoolCore is IV3Errors, IPayeeSource {
 
     /// @notice Sets the pool's insurer. Owner only, as V2.2. Zero means the pool has no insurance.
     function setInsurer(address newInsurer) external;
+
+    /// @notice Sets `demandFillFee`. Owner only. Takes effect for demands posted from now on;
+    ///         an open demand keeps its fee.
+    function setDemandFillFee(uint256 newFee) external;
 }
 
 /// @notice Limits of the funding demands (`IPoolCore.postDemand`).

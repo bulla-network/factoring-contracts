@@ -55,6 +55,7 @@ interface ICreditModule {
     ///      A module that posts no demand reverts.
     /// @param demandId The demand.
     /// @param charge Assets PoolCore pulls from the module after the call: the cover the
-    ///        borrower pays the depositor whose deposit made the fill possible. Can be 0.
+    ///        borrower pays the investor whose deposit or switch made the fill possible, plus
+    ///        the demand's fill fee. Can be 0.
     function fillDemand(uint256 demandId, uint256 charge) external;
 }
