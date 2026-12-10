@@ -23,7 +23,7 @@ pragma solidity ^0.8.20;
 ///      A module whose borrowers can wait for capital posts a funding demand
 ///      (`IPoolCore.postDemand`) and cancels it (`IPoolCore.cancelDemand`). PoolCore calls a
 ///      credit module in one case only: `fillDemand`, for a demand that module posted.
-///      Otherwise it only reads the two views below.
+///      Otherwise it only reads the views below.
 ///      A module owns its own borrower-side state, fees, underwriter and compliance checks.
 interface ICreditModule {
     /// @notice The PoolCore this module lends from. Immutable. `IPoolCore.proposeCreditModule`
@@ -58,4 +58,18 @@ interface ICreditModule {
     ///        borrower pays the investor whose deposit or switch made the fill possible, plus
     ///        the demand's fill fee. Can be 0.
     function fillDemand(uint256 demandId, uint256 charge) external;
+
+    /// @notice What `fillDemand(demandId, charge)` would draw if PoolCore called it now: the
+    ///         amount, or 0 when the call would revert. Changes nothing.
+    /// @dev PoolCore reads it to preview the cover of a deposit or a switch
+    ///      (`IPoolCore.previewCoverShares`), so that a vault's `previewDeposit` counts the
+    ///      cover of a demand only when its funding would go through. The module answers
+    ///      from the checks its fill makes, on the state of this call, and takes PoolCore's
+    ///      checks on the draw as passed. PoolCore gives the call the demand's `fillGas` and
+    ///      reads a revert as 0. A module that posts no demand returns 0.
+    /// @param demandId The demand.
+    /// @param charge What PoolCore would pull after the fill, as in `fillDemand`.
+    /// @return drawn Assets the fill would draw: more than zero and at most the demand's
+    ///         `amount`. 0: the fill would fail.
+    function previewFillDemand(uint256 demandId, uint256 charge) external view returns (uint256 drawn);
 }

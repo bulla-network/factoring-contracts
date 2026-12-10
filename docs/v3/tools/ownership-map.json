@@ -385,7 +385,7 @@
           "TrancheVault"
         ],
         "v3": "previewDeposit",
-        "note": "Same formula in a pool without a reward distributor; excludes accrued profits in a pool with one."
+        "note": "Same formula in a pool without a reward distributor; excludes accrued profits in a pool with one. New: while a funding demand is open it adds the cover shares the deposit would earn."
       },
       "deposit(uint256,address)": {
         "to": [
@@ -716,7 +716,7 @@
           "TrancheVault"
         ],
         "v3": "previewMint",
-        "note": "Changed: priced like previewDeposit and rounded up (plan section 8.4). V2.2 inherited the realized-price version."
+        "note": "Changed: priced like a deposit's own shares (no cover) and rounded up (plan section 8.4). V2.2 inherited the realized-price version."
       },
       "previewWithdraw(uint256)": {
         "to": [

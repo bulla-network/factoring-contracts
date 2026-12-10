@@ -178,6 +178,13 @@ import {IUnderwriterModule} from "./IUnderwriterModule.sol";
 ///      longer holds the claim or no longer lets the module take it, the draw would exceed
 ///      the demand's amount, or the receiver would be paid less than `minReceived`.
 ///
+///      `previewFillDemand` says, without changing anything, what `fillDemand` would do if
+///      PoolCore called it now: it makes the same checks on the state of the call, with the
+///      underwriter module's `previewUnderwrite` in place of `underwrite`, and returns the
+///      amount the fill would draw, or 0 when the fill would revert. PoolCore reads it so
+///      that a vault's `previewDeposit` counts the cover of a request only when the invoice
+///      would be funded (`IPoolCore.postDemand`, "The preview").
+///
 ///      Until it is filled a request moves nothing: the factorer remains the creditor of the
 ///      invoice, is paid by the debtor as before, and can cancel (`cancelFundingRequest`). The
 ///      module holds no claim and no money for an open request. A request ends when its

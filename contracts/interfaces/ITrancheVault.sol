@@ -22,13 +22,18 @@ import {Tranche} from "./V3Types.sol";
 ///                            returned liquid assets only; that figure is `IPoolCore.availableLiquidity`.
 ///      `convertToShares` / `convertToAssets`  Realized share price, no fees, rounded down. They
 ///                            never revert: this is the share price on chain.
-///      `previewDeposit(a)`   Shares for `a` assets, after the entry fee, rounded down. No reward distributor:
-///                            priced against realized capital plus the tranche's accrued profits.
+///      `previewDeposit(a)`   Shares a deposit of `a` assets made now would mint. First the
+///                            deposit's own shares: `a` after the entry fee, at the deposit
+///                            price, rounded down. No reward distributor: the deposit price
+///                            is against realized capital plus the tranche's accrued profits.
 ///                            With one: against realized capital only, and the depositor's
 ///                            share of accrued interest is held back from its rewards
-///                            (invariant RWD-12).
-///      `previewMint(s)`      Assets needed for `s` shares at the same price as `previewDeposit`,
-///                            rounded up. This is the marketplace ceiling (plan section 8.4).
+///                            (invariant RWD-12). Then the cover shares the deposit would
+///                            earn for the funding demands it would fill
+///                            (`IPoolCore.previewCoverShares`): none when no demand is open.
+///      `previewMint(s)`      Assets needed for `s` shares at the price of a deposit's own
+///                            shares, rounded up, with no cover: `mint` is disabled and fills
+///                            no demand. This is the marketplace ceiling (plan section 8.4).
 ///      `deposit(a, r)`       Synchronous. The deposit must pass
 ///                            `depositPermissions.checkDeposit(caller, r, a)`
 ///                            (`ComplianceRejected`). Transfers `a` assets from the caller to PoolCore.
@@ -36,8 +41,11 @@ import {Tranche} from "./V3Types.sol";
 ///                            for funds it in the same call, with nothing more to send, and
 ///                            earns cover shares, minted to `r` on top (`IPoolCore.postDemand`).
 ///                            `deposit` returns, and `Deposit` carries, the deposit's shares
-///                            plus the cover shares. `previewDeposit` leaves the cover out,
-///                            since a fill can fail; `previewDepositCover` gives it.
+///                            plus the cover shares, and `previewDeposit` includes them. It
+///                            counts a demand only when its module says the funding would go
+///                            through (`ICreditModule.previewFillDemand`). A fill that fails
+///                            all the same earns no cover, and the deposit then mints the
+///                            deposit's own shares only (`IPoolCore.postDemand`, "The preview").
 ///      `mint(s, r)`          Disabled, as in V2.2. Reverts
 ///                            `FunctionNotSupported(mint.selector)`; `maxMint` returns 0.
 ///      `maxDeposit(r)`       0 when `depositPermissions.checkHolder(r)` refuses or the pool is closed
@@ -320,6 +328,9 @@ interface ITrancheVault is IERC4626, IERC20Permit, IERC5267, IERC165, IV3Errors 
 
     /// @notice `deposit(assets, receiver)` that reverts `SlippageExceeded` if it would mint fewer
     ///         than `minSharesOut` shares, and `DeadlineExpired` after `deadline`.
+    /// @dev `minSharesOut` is compared with everything the deposit mints to `receiver`, cover
+    ///      shares included, as `previewDeposit` counts them. A bound above the deposit's own
+    ///      shares is therefore the caller's choice to revert when a fill it counted on fails.
     function deposit(uint256 assets, address receiver, uint256 minSharesOut, uint256 deadline)
         external
         returns (uint256 shares);
@@ -520,19 +531,11 @@ interface ITrancheVault is IERC4626, IERC20Permit, IERC5267, IERC165, IV3Errors 
     /// @param shares Shares to mint.
     function mintForSwitch(address account, address receiver, uint256 capitalMoved, uint256 shares) external;
 
-    /// @notice Cover shares a deposit of `assets` made now would earn on top of
-    ///         `previewDeposit(assets)`, for the funding demands it would fill
-    ///         (`IPoolCore.postDemand`, "The cover").
-    /// @dev Indicative: it assumes every fill the deposit triggers succeeds, and a fill that
-    ///      fails gives no cover. Zero when no demand is open, when the deposit would leave
-    ///      the oldest demand short, and when that demand could already be filled without it.
-    ///      Never reverts.
-    function previewDepositCover(uint256 assets) external view returns (uint256 coverShares);
-
     /// @notice Junior cover shares a `switchToJunior` of `shares` made now would earn, for the
     ///         funding demands it would fill. On the Senior vault only; 0 on a Junior vault.
-    /// @dev Indicative, as `previewDepositCover`. Zero unless the Junior minimum is what holds
-    ///      the oldest demand back and the switch brings enough Junior capital. Never reverts.
+    /// @dev Indicative: it assumes every fill the switch triggers succeeds, and a fill that
+    ///      fails gives no cover. Zero unless the Junior minimum is what holds the oldest
+    ///      demand back and the switch brings enough Junior capital. Never reverts.
     function previewSwitchCover(uint256 shares) external view returns (uint256 coverShares);
 
     /// @notice Mints `shares` cover shares to `receiver`. PoolCore only, inside the fill of a

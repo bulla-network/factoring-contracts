@@ -604,6 +604,21 @@ interface IPoolCore is IV3Errors, IPayeeSource {
         view
         returns (uint256 demandId, uint256 liquidity, uint256 juniorCapital);
 
+    /// @notice Cover shares a deposit of `assets` into `tranche` made now would earn: what
+    ///         `recordDeposit` would return for it. The vault's `previewDeposit` adds them to
+    ///         the deposit's own shares.
+    /// @dev The rule is on `postDemand`, "The preview". Never reverts. Zero when no demand is
+    ///      open, when the deposit would leave the oldest demand short, and when that demand
+    ///      could already be filled without it.
+    /// @param tranche The tranche deposited into.
+    /// @param assets Assets of the deposit, entry fee included.
+    /// @param feeAssets Entry fee inside `assets`, as the vault would pass it to
+    ///        `recordDeposit`.
+    function previewCoverShares(Tranche tranche, uint256 assets, uint256 feeAssets)
+        external
+        view
+        returns (uint256 coverShares);
+
     /// @notice The pool's borrow-rate model (`IRateModel`). Never zero: a pool is initialized
     ///         with one and cannot be left without one. One pointer for the whole pool; each
     ///         credit module reads it when it prices a loan and clamps the result to its own
@@ -821,7 +836,8 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///      accrued, unrealized interest (`trancheAccruedInterest`): the entry fee, and the
     ///      deposit's share of the interest that accrued before it arrived. In a pool without
     ///      a reward distributor the deposit pays that share in its price, and `entryCost(x)`
-    ///      is `x - vault.convertToAssets(vault.previewDeposit(x))`. In a pool with one the
+    ///      is `x` less the realized value of the shares the deposit itself mints
+    ///      (`vault.convertToAssets` of them, cover shares left out). In a pool with one the
     ///      price leaves it out and the distributor holds the depositor's rewards back by the
     ///      same share (invariant RWD-12). The cost is the same in both kinds of pool, and so
     ///      is the cover. The borrower pays a share of it that rises with the age of the
@@ -857,6 +873,22 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///      for `processDemands`, which is bounded by its own argument and not by the budget.
     ///      A deposit can therefore fund several invoices, and what it can cost in gas is
     ///      known in advance.
+    ///
+    ///      The preview. `previewCoverShares` returns the cover shares a deposit made now
+    ///      would earn, and the vault's `previewDeposit` includes them. PoolCore walks the
+    ///      open demands as the deposit would, by the rules above, and asks the module of
+    ///      each demand the deposit would fill whether the funding would go through:
+    ///      `ICreditModule.previewFillDemand(demandId, charge)`, called with the demand's
+    ///      `fillGas`. An answer of 0, or a call that reverts, is a fill that would fail: the
+    ///      demand gives no cover and the walk goes on as the deposit would. The preview
+    ///      therefore never reverts because of a module, and its gas is bounded by
+    ///      `demandGasBudget` as the deposit's is.
+    ///      A deposit in the same transaction mints exactly what was previewed whenever each
+    ///      fill does what its module's view answered. It mints less, by the cover of that
+    ///      fill, when a fill fails that the view said would succeed. That is a module whose
+    ///      view and fill disagree, or, since every answer is given on the state before the
+    ///      deposit, one fill of the deposit changing whether a later one succeeds. The
+    ///      deposit never depends on the view: it attempts every fill whatever the view says.
     /// @param amount The most the module will draw when the demand is filled. Non-zero.
     /// @param maxCoverBps The most the borrower pays of a filler's entry cost, in bps.
     /// @param coverRamp Seconds over which the cover rises from 0 to `maxCoverBps`.
