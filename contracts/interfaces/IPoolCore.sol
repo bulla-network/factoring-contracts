@@ -101,10 +101,12 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     /// @param module The credit module that posted it, and that a fill calls.
     /// @param amount The most the module draws when the demand is filled, in assets.
     /// @param maxCoverBps The most the borrower pays of a filler's entry cost, in bps of that
-    ///        cost. 0 to 10_000.
+    ///        cost. 0 to 10_000. 0: the borrower pays no cover, whatever `coverRamp`; the
+    ///        demand is filled in its turn all the same and pays its fill fee only.
     /// @param postedAt Timestamp of `postDemand`.
-    /// @param coverRamp Seconds over which the cover rises from 0 to `maxCoverBps`. 0: the cover
-    ///        is `maxCoverBps` from the start.
+    /// @param coverRamp Seconds over which the cover rises from 0 to `maxCoverBps`. 0: no
+    ///        ramp, the cover is `maxCoverBps` from the start. It does not mean no cover:
+    ///        that is `maxCoverBps` 0.
     /// @param expiry Timestamp from which the demand is no longer filled.
     /// @param fillGas Gas PoolCore gives the module's `previewFillDemand`, and then its
     ///        `fillDemand`: the module's rough cost of one funding, which is what the pool's
@@ -928,8 +930,10 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///      `previewSwitchCoverShares`, which the Senior vault's `previewSwitchToJunior`
     ///      includes.
     /// @param amount The most the module will draw when the demand is filled. Non-zero.
-    /// @param maxCoverBps The most the borrower pays of a filler's entry cost, in bps.
-    /// @param coverRamp Seconds over which the cover rises from 0 to `maxCoverBps`.
+    /// @param maxCoverBps The most the borrower pays of a filler's entry cost, in bps. 0: no
+    ///        cover.
+    /// @param coverRamp Seconds over which the cover rises from 0 to `maxCoverBps`. 0: the
+    ///        cover is `maxCoverBps` from the start.
     /// @param expiry Timestamp from which the demand is no longer filled.
     /// @param fillGas Gas the module's `fillDemand` needs at most, and its
     ///        `previewFillDemand`. A fill that runs out of it fails.

@@ -391,7 +391,9 @@ interface IInvoiceFactoringModule is ICreditModule, IV3Errors {
     ///        the factorer together.
     /// @param maxCoverBps The most the factorer pays of the entry cost of the investor who
     ///        brings the capital, in bps of that cost (`IPoolCore.postDemand`, "The cover").
-    /// @param coverRamp Seconds over which that share rises from 0 to `maxCoverBps`.
+    ///        0: the factorer pays no cover; the request is filled in its turn all the same.
+    /// @param coverRamp Seconds over which that share rises from 0 to `maxCoverBps`. 0: the
+    ///        share is `maxCoverBps` from the start.
     /// @param expiry Timestamp from which the request is no longer filled.
     struct RequestFundingParams {
         uint256 invoiceId;
