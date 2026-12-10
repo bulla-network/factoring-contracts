@@ -187,6 +187,15 @@ import {IUnderwriterModule} from "./IUnderwriterModule.sol";
 ///      PoolCore calls it only after an answer that the funding would go through, a revert
 ///      there reverts the deposit that triggered the fill (`IPoolCore.postDemand`).
 ///
+///      One thing `previewFillDemand` does not read: whether the asset can be paid to the
+///      request's receiver. The fill pays the receiver in the call, as `fundInvoices` does,
+///      and reverts when that transfer fails, for a receiver the asset refuses for
+///      instance. The deposit that triggered the fill then reverts, and so does every
+///      deposit that would fill the demand, until the request is cancelled or expires or
+///      the pool owner removes its demand (`IPoolCore.removeDemand`). The advance is not
+///      set aside for the receiver to collect later. Who may name a receiver, and which
+///      one, is a rule of the underwriter module.
+///
 ///      Until it is filled a request moves nothing: the factorer remains the creditor of the
 ///      invoice, is paid by the debtor as before, and can cancel (`cancelFundingRequest`). The
 ///      module holds no claim and no money for an open request. A request ends when its
