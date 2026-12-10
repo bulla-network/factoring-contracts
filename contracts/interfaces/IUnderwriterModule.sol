@@ -35,8 +35,16 @@ import {IInvoiceProviderAdapterV3} from "./IInvoiceProviderAdapterV3.sol";
 ///      - if anything later in that transaction fails, the call's effects revert with it. The
 ///        module may therefore use up what it approved on (a stored approval, a signature, room
 ///        under a cap) in `underwrite`;
-///      - `fundInvoices` cannot be re-entered, so a call back into the credit module from
-///        `underwrite` reverts.
+///      - neither `fundInvoices` nor the fill of a funding request can be re-entered, so a
+///        call back into the credit module from `underwrite` reverts.
+///
+///      Funding requests. An invoice is also funded some time after its factorer asked, when
+///      the pool has the capital (`IInvoiceFactoringModule`, "Funding requests"). `underwrite`
+///      is then called in the fill, not at the request, with the request's factorer, receiver,
+///      advance and `data`, and the guarantees above hold for that call. What the module
+///      approves on (a stored approval, a signature) must therefore still be good at the fill.
+///      The `previewUnderwrite` the credit module makes when the request is recorded commits
+///      the module to nothing.
 ///
 ///      What it judges. The invoice in the request, as given: it does not look the invoice
 ///      up at the invoice protocol. In `underwrite` the request comes from the credit module,
