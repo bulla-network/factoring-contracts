@@ -30,6 +30,12 @@ import {Tranche} from "./V3Types.sol";
 ///      `deposit(a, r)`       Synchronous. The deposit must pass
 ///                            `depositPermissions.checkDeposit(caller, r, a)`
 ///                            (`ComplianceRejected`). Transfers `a` assets from the caller to PoolCore.
+///                            A deposit that brings the capital a funding demand was waiting
+///                            for funds it in the same call, with nothing more to send, and
+///                            earns cover shares, minted to `r` on top (`IPoolCore.postDemand`).
+///                            `deposit` returns, and `Deposit` carries, the deposit's shares
+///                            plus the cover shares. `previewDeposit` leaves the cover out,
+///                            since a fill can fail; `previewDepositCover` gives it.
 ///      `mint(s, r)`          Disabled, as in V2.2. Reverts
 ///                            `FunctionNotSupported(mint.selector)`; `maxMint` returns 0.
 ///      `maxDeposit(r)`       0 when `depositPermissions.checkHolder(r)` refuses or the pool is closed
@@ -505,6 +511,23 @@ interface ITrancheVault is IERC4626, IERC20Permit, IERC5267, IERC165, IV3Errors 
     /// @param capitalMoved Capital arriving in this tranche, the amount the permission check sees.
     /// @param shares Shares to mint.
     function mintForSwitch(address account, address receiver, uint256 capitalMoved, uint256 shares) external;
+
+    /// @notice Cover shares a deposit of `assets` made now would earn on top of
+    ///         `previewDeposit(assets)`, for the funding demands it would fill
+    ///         (`IPoolCore.postDemand`, "The cover").
+    /// @dev Indicative: it assumes every fill the deposit triggers succeeds, and a fill that
+    ///      fails gives no cover. Zero when no demand is open, when the deposit would leave
+    ///      the oldest demand short, and when that demand could already be filled without it.
+    ///      Never reverts.
+    function previewDepositCover(uint256 assets) external view returns (uint256 coverShares);
+
+    /// @notice Mints `shares` cover shares to `receiver`. PoolCore only, inside the fill of a
+    ///         funding demand (`IPoolCore.postDemand`).
+    /// @dev PoolCore has pulled the cover's assets from the credit module and added them to
+    ///      this tranche's capital. The vault mints with the reward hook call of any mint and
+    ///      makes no deposit permission check: `receiver` passed it for the deposit the cover
+    ///      rewards, in the same call.
+    function mintForCover(address receiver, uint256 shares) external;
 }
 
 /// @notice `gate` values of `ITrancheVault.ComplianceRejected`: which check of the vault refused,

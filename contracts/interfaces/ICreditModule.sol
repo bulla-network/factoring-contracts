@@ -14,11 +14,16 @@ pragma solidity ^0.8.20;
 ///      A loss is not a call: it is the part of `drawnClosed` that `returnCapital` does not
 ///      return, computed by PoolCore.
 ///
-///      The module approves PoolCore to pull the tokens for `returnCapital` and `recoverLoss`:
-///      PoolCore books exactly what it pulls and does not rely on what a module says it sent.
-///      That is the only standing allowance a module grants on the asset, and PoolCore pulls only
-///      from the module that is calling it.
-///      PoolCore never calls a credit module to move tokens; it only reads the two views below.
+///      The module approves PoolCore to pull the tokens for `returnCapital` and `recoverLoss`,
+///      and the charge of a fill (below): PoolCore books exactly what it pulls and does not rely
+///      on what a module says it sent. That is the only standing allowance a module grants on
+///      the asset, and PoolCore pulls only from the module that is calling it or that it is
+///      filling.
+///
+///      A module whose borrowers can wait for capital posts a funding demand
+///      (`IPoolCore.postDemand`) and cancels it (`IPoolCore.cancelDemand`). PoolCore calls a
+///      credit module in one case only: `fillDemand`, for a demand that module posted.
+///      Otherwise it only reads the two views below.
 ///      A module owns its own borrower-side state, fees, underwriter and compliance checks.
 interface ICreditModule {
     /// @notice The PoolCore this module lends from. Immutable. `IPoolCore.proposeCreditModule`
@@ -37,4 +42,19 @@ interface ICreditModule {
     ///      module's own business; `IInvoiceFactoringModule` reports it as `deployedCapital` and
     ///      `withheldFees`.
     function drawnCapital() external view returns (uint256);
+
+    /// @notice Funds the position behind demand `demandId`, which this module posted with
+    ///         `IPoolCore.postDemand`. PoolCore only, inside the fill of that demand
+    ///         (`Unauthorized(caller, PoolRoles.POOL_CORE)` otherwise).
+    /// @dev The module funds its borrower as in a direct funding, on the terms and at the
+    ///      prices of this call. It draws with `IPoolCore.drawCapital`, more than zero and at
+    ///      most the demand's `amount` in total, pays the borrower `charge` less than a direct
+    ///      funding would, and leaves `charge` assets for PoolCore to pull when the call
+    ///      returns. It reverts when it cannot do all of this: PoolCore then undoes the fill
+    ///      and removes the demand, and the deposit that triggered the fill is not affected.
+    ///      A module that posts no demand reverts.
+    /// @param demandId The demand.
+    /// @param charge Assets PoolCore pulls from the module after the call: the cover the
+    ///        borrower pays the depositor whose deposit made the fill possible. Can be 0.
+    function fillDemand(uint256 demandId, uint256 charge) external;
 }

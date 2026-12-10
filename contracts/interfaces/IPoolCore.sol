@@ -91,7 +91,39 @@ interface IPoolCore is IV3Errors, IPayeeSource {
         IDLE_YIELD,
         LOSS,
         RECOVERY,
-        TRANCHE_SWITCH
+        TRANCHE_SWITCH,
+        DEMAND_COVER
+    }
+
+    /// @notice A funding demand: capital a credit module is waiting for because the pool cannot
+    ///         give it yet, kept on chain so that anyone can read it and a deposit can fill it
+    ///         ("Funding demands", `postDemand`).
+    /// @param module The credit module that posted it, and that a fill calls.
+    /// @param amount The most the module draws when the demand is filled, in assets.
+    /// @param maxCoverBps The most the borrower pays of a filler's entry cost, in bps of that
+    ///        cost. 0 to 10_000.
+    /// @param postedAt Timestamp of `postDemand`.
+    /// @param coverRamp Seconds over which the cover rises from 0 to `maxCoverBps`. 0: the cover
+    ///        is `maxCoverBps` from the start.
+    /// @param expiry Timestamp from which the demand is no longer filled.
+    /// @param fillGas Gas PoolCore gives the module's `fillDemand`.
+    struct Demand {
+        address module;
+        uint256 amount;
+        uint16 maxCoverBps;
+        uint64 postedAt;
+        uint32 coverRamp;
+        uint64 expiry;
+        uint32 fillGas;
+    }
+
+    /// @notice Why a demand left the queue without being filled; carried by `DemandRemoved`.
+    enum DemandRemoval {
+        CANCELLED,
+        EXPIRED,
+        MODULE_NOT_ACTIVE,
+        POOL_CLOSED,
+        FILL_FAILED
     }
 
     // ------------------------------------------------------------------
@@ -140,6 +172,18 @@ interface IPoolCore is IV3Errors, IPayeeSource {
 
     /// @notice The pool is closed (`closed()`): it accepts no deposit and no draw, for good.
     error PoolIsClosed();
+
+    /// @notice `demandId` is not an open funding demand.
+    error DemandNotOpen(uint256 demandId);
+
+    /// @notice Inside the fill of demand `demandId`, its module tried to draw more than the
+    ///         demand's `amount` in total.
+    error DrawExceedsDemand(uint256 demandId, uint256 drawn, uint256 amount);
+
+    /// @notice The call has less gas left than the fill of demand `demandId` must be given.
+    ///         Send more gas: a fill is never attempted, and a demand never removed, for lack
+    ///         of gas.
+    error InsufficientGasForFill(uint256 demandId, uint256 fillGas, uint256 gasLeft);
 
     /// @notice The pool has no vault for this tranche.
     error TrancheNotConfigured(Tranche tranche);
@@ -261,6 +305,39 @@ interface IPoolCore is IV3Errors, IPayeeSource {
 
     /// @notice A pull claim was paid out, in whole or in part.
     event ClaimPaid(uint256 indexed requestId, address indexed receiver, uint256 assets);
+
+    /// @notice A credit module posted a funding demand (`postDemand`).
+    event DemandPosted(
+        uint256 indexed demandId,
+        address indexed module,
+        uint256 amount,
+        uint16 maxCoverBps,
+        uint32 coverRamp,
+        uint64 expiry
+    );
+
+    /// @notice A funding demand was filled: its module drew `drawn` and funded its borrower.
+    /// @param receiver Account the cover shares were minted to: the receiver of the deposit
+    ///        that made the fill possible. Zero when the fill gave no cover.
+    /// @param tranche Tranche of those shares. Meaningless when `receiver` is zero.
+    /// @param drawn Assets the module drew.
+    /// @param coveredAssets Part of the deposit the demand needed.
+    /// @param cover Assets the borrower paid towards the entry cost of `coveredAssets`; the
+    ///        tranche's capital rose by it.
+    /// @param coverShares Shares minted for `cover`.
+    event DemandFilled(
+        uint256 indexed demandId,
+        address indexed module,
+        address indexed receiver,
+        Tranche tranche,
+        uint256 drawn,
+        uint256 coveredAssets,
+        uint256 cover,
+        uint256 coverShares
+    );
+
+    /// @notice A funding demand left the queue without being filled.
+    event DemandRemoved(uint256 indexed demandId, address indexed module, DemandRemoval reason);
 
     event CreditModuleProposed(address indexed module, uint64 activatableAt);
     event CreditModuleStatusChanged(address indexed module, CreditModuleStatus status);
@@ -452,6 +529,36 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///      `drawCapital`, which holds cash back for the requests that have already matured.
     function projectedDrawCapacity(uint64 targetTimestamp) external view returns (uint256);
 
+    /// @notice The open funding demand `demandId`, as posted. All zero for an id that is not
+    ///         open: never posted, filled or removed.
+    function demand(uint256 demandId) external view returns (Demand memory);
+
+    /// @notice Id of the oldest open funding demand, the next one to be filled, or 0 when none
+    ///         is open.
+    function oldestDemand() external view returns (uint256 demandId);
+
+    /// @notice Number of open funding demands and the sum of their `amount`: what borrowers are
+    ///         waiting for beyond what the pool can lend now.
+    function openDemand() external view returns (uint256 count, uint256 amount);
+
+    /// @notice Share of a filler's entry cost the borrower of demand `demandId` pays now, in
+    ///         bps: `maxCoverBps * min(now - postedAt, coverRamp) / coverRamp`, or `maxCoverBps`
+    ///         when `coverRamp` is 0. Zero for a demand that is not open or has expired.
+    function demandCoverBps(uint256 demandId) external view returns (uint256 coverBps);
+
+    /// @notice What the oldest open demand is missing to be filled, in assets.
+    /// @dev Both figures are capital the pool must gain, after any entry fee. They are zero
+    ///      when the demand can be filled now, and when no demand is open.
+    /// @return demandId The oldest open demand, or 0.
+    /// @return liquidity Liquidity short of what `drawCapital(amount)` needs: any deposit
+    ///         brings it.
+    /// @return juniorCapital Junior capital short of the Junior minimum after such a draw: only
+    ///         capital entering Junior brings it.
+    function demandShortfall()
+        external
+        view
+        returns (uint256 demandId, uint256 liquidity, uint256 juniorCapital);
+
     /// @notice The pool's borrow-rate model (`IRateModel`). Never zero: a pool is initialized
     ///         with one and cannot be left without one. One pointer for the whole pool; each
     ///         credit module reads it when it prices a loan and clamps the result to its own
@@ -514,6 +621,11 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///
     ///      Effects: pulls from the idle vault if cash is short; `drawnCapitalOf(msg.sender)`
     ///      and `drawnCapital` rise by `principal`; transfers `principal` assets to the caller.
+    ///
+    ///      A draw outside a fill ignores the funding demands: nothing is reserved for them.
+    ///      Inside the fill of a demand, the draws of the module being filled are subject to
+    ///      the same checks and may not exceed the demand's `amount` in total
+    ///      (`DrawExceedsDemand`).
     /// @param principal Assets to draw. For the invoice module this is the invoice's
     ///        `fundedAmountGross`.
     /// @param expectedMaturity Timestamp by which the module expects the principal back.
@@ -582,6 +694,104 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     function recoverLoss(uint256 recoveredAssets) external;
 
     // ------------------------------------------------------------------
+    // Funding demands
+    // ------------------------------------------------------------------
+    // A draw the pool cannot make reverts and leaves no trace. A demand is the trace: a credit
+    // module posts the capital it is waiting for, anyone can read it, and the deposit that
+    // brings the missing capital funds it in the same call. To bring that deposit in, the
+    // borrower pays part of what entering the pool costs the depositor: the cover.
+
+    /// @notice Posts a funding demand for `amount` assets. Credit module only.
+    /// @dev Caller must be an ACTIVE credit module (`CreditModuleNotActive`). Reverts
+    ///      `PoolIsClosed` in a closed pool, `ZeroAmount` for a zero `amount`, and
+    ///      `ParameterOutOfBounds` when `maxCoverBps > 10_000` or `expiry <= block.timestamp`.
+    ///      Moves no asset and changes no capital and no price. Nothing is reserved for a
+    ///      demand: it does not restrict a direct draw, of this module or another. Ids rise by
+    ///      one from 1, in posting order.
+    ///
+    ///      Order. Demands are filled oldest first and none is passed over: a demand is filled
+    ///      only when every older one has left the queue.
+    ///
+    ///      When a demand can be filled. When `drawCapital(amount)` by its module would pass
+    ///      its two checks now: the liquidity not held for matured redemption requests, and
+    ///      the Junior minimum. `demandShortfall` reports what is missing.
+    ///
+    ///      Who fills it. PoolCore, at the end of `recordDeposit`, so with every deposit into
+    ///      either vault, and in `processDemands`, which anyone can call. There is no call to
+    ///      fill a demand: a depositor deposits as always.
+    ///
+    ///      A fill, of the oldest demand, in this order:
+    ///      1. PoolCore works out the cover (below) and calls
+    ///         `ICreditModule.fillDemand(demandId, charge)` on the demand's module, with
+    ///         `fillGas` gas. `charge` is the cover.
+    ///      2. In that call the module funds its borrower as it would in a direct funding,
+    ///         except that the borrower receives `charge` less. It draws with `drawCapital`:
+    ///         more than zero, and at most `amount` in total.
+    ///      3. PoolCore pulls `charge` assets from the module, adds the cover to the capital of
+    ///         the tranche the deposit went into (`CapitalChangeReason.DEMAND_COVER`) and has
+    ///         that vault mint the cover shares to the deposit's receiver
+    ///         (`ITrancheVault.mintForCover`).
+    ///      The demand leaves the queue and `DemandFilled` is emitted. `surplus` (invariant
+    ///      SOL-1) does not change: cash falls by the draw less the cover, drawn capital rises
+    ///      by the draw and tranche capital by the cover.
+    ///
+    ///      A fill is all or nothing. If the module reverts or draws nothing, or PoolCore
+    ///      cannot pull the charge, everything the fill did is undone, the demand is removed
+    ///      (`DemandRemoved`, `FILL_FAILED`) and the deposit completes as if the demand had not
+    ///      existed. Whatever a module, an underwriter module, an invoice or a borrower does, a
+    ///      demand cannot make a deposit revert. The one exception is gas: PoolCore starts a
+    ///      fill only with `fillGas` gas left for it and reverts the whole call otherwise
+    ///      (`InsufficientGasForFill`), so that nobody can make a fill fail, and a demand be
+    ///      removed, by sending too little gas.
+    ///
+    ///      A demand is removed without a call to its module when it has expired
+    ///      (`EXPIRED`), when its module is no longer ACTIVE (`MODULE_NOT_ACTIVE`) and in a
+    ///      closed pool (`POOL_CLOSED`).
+    ///
+    ///      While a fill runs, PoolCore, the vaults and the queue accept one call only:
+    ///      `drawCapital` from the module being filled. The deposit that triggered the fill is
+    ///      complete before the fill starts: its capital is booked and its shares are minted.
+    ///
+    ///      The cover. For a deposit of `x` assets into a vault,
+    ///        entryCost(x) = x - vault.convertToAssets(vault.previewDeposit(x))
+    ///      is what the deposit loses on entry: the entry fee, and the accrued, unrealized
+    ///      interest that the deposit price charges for and the realized share price leaves
+    ///      out. The borrower pays a share of it that rises with the age of the demand:
+    ///        coverBps = maxCoverBps * min(now - postedAt, coverRamp) / coverRamp
+    ///        cover    = entryCost(coveredAssets) * coverBps / 10_000, rounded down
+    ///      (`coverBps` is `maxCoverBps` when `coverRamp` is 0). `coveredAssets` is the part of
+    ///      the deposit the demand needed: the smallest amount the deposit could have been for
+    ///      the demand to be fillable, less what the demands filled before it in the same call
+    ///      needed. A deposit therefore earns cover only on a demand it made fillable, and
+    ///      only on the part of it that was needed: nothing on a demand that could already be
+    ///      filled before it, and nothing for a deposit that leaves the demand short. In
+    ///      `processDemands` there is no deposit and the cover is 0.
+    ///
+    ///      Cover shares are what a deposit of `cover` assets with no entry fee would mint, at
+    ///      the vault's deposit price as it stands before the fill, rounded down. The holders
+    ///      already in the tranche pay nothing: the cover's assets come from the borrower, and
+    ///      neither the realized share price nor the deposit price of the tranche falls.
+    ///
+    ///      One deposit fills at most `DemandLimits.MAX_FILLS_PER_CALL` demands; the others
+    ///      wait for the next deposit or for `processDemands`.
+    /// @param amount The most the module will draw when the demand is filled. Non-zero.
+    /// @param maxCoverBps The most the borrower pays of a filler's entry cost, in bps.
+    /// @param coverRamp Seconds over which the cover rises from 0 to `maxCoverBps`.
+    /// @param expiry Timestamp from which the demand is no longer filled.
+    /// @param fillGas Gas the module's `fillDemand` needs at most. A fill that runs out of it
+    ///        fails and removes the demand.
+    /// @return demandId The new demand's id.
+    function postDemand(uint256 amount, uint16 maxCoverBps, uint32 coverRamp, uint64 expiry, uint32 fillGas)
+        external
+        returns (uint256 demandId);
+
+    /// @notice Removes an open demand. Only the credit module that posted it
+    ///         (`Unauthorized(caller, PoolRoles.CREDIT_MODULE)`).
+    /// @dev Reverts `DemandNotOpen` when the demand is not open. Works whatever the module's
+    ///      status and in a closed pool. Emits `DemandRemoved` with `CANCELLED`.
+    function cancelDemand(uint256 demandId) external;
+
+    // ------------------------------------------------------------------
     // TrancheVault calls
     // ------------------------------------------------------------------
 
@@ -592,11 +802,19 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///      to the fee escrow, the registry's `protocolTrancheFeeShareBps` of it (read in this
     ///      call, rounded down) to `Payees.PROTOCOL_FEE` and the rest to `Payees.ADMIN_FEE`,
     ///      approving the escrow for exactly that amount. Reverts `PoolIsClosed` in a closed
-    ///      pool, whichever the tranche. Ends by settling matured redemption requests.
+    ///      pool, whichever the tranche. Ends by settling matured redemption requests, and
+    ///      then by filling the funding demands this deposit lets it fill (`postDemand`). The
+    ///      vault mints the deposit's shares before it calls this, so the deposit is complete
+    ///      and every price is final when PoolCore settles and fills.
     /// @param assets Assets the vault transferred in, entry fee included.
     /// @param feeAssets Entry fee inside `assets`, computed by the vault from its `feeConfig`,
     ///        rounded up. At most `assets`.
-    function recordDeposit(uint256 assets, uint256 feeAssets) external;
+    /// @param receiver Account the deposit's shares were minted to; cover shares go to it.
+    /// @return coverShares Cover shares PoolCore had the vault mint to `receiver` for the
+    ///         demands this deposit filled. Zero when it earned no cover.
+    function recordDeposit(uint256 assets, uint256 feeAssets, address receiver)
+        external
+        returns (uint256 coverShares);
 
     /// @notice Moves an investor's position from the Senior tranche to the Junior tranche, at
     ///         once (`ITrancheVault.switchToJunior`).
@@ -736,6 +954,17 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     /// @return sharesBurned Shares taken out of requests and burned.
     function processRedemptions(uint256 maxRequests) external returns (uint256 assetsSettled, uint256 sharesBurned);
 
+    /// @notice Fills the funding demands that can be filled now and removes those that cannot
+    ///         be filled any more, oldest first, visiting at most `maxDemands` demands.
+    /// @dev For liquidity that did not come with a deposit, such as a repayment: a repayment
+    ///      does not fill demands itself, so that a debtor's payment never runs a funding.
+    ///      Fills as `postDemand` describes, with no cover. Stops at the first demand that is
+    ///      open and cannot be filled. Returns (0, 0) when there is nothing to do.
+    /// @return filled Demands filled.
+    /// @return removed Demands removed: expired, of a module that is not ACTIVE, in a closed
+    ///         pool, or whose fill failed.
+    function processDemands(uint256 maxDemands) external returns (uint256 filled, uint256 removed);
+
     /// @notice Moves cash above `cashBufferTarget` into the idle vault, or pulls from the idle vault
     ///         to restore the buffer. Parks no more than the idle vault accepts
     ///         (`idleVault.maxDeposit`). No-op when nothing needs to move or nothing can, which
@@ -853,4 +1082,11 @@ interface IPoolCore is IV3Errors, IPayeeSource {
 
     /// @notice Sets the pool's insurer. Owner only, as V2.2. Zero means the pool has no insurance.
     function setInsurer(address newInsurer) external;
+}
+
+/// @notice Limits of the funding demands (`IPoolCore.postDemand`).
+library DemandLimits {
+    /// @dev The most demands one deposit fills. It bounds the gas a demand can add to a
+    ///      deposit; `processDemands` is bounded by its argument.
+    uint256 internal constant MAX_FILLS_PER_CALL = 5;
 }
