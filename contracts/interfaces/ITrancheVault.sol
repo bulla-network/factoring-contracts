@@ -41,11 +41,12 @@ import {Tranche} from "./V3Types.sol";
 ///                            for funds it in the same call, with nothing more to send, and
 ///                            earns cover shares, minted to `r` on top (`IPoolCore.postDemand`).
 ///                            `deposit` returns, and `Deposit` carries, the deposit's shares
-///                            plus the cover shares, and `previewDeposit` includes them. It
-///                            counts a demand only when its module says the funding would go
-///                            through (`ICreditModule.previewFillDemand`). A fill that fails
-///                            all the same earns no cover, and the deposit then mints the
-///                            deposit's own shares only (`IPoolCore.postDemand`, "The preview").
+///                            plus the cover shares, and `previewDeposit` includes them. A
+///                            demand whose module says the funding would fail
+///                            (`ICreditModule.previewFillDemand`) is removed and gives no
+///                            cover. A fill that fails after its module said it would go
+///                            through reverts the deposit, so a deposit never mints less
+///                            than was previewed for that reason (`IPoolCore.postDemand`).
 ///      `mint(s, r)`          Disabled, as in V2.2. Reverts
 ///                            `FunctionNotSupported(mint.selector)`; `maxMint` returns 0.
 ///      `maxDeposit(r)`       0 when `depositPermissions.checkHolder(r)` refuses or the pool is closed
@@ -329,8 +330,7 @@ interface ITrancheVault is IERC4626, IERC20Permit, IERC5267, IERC165, IV3Errors 
     /// @notice `deposit(assets, receiver)` that reverts `SlippageExceeded` if it would mint fewer
     ///         than `minSharesOut` shares, and `DeadlineExpired` after `deadline`.
     /// @dev `minSharesOut` is compared with everything the deposit mints to `receiver`, cover
-    ///      shares included, as `previewDeposit` counts them. A bound above the deposit's own
-    ///      shares is therefore the caller's choice to revert when a fill it counted on fails.
+    ///      shares included, as `previewDeposit` counts them.
     function deposit(uint256 assets, address receiver, uint256 minSharesOut, uint256 deadline)
         external
         returns (uint256 shares);
@@ -383,10 +383,9 @@ interface ITrancheVault is IERC4626, IERC20Permit, IERC5267, IERC165, IV3Errors 
     ///      Funding demands. A switch that brings the Junior capital a funding demand was held
     ///      back by funds it in the same call and earns cover shares: Junior shares minted to
     ///      `receiver` on top (`IPoolCore.postDemand`, "A switch from Senior to Junior").
+    ///      A fill that fails reverts the switch, as it reverts a deposit.
     ///      `previewSwitchToJunior` gives the whole of what a switch would mint, and
-    ///      `minJuniorSharesOut` is compared with that whole, cover shares included. A bound
-    ///      above the shares of the switch itself is therefore the caller's choice to revert
-    ///      when a fill it counted on fails.
+    ///      `minJuniorSharesOut` is compared with that whole, cover shares included.
     /// @param shares Senior shares of the caller to convert. Non-zero.
     /// @param receiver Account that receives the Junior shares.
     /// @param minJuniorSharesOut Fewest Junior shares the caller accepts.
@@ -542,10 +541,10 @@ interface ITrancheVault is IERC4626, IERC20Permit, IERC5267, IERC165, IV3Errors 
     ///      says the funding would go through (`IPoolCore.postDemand`, "The preview"). It is
     ///      zero unless the Junior minimum is what holds the oldest demand back and the
     ///      switch brings enough Junior capital. A `switchToJunior` in the same transaction
-    ///      mints exactly this when each fill does what its module's view answered, and the
-    ///      shares of the switch itself otherwise.
+    ///      mints this or reverts, with the one exception stated there.
     ///      Checks neither a balance nor the deposit permissions. Returns 0 on a Junior
-    ///      vault, in a closed pool and in a single-tranche pool, and never reverts.
+    ///      vault, in a closed pool and in a single-tranche pool. Reverts only
+    ///      `IPoolCore.InsufficientGasForFill`, as the switch would.
     function previewSwitchToJunior(uint256 shares) external view returns (uint256 juniorShares);
 
     /// @notice Mints `shares` cover shares to `receiver`. PoolCore only, inside the fill of a

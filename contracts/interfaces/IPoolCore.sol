@@ -106,8 +106,9 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     /// @param coverRamp Seconds over which the cover rises from 0 to `maxCoverBps`. 0: the cover
     ///        is `maxCoverBps` from the start.
     /// @param expiry Timestamp from which the demand is no longer filled.
-    /// @param fillGas Gas PoolCore gives the module's `fillDemand`: the module's rough cost of
-    ///        one funding, which is what the pool's `demandGasBudget` is counted in.
+    /// @param fillGas Gas PoolCore gives the module's `previewFillDemand`, and then its
+    ///        `fillDemand`: the module's rough cost of one funding, which is what the pool's
+    ///        `demandGasBudget` is counted in.
     /// @param fillFee The pool's `demandFillFee` when the demand was posted, in assets: what
     ///        the borrower pays whoever's call fills the demand.
     struct Demand {
@@ -122,13 +123,18 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     }
 
     /// @notice Why a demand left the queue without being filled; carried by `DemandRemoved`.
+    /// @dev `WOULD_FAIL`: its module answered that the funding would fail
+    ///      (`ICreditModule.previewFillDemand`), and no fill was attempted. `FILL_FAILED`: its
+    ///      module answered that the funding would go through and the fill failed, in
+    ///      `processDemands`; in a deposit or a switch such a fill reverts the call instead.
     enum DemandRemoval {
         CANCELLED,
         EXPIRED,
         MODULE_NOT_ACTIVE,
         POOL_CLOSED,
         FILL_FAILED,
-        REMOVED_BY_OWNER
+        REMOVED_BY_OWNER,
+        WOULD_FAIL
     }
 
     // ------------------------------------------------------------------
@@ -190,9 +196,9 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///         demand's `amount` in total.
     error DrawExceedsDemand(uint256 demandId, uint256 drawn, uint256 amount);
 
-    /// @notice The call has less gas left than the fill of demand `demandId` must be given.
-    ///         Send more gas: a fill is never attempted, and a demand never removed, for lack
-    ///         of gas.
+    /// @notice The call has less gas left than the module of demand `demandId` must be given,
+    ///         to answer for the fill or to make it. Send more gas: a module is never asked,
+    ///         a fill never attempted and a demand never removed for lack of gas.
     error InsufficientGasForFill(uint256 demandId, uint256 fillGas, uint256 gasLeft);
 
     /// @notice The pool has no vault for this tranche.
@@ -607,9 +613,10 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     /// @notice Cover shares a deposit of `assets` into `tranche` made now would earn: what
     ///         `recordDeposit` would return for it. The vault's `previewDeposit` adds them to
     ///         the deposit's own shares.
-    /// @dev The rule is on `postDemand`, "The preview". Never reverts. Zero when no demand is
-    ///      open, when the deposit would leave the oldest demand short, and when that demand
-    ///      could already be filled without it.
+    /// @dev The rule is on `postDemand`, "The preview". Reverts only
+    ///      `InsufficientGasForFill`, as the deposit would. Zero when no demand is open, when
+    ///      the deposit would leave the oldest demand short, and when that demand could
+    ///      already be filled without it.
     /// @param tranche The tranche deposited into.
     /// @param assets Assets of the deposit, entry fee included.
     /// @param feeAssets Entry fee inside `assets`, as the vault would pass it to
@@ -622,9 +629,9 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     /// @notice Junior cover shares a switch from Senior to Junior moving `capitalMoved` made
     ///         now would earn: the second value `switchTranche` would return for it. The
     ///         Senior vault's `previewSwitchToJunior` adds them to the shares of the switch.
-    /// @dev By the same rule as `previewCoverShares` (`postDemand`, "The preview"). Never
-    ///      reverts. Zero unless the Junior minimum is what holds the oldest demand back and
-    ///      the switch brings enough Junior capital.
+    /// @dev By the same rule as `previewCoverShares` (`postDemand`, "The preview"), and with
+    ///      the same one revert. Zero unless the Junior minimum is what holds the oldest
+    ///      demand back and the switch brings enough Junior capital.
     /// @param capitalMoved Realized value of the Senior shares the switch would burn.
     function previewSwitchCoverShares(uint256 capitalMoved) external view returns (uint256 coverShares);
 
@@ -813,14 +820,28 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///      SOL-1) does not change: cash falls by the draw less the cover, drawn capital rises
     ///      by the draw and tranche capital by the cover.
     ///
-    ///      A fill is all or nothing. If the module reverts or draws nothing, or PoolCore
-    ///      cannot pull the charge, everything the fill did is undone, the demand is removed
-    ///      (`DemandRemoved`, `FILL_FAILED`) and the deposit completes as if the demand had not
-    ///      existed. Whatever a module, an underwriter module, an invoice or a borrower does, a
-    ///      demand cannot make a deposit revert. The one exception is gas: PoolCore starts a
-    ///      fill only with `fillGas` gas left for it and reverts the whole call otherwise
-    ///      (`InsufficientGasForFill`), so that nobody can make a fill fail, and a demand be
-    ///      removed, by sending too little gas.
+    ///      Before a fill, PoolCore asks the module what the fill would draw:
+    ///      `ICreditModule.previewFillDemand(demandId, charge)`, with `fillGas` gas. An answer
+    ///      of 0, or a call that reverts, means the funding would fail: the demand is removed
+    ///      (`DemandRemoved`, `WOULD_FAIL`) without a call to `fillDemand`, and the deposit
+    ///      goes on to the next demand. A demand whose invoice was paid, cancelled or refused
+    ///      since it was posted therefore never makes a deposit fail.
+    ///
+    ///      A fill is all or nothing, and in a deposit or a switch one that fails reverts the
+    ///      whole call. A fill fails when the module reverts or draws nothing, or when
+    ///      PoolCore cannot pull the charge, although the module had answered that the
+    ///      funding would go through. A deposit therefore never mints less than the vault's
+    ///      `previewDeposit` counted for it, as ERC-4626 requires ("The preview"). The price:
+    ///      a demand whose module answers yes and whose fill fails blocks every deposit and
+    ///      switch that would fill it, until it expires, its module cancels it or the pool
+    ///      owner removes it (`removeDemand`). A correct module never answers yes to a fill
+    ///      that then fails for a reason it could read. `processDemands` does not revert on a
+    ///      failed fill: everything the fill did is undone and the demand is removed
+    ///      (`FILL_FAILED`), which is how anyone clears such a demand once the pool has the
+    ///      capital for it.
+    ///      Gas. PoolCore asks a module, and starts a fill, only with `fillGas` gas left for
+    ///      the call, and reverts the whole call otherwise (`InsufficientGasForFill`), so
+    ///      that nobody can have a demand removed by sending too little gas.
     ///
     ///      The fill fee. A funding runs inside someone else's deposit, and that depositor
     ///      pays its gas. The fee repays it: a flat amount per demand, in the pool asset, set
@@ -880,24 +901,21 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///      demands for as long as the sum of their `fillGas` stays within the budget, and
     ///      stops at the first that would exceed it; that one waits for the next deposit or
     ///      for `processDemands`, which is bounded by its own argument and not by the budget.
-    ///      A deposit can therefore fund several invoices, and what it can cost in gas is
-    ///      known in advance.
+    ///      A demand counts for its `fillGas` whether it is filled or removed on its module's
+    ///      answer, and the module is given that much gas for its answer and again for the
+    ///      fill. A deposit can therefore fund several invoices, and what it can cost in gas
+    ///      is known in advance: at most twice the budget.
     ///
     ///      The preview. `previewCoverShares` returns the cover shares a deposit made now
     ///      would earn, and the vault's `previewDeposit` includes them. PoolCore walks the
-    ///      open demands as the deposit would, by the rules above, and asks the module of
-    ///      each demand the deposit would fill whether the funding would go through:
-    ///      `ICreditModule.previewFillDemand(demandId, charge)`, called with the demand's
-    ///      `fillGas`. An answer of 0, or a call that reverts, is a fill that would fail: the
-    ///      demand gives no cover and the walk goes on as the deposit would. The preview
-    ///      therefore never reverts because of a module, and its gas is bounded by
-    ///      `demandGasBudget` as the deposit's is.
-    ///      A deposit in the same transaction mints exactly what was previewed whenever each
-    ///      fill does what its module's view answered. It mints less, by the cover of that
-    ///      fill, when a fill fails that the view said would succeed. That is a module whose
-    ///      view and fill disagree, or, since every answer is given on the state before the
-    ///      deposit, one fill of the deposit changing whether a later one succeeds. The
-    ///      deposit never depends on the view: it attempts every fill whatever the view says.
+    ///      open demands as the deposit would, by the rules above, and asks the same question
+    ///      of each module: an answer of 0, or a call that reverts, is a demand the deposit
+    ///      would remove, which gives no cover; any other answer is a fill, with its cover.
+    ///      A deposit in the same transaction mints exactly what was previewed, or reverts,
+    ///      with one exception. The preview asks every module on the state before the
+    ///      deposit, and the deposit asks before each fill. When one fill of the deposit
+    ///      changes a module's answer for a later demand, the deposit removes that demand and
+    ///      mints less than previewed, by its cover.
     ///      A switch from Senior to Junior is previewed by the same rule:
     ///      `previewSwitchCoverShares`, which the Senior vault's `previewSwitchToJunior`
     ///      includes.
@@ -905,8 +923,8 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     /// @param maxCoverBps The most the borrower pays of a filler's entry cost, in bps.
     /// @param coverRamp Seconds over which the cover rises from 0 to `maxCoverBps`.
     /// @param expiry Timestamp from which the demand is no longer filled.
-    /// @param fillGas Gas the module's `fillDemand` needs at most. A fill that runs out of it
-    ///        fails and removes the demand.
+    /// @param fillGas Gas the module's `fillDemand` needs at most, and its
+    ///        `previewFillDemand`. A fill that runs out of it fails.
     /// @return demandId The new demand's id.
     function postDemand(uint256 amount, uint16 maxCoverBps, uint32 coverRamp, uint64 expiry, uint32 fillGas)
         external
@@ -936,9 +954,10 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///      call, rounded down) to `Payees.PROTOCOL_FEE` and the rest to `Payees.ADMIN_FEE`,
     ///      approving the escrow for exactly that amount. Reverts `PoolIsClosed` in a closed
     ///      pool, whichever the tranche. Ends by settling matured redemption requests, and
-    ///      then by filling the funding demands this deposit lets it fill (`postDemand`). The
-    ///      vault mints the deposit's shares before it calls this, so the deposit is complete
-    ///      and every price is final when PoolCore settles and fills.
+    ///      then by filling the funding demands this deposit lets it fill (`postDemand`); a
+    ///      fill that fails reverts this call, and the deposit with it. The vault mints the
+    ///      deposit's shares before it calls this, so the deposit is complete and every price
+    ///      is final when PoolCore settles and fills.
     /// @param assets Assets the vault transferred in, entry fee included.
     /// @param feeAssets Entry fee inside `assets`, computed by the vault from its `feeConfig`,
     ///        rounded up. At most `assets`.
@@ -1096,18 +1115,23 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     function processRedemptions(uint256 maxRequests) external returns (uint256 assetsSettled, uint256 sharesBurned);
 
     /// @notice Fills the funding demands that can be filled now and removes those that cannot
-    ///         be filled any more, oldest first, visiting at most `maxDemands` demands.
+    ///         be funded any more, oldest first, visiting at most `maxDemands` demands.
     /// @dev For liquidity that did not come with a deposit, such as a repayment: a repayment
     ///      does not fill demands itself, so that a debtor's payment never runs a funding. A
     ///      batch that pays invoices a V3 pool is the creditor of adds this call after the
     ///      payments, in the same transaction: the liquidity they brought then goes to the
     ///      waiting demands at once.
     ///      Fills as `postDemand` describes, with no cover; the fill fees go to the caller,
-    ///      which is what pays a keeper to make this call. Stops at the first demand that is
-    ///      open and cannot be filled. Returns (0, 0) when there is nothing to do.
+    ///      which is what pays a keeper to make this call. It asks the module of each demand
+    ///      it visits, whether or not the pool has the capital for it, and removes the demand
+    ///      on an answer of 0: anyone can so clear a demand that can no longer be funded,
+    ///      without waiting for a deposit to reach it. Unlike a deposit, it does not revert
+    ///      on a fill that fails: it removes that demand. Stops at the first demand that could
+    ///      be funded and that the pool has no capital for. Returns (0, 0) when there is
+    ///      nothing to do.
     /// @return filled Demands filled.
     /// @return removed Demands removed: expired, of a module that is not ACTIVE, in a closed
-    ///         pool, or whose fill failed.
+    ///         pool, that its module answered would fail, or whose fill failed.
     function processDemands(uint256 maxDemands) external returns (uint256 filled, uint256 removed);
 
     /// @notice Moves cash above `cashBufferTarget` into the idle vault, or pulls from the idle vault

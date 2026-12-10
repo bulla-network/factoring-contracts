@@ -173,17 +173,19 @@ import {IUnderwriterModule} from "./IUnderwriterModule.sol";
 ///      `fundedAmountGross`, `fundedAmountNet`, the fees, the interest and the kickback are
 ///      those of a direct funding. The terms and the rate are those of the fill, not of the
 ///      request, so the factorer names the least its receiver must be paid (`minReceived`).
-///      `fillDemand` reverts, and the request is gone with its demand, when the invoice can
-///      no longer be funded as asked: the underwriter module refuses it, the factorer no
-///      longer holds the claim or no longer lets the module take it, the draw would exceed
-///      the demand's amount, or the receiver would be paid less than `minReceived`.
 ///
 ///      `previewFillDemand` says, without changing anything, what `fillDemand` would do if
 ///      PoolCore called it now: it makes the same checks on the state of the call, with the
 ///      underwriter module's `previewUnderwrite` in place of `underwrite`, and returns the
-///      amount the fill would draw, or 0 when the fill would revert. PoolCore reads it so
-///      that a vault's `previewDeposit` counts the cover of a request only when the invoice
-///      would be funded (`IPoolCore.postDemand`, "The preview").
+///      amount the fill would draw, or 0 when the fill would revert. PoolCore asks it before
+///      every fill. It answers 0 when the invoice can no longer be funded as asked: the
+///      invoice was paid or cancelled, the underwriter module refuses it, the factorer no
+///      longer holds the claim or no longer lets the module take it, the draw would exceed
+///      the demand's amount, or the receiver would be paid less than `minReceived`. PoolCore
+///      then removes the demand, and the request is gone with it, without calling
+///      `fillDemand`, and the deposit goes on. `fillDemand` reverts in the same cases; since
+///      PoolCore calls it only after an answer that the funding would go through, a revert
+///      there reverts the deposit that triggered the fill (`IPoolCore.postDemand`).
 ///
 ///      Until it is filled a request moves nothing: the factorer remains the creditor of the
 ///      invoice, is paid by the debtor as before, and can cancel (`cancelFundingRequest`). The
