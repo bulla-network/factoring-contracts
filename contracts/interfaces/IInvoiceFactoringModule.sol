@@ -178,7 +178,7 @@ import {IUnderwriterModule} from "./IUnderwriterModule.sol";
 ///      PoolCore called it now: it makes the same checks on the state of the call, with the
 ///      underwriter module's `previewUnderwrite` in place of `underwrite`, and returns the
 ///      amount the fill would draw, or 0 when the fill would revert. PoolCore asks it before
-///      every fill. It answers 0 when the invoice can no longer be funded as asked: the
+///      it makes the fill. It answers 0 when the invoice can no longer be funded as asked: the
 ///      invoice was paid or cancelled, the underwriter module refuses it, the factorer no
 ///      longer holds the claim or no longer lets the module take it, the draw would exceed
 ///      the demand's amount, or the receiver would be paid less than `minReceived`. PoolCore

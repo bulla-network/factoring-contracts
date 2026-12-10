@@ -820,25 +820,35 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///      SOL-1) does not change: cash falls by the draw less the cover, drawn capital rises
     ///      by the draw and tranche capital by the cover.
     ///
-    ///      Before a fill, PoolCore asks the module what the fill would draw:
+    ///      A deposit plans its fills before it makes any. Once its capital is booked and its
+    ///      shares are minted, PoolCore walks the open demands, oldest first, and asks the
+    ///      module of each one the deposit can fill what the fill would draw:
     ///      `ICreditModule.previewFillDemand(demandId, charge)`, with `fillGas` gas. An answer
     ///      of 0, or a call that reverts, means the funding would fail: the demand is removed
-    ///      (`DemandRemoved`, `WOULD_FAIL`) without a call to `fillDemand`, and the deposit
-    ///      goes on to the next demand. A demand whose invoice was paid, cancelled or refused
-    ///      since it was posted therefore never makes a deposit fail.
+    ///      (`DemandRemoved`, `WOULD_FAIL`) without a call to `fillDemand`. Any other answer
+    ///      puts the fill in the plan, and the walk goes on with the liquidity and the
+    ///      capital the pool will have after it. Every module so answers on the state before
+    ///      the first fill, which is the state it answers on for the vault's
+    ///      `previewDeposit`. PoolCore then makes the planned fills, in order. A demand whose
+    ///      invoice was paid, cancelled or refused since it was posted therefore never makes
+    ///      a deposit fail.
     ///
     ///      A fill is all or nothing, and in a deposit or a switch one that fails reverts the
-    ///      whole call. A fill fails when the module reverts or draws nothing, or when
-    ///      PoolCore cannot pull the charge, although the module had answered that the
-    ///      funding would go through. A deposit therefore never mints less than the vault's
-    ///      `previewDeposit` counted for it, as ERC-4626 requires ("The preview"). The price:
-    ///      a demand whose module answers yes and whose fill fails blocks every deposit and
-    ///      switch that would fill it, until it expires, its module cancels it or the pool
-    ///      owner removes it (`removeDemand`). A correct module never answers yes to a fill
-    ///      that then fails for a reason it could read. `processDemands` does not revert on a
-    ///      failed fill: everything the fill did is undone and the demand is removed
-    ///      (`FILL_FAILED`), which is how anyone clears such a demand once the pool has the
-    ///      capital for it.
+    ///      whole call. A fill fails when the module reverts, draws another amount than it
+    ///      answered, or leaves PoolCore unable to pull the charge. A deposit therefore mints
+    ///      exactly what the vault's `previewDeposit` returned for it, or reverts, as
+    ///      ERC-4626 requires ("The preview"). The price: a demand whose module answers yes
+    ///      and whose fill fails blocks every deposit and switch that would fill it, until it
+    ///      expires, its module cancels it or the pool owner removes it (`removeDemand`). A
+    ///      correct module never answers yes to a fill that then fails for a reason it could
+    ///      read. It can still happen between two demands: the first, once funded, makes the
+    ///      second fail, by using up a limit of the underwriter module for instance. Every
+    ///      deposit that would fill both then reverts; one that fills the first alone goes
+    ///      through, and the second is removed on its module's next answer.
+    ///      `processDemands` has nothing to preview: it asks each module right before its
+    ///      fill, and does not revert on a failed fill. Everything the fill did is undone and
+    ///      the demand is removed (`FILL_FAILED`), which is how anyone clears such a demand
+    ///      once the pool has the capital for it.
     ///      Gas. PoolCore asks a module, and starts a fill, only with `fillGas` gas left for
     ///      the call, and reverts the whole call otherwise (`InsufficientGasForFill`), so
     ///      that nobody can have a demand removed by sending too little gas.
@@ -911,11 +921,9 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///      open demands as the deposit would, by the rules above, and asks the same question
     ///      of each module: an answer of 0, or a call that reverts, is a demand the deposit
     ///      would remove, which gives no cover; any other answer is a fill, with its cover.
-    ///      A deposit in the same transaction mints exactly what was previewed, or reverts,
-    ///      with one exception. The preview asks every module on the state before the
-    ///      deposit, and the deposit asks before each fill. When one fill of the deposit
-    ///      changes a module's answer for a later demand, the deposit removes that demand and
-    ///      mints less than previewed, by its cover.
+    ///      A deposit in the same transaction mints exactly what was previewed, or reverts:
+    ///      the preview and the deposit ask the same modules the same questions on the same
+    ///      state, and the deposit reverts unless every planned fill does what was answered.
     ///      A switch from Senior to Junior is previewed by the same rule:
     ///      `previewSwitchCoverShares`, which the Senior vault's `previewSwitchToJunior`
     ///      includes.

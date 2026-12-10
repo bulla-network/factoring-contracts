@@ -541,7 +541,7 @@ interface ITrancheVault is IERC4626, IERC20Permit, IERC5267, IERC165, IV3Errors 
     ///      says the funding would go through (`IPoolCore.postDemand`, "The preview"). It is
     ///      zero unless the Junior minimum is what holds the oldest demand back and the
     ///      switch brings enough Junior capital. A `switchToJunior` in the same transaction
-    ///      mints this or reverts, with the one exception stated there.
+    ///      mints exactly this or reverts.
     ///      Checks neither a balance nor the deposit permissions. Returns 0 on a Junior
     ///      vault, in a closed pool and in a single-tranche pool. Reverts only
     ///      `IPoolCore.InsufficientGasForFill`, as the switch would.

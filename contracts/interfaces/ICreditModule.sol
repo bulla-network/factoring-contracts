@@ -47,8 +47,9 @@ interface ICreditModule {
     ///         `IPoolCore.postDemand`. PoolCore only, inside the fill of that demand
     ///         (`Unauthorized(caller, PoolRoles.POOL_CORE)` otherwise).
     /// @dev The module funds its borrower as in a direct funding, on the terms and at the
-    ///      prices of this call. It draws with `IPoolCore.drawCapital`, more than zero and at
-    ///      most the demand's `amount` in total, pays the borrower `charge` less than a direct
+    ///      prices of this call. It draws with `IPoolCore.drawCapital`, more than zero, at
+    ///      most the demand's `amount` in total and exactly what `previewFillDemand` answered
+    ///      (in a deposit or a switch), pays the borrower `charge` less than a direct
     ///      funding would, and leaves `charge` assets for PoolCore to pull when the call
     ///      returns. It reverts when it cannot do all of this. PoolCore calls it only after
     ///      `previewFillDemand` answered that the funding would go through, so a revert here
@@ -63,12 +64,13 @@ interface ICreditModule {
 
     /// @notice What `fillDemand(demandId, charge)` would draw if PoolCore called it now: the
     ///         amount, or 0 when the call would revert. Changes nothing.
-    /// @dev PoolCore asks it before every fill, and in the previews of a deposit and of a
-    ///      switch (`IPoolCore.previewCoverShares`). On an answer of 0 it removes the demand
-    ///      without calling `fillDemand`; on any other answer it makes the fill, and a fill
-    ///      that then fails reverts the deposit. The answer must therefore be what the fill
-    ///      would do: a module that answers yes to a funding that fails blocks the deposits
-    ///      that reach its demand. The module answers from the checks its fill makes, on the
+    /// @dev PoolCore asks it when it plans the fills of a deposit or a switch, before the
+    ///      first of them, and in their previews (`IPoolCore.previewCoverShares`). On an
+    ///      answer of 0 it removes the demand without calling `fillDemand`; on any other
+    ///      answer it makes the fill, and a fill that then fails, or draws another amount,
+    ///      reverts the deposit. The answer must therefore be what the fill would do: a
+    ///      module that answers yes to a funding that fails blocks the deposits that reach
+    ///      its demand. The module answers from the checks its fill makes, on the
     ///      state of this call, and takes PoolCore's checks on the draw as passed. PoolCore
     ///      gives the call the demand's `fillGas` and reads a revert as 0. A module that
     ///      posts no demand returns 0.
