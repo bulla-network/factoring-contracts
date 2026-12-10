@@ -318,10 +318,11 @@ interface IPoolCore is IV3Errors, IPayeeSource {
 
     /// @notice A funding demand was filled: its module drew `drawn` and funded its borrower.
     /// @param receiver Account the cover shares were minted to: the receiver of the deposit
-    ///        that made the fill possible. Zero when the fill gave no cover.
+    ///        or of the switch to Junior that made the fill possible. Zero when the fill gave
+    ///        no cover.
     /// @param tranche Tranche of those shares. Meaningless when `receiver` is zero.
     /// @param drawn Assets the module drew.
-    /// @param coveredAssets Part of the deposit the demand needed.
+    /// @param coveredAssets Part of the deposit, or of the capital switched, the demand needed.
     /// @param cover Assets the borrower paid towards the entry cost of `coveredAssets`; the
     ///        tranche's capital rose by it.
     /// @param coverShares Shares minted for `cover`.
@@ -717,8 +718,9 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///      the Junior minimum. `demandShortfall` reports what is missing.
     ///
     ///      Who fills it. PoolCore, at the end of `recordDeposit`, so with every deposit into
-    ///      either vault, and in `processDemands`, which anyone can call. There is no call to
-    ///      fill a demand: a depositor deposits as always.
+    ///      either vault, at the end of `switchTranche`, so with every switch from Senior to
+    ///      Junior, and in `processDemands`, which anyone can call. There is no call to fill a
+    ///      demand: an investor deposits or switches as always.
     ///
     ///      A fill, of the oldest demand, in this order:
     ///      1. PoolCore works out the cover (below) and calls
@@ -772,8 +774,17 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///      already in the tranche pay nothing: the cover's assets come from the borrower, and
     ///      neither the realized share price nor the deposit price of the tranche falls.
     ///
-    ///      One deposit fills at most `DemandLimits.MAX_FILLS_PER_CALL` demands; the others
-    ///      wait for the next deposit or for `processDemands`.
+    ///      A switch from Senior to Junior. It fills demands as a deposit does and earns cover
+    ///      by the same rule, with the capital it moves in place of the deposit's assets and
+    ///      the Junior vault's `entryCost`. A switch brings Junior capital and no liquidity,
+    ///      so it makes a demand fillable only when the Junior minimum is what refuses the
+    ///      draw, and it earns nothing in any other case. Unlike a deposit, a switch loses
+    ///      nothing on entry (`switchTranche`): its cover is a reward for taking the first
+    ///      loss, of the size a Junior deposit filling the same demand would have earned. The
+    ///      cover shares are Junior shares, minted to the switch's receiver.
+    ///
+    ///      One deposit or switch fills at most `DemandLimits.MAX_FILLS_PER_CALL` demands; the
+    ///      others wait for the next one or for `processDemands`.
     /// @param amount The most the module will draw when the demand is filled. Non-zero.
     /// @param maxCoverBps The most the borrower pays of a filler's entry cost, in bps.
     /// @param coverRamp Seconds over which the cover rises from 0 to `maxCoverBps`.
@@ -857,14 +868,19 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///      Capital moving up to Junior adds first-loss cover and takes nothing from a borrower,
     ///      so this direction needs no notice. Capital leaving Junior removes cover: the other
     ///      direction is a request that waits the notice period (`settleSwitch`).
+    ///
+    ///      Ends, once the Junior shares are minted, by filling the funding demands this switch
+    ///      lets PoolCore fill (`postDemand`, "A switch from Senior to Junior").
     /// @param account The investor switching.
     /// @param receiver Account that receives the Junior shares.
     /// @param sharesBurned Senior shares the vault burned.
     /// @param capitalMoved Realized value of those shares.
-    /// @return juniorShares Junior shares minted to `receiver`.
+    /// @return juniorShares Junior shares minted to `receiver` for the switch itself.
+    /// @return coverShares Junior cover shares minted to `receiver` on top, for the demands
+    ///         the switch filled. Zero when it earned no cover.
     function switchTranche(address account, address receiver, uint256 sharesBurned, uint256 capitalMoved)
         external
-        returns (uint256 juniorShares);
+        returns (uint256 juniorShares, uint256 coverShares);
 
     // ------------------------------------------------------------------
     // Redemption queue calls
@@ -1086,7 +1102,7 @@ interface IPoolCore is IV3Errors, IPayeeSource {
 
 /// @notice Limits of the funding demands (`IPoolCore.postDemand`).
 library DemandLimits {
-    /// @dev The most demands one deposit fills. It bounds the gas a demand can add to a
-    ///      deposit; `processDemands` is bounded by its argument.
+    /// @dev The most demands one deposit or one switch fills. It bounds the gas a demand can
+    ///      add to them; `processDemands` is bounded by its argument.
     uint256 internal constant MAX_FILLS_PER_CALL = 5;
 }

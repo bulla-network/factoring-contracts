@@ -366,10 +366,16 @@ interface ITrancheVault is IERC4626, IERC20Permit, IERC5267, IERC165, IV3Errors 
     ///      `FunctionNotSupported(switchToJunior.selector)` on a Junior vault.
     ///
     ///      Burns the Senior shares and mints the Junior shares, each with its reward hook call.
+    ///
+    ///      Funding demands. A switch that brings the Junior capital a funding demand was held
+    ///      back by funds it in the same call and earns cover shares: Junior shares minted to
+    ///      `receiver` on top (`IPoolCore.postDemand`, "A switch from Senior to Junior").
+    ///      `minJuniorSharesOut` is checked against the shares of the switch itself.
+    ///      `previewSwitchCover` gives the cover.
     /// @param shares Senior shares of the caller to convert. Non-zero.
     /// @param receiver Account that receives the Junior shares.
     /// @param minJuniorSharesOut Fewest Junior shares the caller accepts.
-    /// @return juniorShares Junior shares minted to `receiver`.
+    /// @return juniorShares Junior shares minted to `receiver`, cover shares included.
     function switchToJunior(uint256 shares, address receiver, uint256 minJuniorSharesOut)
         external
         returns (uint256 juniorShares);
@@ -521,12 +527,18 @@ interface ITrancheVault is IERC4626, IERC20Permit, IERC5267, IERC165, IV3Errors 
     ///      Never reverts.
     function previewDepositCover(uint256 assets) external view returns (uint256 coverShares);
 
+    /// @notice Junior cover shares a `switchToJunior` of `shares` made now would earn, for the
+    ///         funding demands it would fill. On the Senior vault only; 0 on a Junior vault.
+    /// @dev Indicative, as `previewDepositCover`. Zero unless the Junior minimum is what holds
+    ///      the oldest demand back and the switch brings enough Junior capital. Never reverts.
+    function previewSwitchCover(uint256 shares) external view returns (uint256 coverShares);
+
     /// @notice Mints `shares` cover shares to `receiver`. PoolCore only, inside the fill of a
     ///         funding demand (`IPoolCore.postDemand`).
     /// @dev PoolCore has pulled the cover's assets from the credit module and added them to
     ///      this tranche's capital. The vault mints with the reward hook call of any mint and
-    ///      makes no deposit permission check: `receiver` passed it for the deposit the cover
-    ///      rewards, in the same call.
+    ///      makes no deposit permission check: `receiver` passed it for the deposit or the
+    ///      switch the cover rewards, in the same call.
     function mintForCover(address receiver, uint256 shares) external;
 }
 
