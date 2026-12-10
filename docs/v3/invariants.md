@@ -107,7 +107,7 @@ Redemptions follow ERC-7540: the vault holds the shares of a request from the re
 
 ## 4. Reward boundary (`PoolCore`, `TrancheVault`)
 
-A pool is created with or without a reward distributor, for good. The V3.0 spec fixes only where PoolCore and the vaults touch one: the balance-change hook and `notifyReward`. How a distributor streams rewards, how holders claim them and what its owner can set are defined with its implementation (DEV-3254), which is why most lines of this group are withdrawn.
+A pool is created with or without a reward distributor, for good. The V3.0 spec fixes only where PoolCore and the vaults touch one, the balance-change hook and `notifyReward`, and one rule on what it pays a new holder (RWD-12). How a distributor streams rewards, how holders claim them and what its owner can set are defined with its implementation (DEV-3254), which is why most lines of this group are withdrawn.
 
 - **RWD-1.** Withdrawn: internal to the reward distributor, which the V3.0 spec does not define. DEV-3254 states it when the distributor is built.
 - **RWD-2.** Withdrawn: internal to the reward distributor, which the V3.0 spec does not define. DEV-3254 states it when the distributor is built.
@@ -120,6 +120,7 @@ A pool is created with or without a reward distributor, for good. The V3.0 spec 
 - **RWD-9.** `rewardHook()` on a vault is the pool's reward distributor, or zero when the pool has none; in that case the vault makes no hook call and realized interest is added to tranche capital (WTF-11). `[S]`
 - **RWD-10.** Tokens held by the distributor are never counted in `S`, `J`, `cash` or `availableLiquidity()`. `[S]`
 - **RWD-11.** Withdrawn: reward pass-through inside a feeder vault is periphery that the V3.0 spec does not define.
+- **RWD-12.** In a pool with a reward distributor, shares minted by a deposit earn no part of the interest that had accrued on their tranche before they were minted: the distributor holds the holder's rewards back by `trancheAccruedInterest(t)` at the mint, in proportion to the shares minted. Up to rounding and the pace at which the distributor releases rewards, a holder is paid what the same deposit would have gained in the same pool without a distributor. Accrued interest that is never realized is not held against the holder. The same holds for shares minted by a tranche switch, with the accrued interest the switcher leaves behind in the source tranche credited to it. DEV-3254 implements this and states how. `[T]`
 
 ## 5. Invoice accounting, insurance and title assets (`InvoiceFactoringModule`)
 
@@ -228,7 +229,7 @@ After every step:
 
 ## 10. Funding demands (`PoolCore`, `TrancheVault`, credit modules)
 
-A demand is capital a credit module is waiting for (`IPoolCore.postDemand`). It is *open* from its posting until it is filled or removed. It is *fillable* when `drawCapital(amount)` by its module would pass now. `entryCost(x)` of a vault is `x - convertToAssets(previewDeposit(x))`.
+A demand is capital a credit module is waiting for (`IPoolCore.postDemand`). It is *open* from its posting until it is filled or removed. It is *fillable* when `drawCapital(amount)` by its module would pass now. `entryCost(x)` of a vault is `fee(x) + (x - fee(x)) * A / (C + A)`, with `fee(x)` the vault's entry fee on `x`, `C` the tranche's capital and `A` its `trancheAccruedInterest`: the entry fee plus the deposit's share of the interest accrued before it arrived. Without a reward distributor it equals `x - convertToAssets(previewDeposit(x))`, up to rounding; with one, the depositor bears the same share in its rewards (RWD-12).
 
 - **DMD-1.** `postDemand` is callable only by an ACTIVE credit module, and `cancelDemand` only by the module that posted the demand. `ICreditModule.fillDemand` is callable only by PoolCore, inside the fill of a demand that module posted. `[A]`
 - **DMD-2.** Demand ids rise by one from 1 in posting order and are never reused. The fields of an open demand never change. `openDemand()` is the number of open demands and the sum of their `amount`. `[S]`

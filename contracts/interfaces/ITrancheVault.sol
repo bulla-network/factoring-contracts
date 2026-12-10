@@ -24,7 +24,9 @@ import {Tranche} from "./V3Types.sol";
 ///                            never revert: this is the share price on chain.
 ///      `previewDeposit(a)`   Shares for `a` assets, after the entry fee, rounded down. No reward distributor:
 ///                            priced against realized capital plus the tranche's accrued profits.
-///                            With one: against realized capital only.
+///                            With one: against realized capital only, and the depositor's
+///                            share of accrued interest is held back from its rewards
+///                            (invariant RWD-12).
 ///      `previewMint(s)`      Assets needed for `s` shares at the same price as `previewDeposit`,
 ///                            rounded up. This is the marketplace ceiling (plan section 8.4).
 ///      `deposit(a, r)`       Synchronous. The deposit must pass

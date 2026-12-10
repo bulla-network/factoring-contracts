@@ -488,6 +488,15 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///         trancheAccruedProfits`.
     function trancheAccruedProfits(Tranche tranche) external view returns (uint256);
 
+    /// @notice The tranche's share of interest accrued but not yet realized across all credit
+    ///         modules that are not RETIRED, in assets, whether or not the pool has a reward
+    ///         distributor. Without one it equals `trancheAccruedProfits`.
+    /// @dev With a distributor the deposit price leaves this figure out. It is then what the
+    ///      distributor holds a new holder's rewards back by (`IRewardDistributor`, invariant
+    ///      RWD-12), and in both kinds of pool it is what the cover of a funding demand is
+    ///      measured on (`postDemand`, "The cover").
+    function trancheAccruedInterest(Tranche tranche) external view returns (uint256);
+
     /// @notice Principal written off against `tranche` and not yet restored by `recoverLoss`.
     function unrecoveredLoss(Tranche tranche) external view returns (uint256);
 
@@ -806,11 +815,17 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///      `drawCapital` from the module being filled. The deposit that triggered the fill is
     ///      complete before the fill starts: its capital is booked and its shares are minted.
     ///
-    ///      The cover. For a deposit of `x` assets into a vault,
-    ///        entryCost(x) = x - vault.convertToAssets(vault.previewDeposit(x))
-    ///      is what the deposit loses on entry: the entry fee, and the accrued, unrealized
-    ///      interest that the deposit price charges for and the realized share price leaves
-    ///      out. The borrower pays a share of it that rises with the age of the demand:
+    ///      The cover. A deposit of `x` assets into a vault bears, on entry,
+    ///        entryCost(x) = fee(x) + (x - fee(x)) * A / (C + A)
+    ///      where `fee(x)` is the vault's entry fee, `C` the tranche's capital and `A` its
+    ///      accrued, unrealized interest (`trancheAccruedInterest`): the entry fee, and the
+    ///      deposit's share of the interest that accrued before it arrived. In a pool without
+    ///      a reward distributor the deposit pays that share in its price, and `entryCost(x)`
+    ///      is `x - vault.convertToAssets(vault.previewDeposit(x))`. In a pool with one the
+    ///      price leaves it out and the distributor holds the depositor's rewards back by the
+    ///      same share (invariant RWD-12). The cost is the same in both kinds of pool, and so
+    ///      is the cover. The borrower pays a share of it that rises with the age of the
+    ///      demand:
     ///        coverBps = maxCoverBps * min(now - postedAt, coverRamp) / coverRamp
     ///        cover    = entryCost(coveredAssets) * coverBps / 10_000, rounded down
     ///      (`coverBps` is `maxCoverBps` when `coverRamp` is 0). `coveredAssets` is the part of

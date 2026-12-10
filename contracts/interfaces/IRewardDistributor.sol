@@ -13,6 +13,22 @@ import {IRewardHook} from "./IRewardHook.sol";
 ///      rewards over time, how holders claim them and what its owner can configure are not part
 ///      of the V3.0 spec; DEV-3254 defines them with the implementation.
 ///
+///      One rule on what a distributor pays is part of the V3.0 spec (invariant RWD-12),
+///      because the pool's deposit price relies on it. With a distributor, the deposit price
+///      leaves accrued interest out, so a deposit made the day before an invoice is paid would
+///      otherwise collect interest that accrued over the invoice's whole life. The
+///      distributor must hold a new holder's rewards back by its share of the interest that
+///      had accrued on its tranche when its shares were minted
+///      (`IPoolCore.trancheAccruedInterest`, read in the hook call that precedes the mint), in
+///      proportion to the shares. Each holder is then paid, in rewards, what the same deposit
+///      would have gained in a pool without a distributor, where the deposit price charges
+///      for that interest. DEV-3254 designs how, and must cover two cases:
+///      - accrued interest that is never realized, as on an impaired invoice, is not held
+///        against the holder;
+///      - a holder arriving by a tranche switch is credited the accrued interest it leaves
+///        behind in the tranche it came from. The distributor may need more from PoolCore
+///        for this than the boundary gives it today.
+///
 ///      At most one distributor per pool, fixed at creation, serving both TrancheVaults as their
 ///      `rewardHook`. The Senior / Junior split is computed by PoolCore with WaterfallMath and
 ///      passed in; the distributor does not compute it.
