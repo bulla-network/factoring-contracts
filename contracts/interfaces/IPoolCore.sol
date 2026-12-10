@@ -106,7 +106,8 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     /// @param coverRamp Seconds over which the cover rises from 0 to `maxCoverBps`. 0: the cover
     ///        is `maxCoverBps` from the start.
     /// @param expiry Timestamp from which the demand is no longer filled.
-    /// @param fillGas Gas PoolCore gives the module's `fillDemand`.
+    /// @param fillGas Gas PoolCore gives the module's `fillDemand`: the module's rough cost of
+    ///        one funding, which is what the pool's `demandGasBudget` is counted in.
     /// @param fillFee The pool's `demandFillFee` when the demand was posted, in assets: what
     ///        the borrower pays whoever's call fills the demand.
     struct Demand {
@@ -388,6 +389,7 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     event InsurerChanged(address indexed oldInsurer, address indexed newInsurer);
     event DemandFillFeeChanged(uint256 oldFee, uint256 newFee);
     event MaxDemandLifetimeChanged(uint64 oldLifetime, uint64 newLifetime);
+    event DemandGasBudgetChanged(uint256 oldBudget, uint256 newBudget);
 
     // ------------------------------------------------------------------
     // Discovery and configuration views
@@ -573,6 +575,12 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///         `expiry` later than this from now. It bounds how long one demand can hold back
     ///         the draws behind it. Owner-editable (`setMaxDemandLifetime`).
     function maxDemandLifetime() external view returns (uint64);
+
+    /// @notice Gas one deposit or one switch may spend on fundings: it fills demands, oldest
+    ///         first, for as long as the sum of their `fillGas` stays within this budget.
+    ///         Owner-editable (`setDemandGasBudget`). 0: deposits and switches fill nothing,
+    ///         and only `processDemands` does.
+    function demandGasBudget() external view returns (uint256);
 
     /// @notice What the oldest open demand is missing to be filled, in assets.
     /// @dev Both figures are capital the pool must gain, after any entry fee. They are zero
@@ -827,8 +835,13 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///      loss, of the size a Junior deposit filling the same demand would have earned. The
     ///      cover shares are Junior shares, minted to the switch's receiver.
     ///
-    ///      One deposit or switch fills at most `DemandLimits.MAX_FILLS_PER_CALL` demands; the
-    ///      others wait for the next one or for `processDemands`.
+    ///      How many. Each demand states the rough gas cost of its funding (`fillGas`), and
+    ///      the pool owner sets a budget (`demandGasBudget`). One deposit or switch fills
+    ///      demands for as long as the sum of their `fillGas` stays within the budget, and
+    ///      stops at the first that would exceed it; that one waits for the next deposit or
+    ///      for `processDemands`, which is bounded by its own argument and not by the budget.
+    ///      A deposit can therefore fund several invoices, and what it can cost in gas is
+    ///      known in advance.
     /// @param amount The most the module will draw when the demand is filled. Non-zero.
     /// @param maxCoverBps The most the borrower pays of a filler's entry cost, in bps.
     /// @param coverRamp Seconds over which the cover rises from 0 to `maxCoverBps`.
@@ -1153,6 +1166,11 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     /// @notice Sets the pool's insurer. Owner only, as V2.2. Zero means the pool has no insurance.
     function setInsurer(address newInsurer) external;
 
+    /// @notice Sets `demandGasBudget`. Owner only. Sized to the gas of the credit modules'
+    ///         fundings: a budget below a module's `fillGas` leaves that module's demands to
+    ///         `processDemands`.
+    function setDemandGasBudget(uint256 newBudget) external;
+
     /// @notice Sets `maxDemandLifetime`. Owner only. Takes effect for demands posted from now
     ///         on; an open demand keeps its `expiry`.
     function setMaxDemandLifetime(uint64 newLifetime) external;
@@ -1160,11 +1178,4 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     /// @notice Sets `demandFillFee`. Owner only. Takes effect for demands posted from now on;
     ///         an open demand keeps its fee.
     function setDemandFillFee(uint256 newFee) external;
-}
-
-/// @notice Limits of the funding demands (`IPoolCore.postDemand`).
-library DemandLimits {
-    /// @dev The most demands one deposit or one switch fills. It bounds the gas a demand can
-    ///      add to them; `processDemands` is bounded by its argument.
-    uint256 internal constant MAX_FILLS_PER_CALL = 5;
 }
