@@ -3,7 +3,7 @@ pragma solidity ^0.8.20;
 
 import 'forge-std/Test.sol';
 import { BullaFactoringFactoryV2_1 } from 'contracts/BullaFactoringFactoryV2_1.sol';
-import { BullaFactoringV2_2 } from 'contracts/BullaFactoring.sol';
+import { BullaFactoringV2_2 } from 'test/reference/v2_2/BullaFactoring.sol';
 import { Permissions } from 'contracts/Permissions.sol';
 import { PermissionsFactory } from 'contracts/PermissionsFactory.sol';
 import { FactoringPermissions } from 'contracts/FactoringPermissions.sol';

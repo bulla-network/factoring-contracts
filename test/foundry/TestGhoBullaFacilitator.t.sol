@@ -7,7 +7,6 @@ import "@openzeppelin/contracts/interfaces/IERC4626.sol";
 import { GhoBullaFacilitator } from 'contracts/GhoBullaFacilitator.sol';
 import { MockGhoToken } from 'contracts/mocks/MockGhoToken.sol';
 import { IGhoToken } from 'contracts/interfaces/IGhoToken.sol';
-import "contracts/interfaces/IBullaFactoring.sol";
 import { CreateClaimParams, ClaimBinding } from "bulla-contracts-v2/src/types/Types.sol";
 import { CommonSetup } from './CommonSetup.t.sol';
 import {PoolTypes} from "./helpers/PoolTypes.sol";

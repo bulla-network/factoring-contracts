@@ -3,7 +3,7 @@ pragma solidity ^0.8.20;
 
 import 'forge-std/Test.sol';
 import { CommonSetup } from './CommonSetup.t.sol';
-import "contracts/interfaces/IRedemptionQueue.sol";
+import "test/reference/v2_2/interfaces/IRedemptionQueue.sol";
 
 /// @title Test case to confirm oversized redemption requests are capped to user's balance
 contract TestRedemptionQueueOversizedRequest is CommonSetup {
