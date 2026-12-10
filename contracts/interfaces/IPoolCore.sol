@@ -1054,7 +1054,10 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     /// @notice Fills the funding demands that can be filled now and removes those that cannot
     ///         be filled any more, oldest first, visiting at most `maxDemands` demands.
     /// @dev For liquidity that did not come with a deposit, such as a repayment: a repayment
-    ///      does not fill demands itself, so that a debtor's payment never runs a funding.
+    ///      does not fill demands itself, so that a debtor's payment never runs a funding. A
+    ///      batch that pays invoices a V3 pool is the creditor of adds this call after the
+    ///      payments, in the same transaction: the liquidity they brought then goes to the
+    ///      waiting demands at once.
     ///      Fills as `postDemand` describes, with no cover; the fill fees go to the caller,
     ///      which is what pays a keeper to make this call. Stops at the first demand that is
     ///      open and cannot be filled. Returns (0, 0) when there is nothing to do.
