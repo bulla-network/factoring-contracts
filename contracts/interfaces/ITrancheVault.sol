@@ -26,11 +26,13 @@ import {Tranche} from "./V3Types.sol";
 ///                            deposit's own shares: `a` after the entry fee, at the deposit
 ///                            price, rounded down. No reward distributor: the deposit price
 ///                            is against realized capital plus the tranche's accrued profits
-///                            plus its unrecovered loss. With one: against realized capital
-///                            plus its unrecovered loss, and the depositor's share of accrued
+///                            plus its expected recovery. With one: against realized capital
+///                            plus its expected recovery, and the depositor's share of accrued
 ///                            interest is held back from its rewards (invariant RWD-12). A
-///                            tranche is entered as if every loss came back and left as if
-///                            none did (`IPoolCore.unrecoveredLoss`, "Two prices"). Then the
+///                            tranche is left as if no loss came back, and entered at the
+///                            part of its losses the pool still counts as coming back
+///                            (`IPoolCore.expectedRecovery`; `IPoolCore.unrecoveredLoss`,
+///                            "Two prices"). Then the
 ///                            cover shares the deposit would
 ///                            earn for the funding demands it would fill
 ///                            (`IPoolCore.previewCoverShares`): none when no demand is open.
@@ -374,7 +376,8 @@ interface ITrancheVault is IERC4626, IERC20Permit, IERC5267, IERC165, IV3Errors 
     ///      price, the realized value of the Senior shares burned plus its part of Senior's
     ///      accrued interest: in this direction it loses nothing while neither tranche has an
     ///      unrecovered loss. It leaves its part of Senior's unrecovered loss to the Senior
-    ///      holders who stay and pays for its part of Junior's.
+    ///      holders who stay and pays for its part of Junior's expected recovery
+    ///      (`IPoolCore.expectedRecovery`).
     ///
     ///      Checks. The switch must pass the Junior vault's deposit permissions for the capital
     ///      moved, `checkDeposit(caller, receiver, capitalMoved)` (`ComplianceRejected`). Reverts

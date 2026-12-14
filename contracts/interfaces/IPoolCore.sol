@@ -62,11 +62,23 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     /// @param maxRiskTransferBps Upper bound of `riskTransferBps`, the plan's `k`. 0 for a
     ///        single-tranche pool. It caps what the owner can ever move from Senior's interest to
     ///        Junior.
+    /// @param recoveryStartBps Part of a credit loss, in bps, that the deposit price counts as
+    ///        coming back when the loss is booked (`expectedRecovery`). At most 10_000. 0
+    ///        switches the figure off: the deposit price then counts no loss as coming back,
+    ///        as in V2.2.
+    /// @param recoveryHalfLife Time, in seconds, over which the amount still counted halves
+    ///        (`expectedRecovery`). Above 0 when `recoveryStartBps` is above 0.
+    /// @dev Initialization reverts `ParameterOutOfBounds` when `recoveryStartBps` is above
+    ///      10_000, or is above 0 with `recoveryHalfLife` 0. The last two values are settings,
+    ///      not bounds: like the bounds, nobody can change them after initialization, the
+    ///      owner and the DAO included.
     struct ImmutableBounds {
         uint64 maxNoticePeriod;
         uint16 maxFeeBps;
         uint16 minJuniorRatioFloor;
         uint16 maxRiskTransferBps;
+        uint16 recoveryStartBps;
+        uint64 recoveryHalfLife;
     }
 
     /// @notice Lifecycle of a credit module on this PoolCore (plan section 10).
@@ -183,7 +195,7 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     error IdleVaultAssetMismatch(address idleVault, address expected, address actual);
 
     /// @notice The tranche has shares outstanding and no value at the deposit price (no capital,
-    ///         no accrued interest and no unrecovered loss), so a deposit or a switch into it
+    ///         no accrued interest and no expected recovery), so a deposit or a switch into it
     ///         cannot be priced (`unrecoveredLoss`, "Two prices").
     error TrancheHasNoValue(Tranche tranche);
 
@@ -425,7 +437,8 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     /// @notice The vault of `tranche`, or zero if the pool has no such tranche. Immutable.
     function trancheVault(Tranche tranche) external view returns (address);
 
-    /// @notice The immutable safety bounds.
+    /// @notice The values fixed at initialization: the safety bounds and the two recovery
+    ///         settings (`expectedRecovery`).
     function immutableBounds() external view returns (ImmutableBounds memory);
 
     /// @notice Pool owner. Every V3 module of the pool authorizes "owner" calls against this address.
@@ -484,11 +497,12 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     /// @notice The tranche's share of interest accrued but not yet realized across all credit
     ///         modules that are not RETIRED, in assets. Always 0 in a pool with a reward
     ///         distributor. `previewDeposit` and `previewMint` price against `trancheCapital +
-    ///         trancheAccruedProfits + unrecoveredLoss` (`unrecoveredLoss`, "Two prices").
+    ///         trancheAccruedProfits + expectedRecovery` (`unrecoveredLoss`, "Two prices").
     /// @dev The share is by the waterfall split alone. The rule that sends Junior's part to
     ///      Senior while Senior has an unrecovered loss (`returnCapital`, "Senior's loss before
-    ///      Junior's interest") is not applied here: Senior's deposit price already counts its
-    ///      whole unrecovered loss. The same holds for `trancheAccruedInterest`.
+    ///      Junior's interest") is not applied here: what it pays back comes off Senior's
+    ///      `expectedRecovery` first, so it moves Senior's deposit price only by what it pays
+    ///      back beyond that figure. The same holds for `trancheAccruedInterest`.
     function trancheAccruedProfits(Tranche tranche) external view returns (uint256);
 
     /// @notice The tranche's share of interest accrued but not yet realized across all credit
@@ -509,15 +523,19 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///      Two prices. A tranche is left at the realized share price and entered at the
     ///      deposit price:
     ///        realized share price = trancheCapital / totalSupply
-    ///        deposit price        = (trancheCapital + trancheAccruedProfits + unrecoveredLoss)
+    ///        deposit price        = (trancheCapital + trancheAccruedProfits + expectedRecovery)
     ///                               / totalSupply
-    ///      The first counts no loss as coming back, the second counts every loss as coming
-    ///      back. Neither an exit nor an entry can therefore take from the holders who stay: an
-    ///      investor who leaves leaves its part of later recoveries to them, and one who enters
-    ///      pays for its part of them in full. What a share is worth lies between the two
-    ///      prices, and the pool does not say where: shares change hands between permitted
-    ///      holders at the price they agree, and a borrower can pay part of the difference to
-    ///      bring a deposit in (`postDemand`, "The cover").
+    ///      The first counts no loss as coming back. The second counts the part of the
+    ///      unrecovered loss the pool still expects back (`expectedRecovery`): a share of each
+    ///      credit loss that is fixed when the pool is created and fades with the age of the
+    ///      loss. An exit therefore takes nothing from the holders who stay: an investor who
+    ///      leaves leaves its part of later recoveries to them. One who enters pays for its
+    ///      part of them at what the pool counts them to be worth: the holders who stay gain
+    ///      when less comes back than was counted, and share the difference with the entrant
+    ///      when more does. The deposit price is the pool's fixed estimate, not a measurement:
+    ///      shares change hands between permitted holders at the price they agree, and a
+    ///      borrower can pay part of the difference between the two prices to bring a deposit
+    ///      in (`postDemand`, "The cover").
     ///
     ///      The pool never needs to know who held a share when a loss was booked. A loss, the
     ///      right to its recovery and what Junior's interest owes Senior belong to the tranche:
@@ -526,6 +544,52 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///      unit of value. A deposit or a switch into a tranche that has shares and whose
     ///      deposit price is zero reverts `TrancheHasNoValue`.
     function unrecoveredLoss(Tranche tranche) external view returns (uint256);
+
+    /// @notice The part of `unrecoveredLoss(tranche)` that the deposit price counts as coming
+    ///         back, in assets. Never above `unrecoveredLoss(tranche)`. Always 0 when
+    ///         `recoveryStartBps` is 0.
+    /// @dev It stands for the chance that an impaired receivable is still paid, which falls
+    ///      with the time since the loss. Two values fixed at initialization set it
+    ///      (`immutableBounds`): `recoveryStartBps`, the chance when a loss is booked, and
+    ///      `recoveryHalfLife`, the time over which it halves. PoolCore knows neither the
+    ///      receivable behind a loss nor its age, so both apply to every credit loss of the
+    ///      pool alike.
+    ///
+    ///      - A loss booked. When a credit loss raises `unrecoveredLoss(tranche)` by `x`
+    ///        (`returnCapital`), the figure rises by `x * recoveryStartBps / 10_000`, rounded
+    ///        down. A loss of the idle vault adds nothing: no debtor owes it.
+    ///      - Money back. Whenever `unrecoveredLoss(tranche)` falls by `x` (a restoration by
+    ///        `recoverLoss`; for Senior also what Junior's interest and idle yield pay back),
+    ///        the figure falls by `x`, down to zero: what comes back is taken off what was
+    ///        expected first. Where the money is added to tranche capital, a restoration
+    ///        within the figure therefore raises the realized share price and leaves the
+    ///        deposit price where it was; only the part beyond the figure raises the deposit
+    ///        price.
+    ///      - The fade. Let `H = recoveryHalfLife`, and for a time `t` let `n(t)` be the whole
+    ///        periods of `H` seconds elapsed since `creationTimestamp()` and `r(t)` the
+    ///        seconds elapsed since the last of them (`0 <= r(t) < H`). A figure `p` at time
+    ///        `a` is, at a later time `b` with no loss booked and nothing restored between,
+    ///          p * (2 * H - r(b)) / ((2 * H - r(a)) * 2^(n(b) - n(a)))
+    ///        rounded down. It never rises with time, halves over any `H` seconds, and falls
+    ///        in a straight line between two of the pool's period marks. PoolCore fixes the
+    ///        figure, rounded down, each time a loss is booked or an amount restored, and the
+    ///        fade runs on from there: the figure at any time follows from the losses booked,
+    ///        the amounts restored and their times alone, whoever called and however often.
+    ///        Every loss fades on the pool's one clock, so the pool keeps one figure per
+    ///        tranche and no record per loss, per share or per holder.
+    ///
+    ///      With `recoveryStartBps` 0 a tranche that a loss has emptied and that still has
+    ///      shares cannot take a deposit (`TrancheHasNoValue`). With a value above 0 it can,
+    ///      at a price that falls as the figure fades, until the figure rounds down to zero.
+    ///
+    ///      Reference values. The Commercial Collection Agencies of America publish the
+    ///      chance that a commercial debt is collected in full by its age past the due date:
+    ///      95.1% at the due date, 88.7% at 30 days, 80.4% at 60 days, 68.9% at 90 days,
+    ///      51.3% at 6 months, 21.4% at 1 year, 8.9% at 2 years. A `recoveryHalfLife` of 180
+    ///      days follows that table to within a few points, with `recoveryStartBps` the
+    ///      table's value at the age at which the pool's credit modules book a loss: 8_000
+    ///      where a receivable is impaired 60 days after its due date.
+    function expectedRecovery(Tranche tranche) external view returns (uint256);
 
     /// @notice Assets all credit modules have drawn from PoolCore and not yet returned or written
     ///         off. The Junior minimum and the loss limit are measured against this figure.
@@ -748,8 +812,10 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///      down to zero, then from Senior capital, and recorded in `unrecoveredLoss`. A full
     ///      repayment is `drawnClosed == principalReturned`. A loss closes nothing: a tranche it
     ///      leaves with shares outstanding and zero capital keeps its shares, which hold its
-    ///      right to later recoveries, and can still be entered at the deposit price
-    ///      (`unrecoveredLoss`, "Two prices").
+    ///      right to later recoveries, and can still be entered at the deposit price for as
+    ///      long as part of its loss is counted as coming back (`expectedRecovery`). A credit
+    ///      loss raises `expectedRecovery` of the tranche that bears it by `recoveryStartBps`
+    ///      of the loss.
     ///
     ///      PoolCore takes no part in insurance; it only names the insurer (`insurer()`). A credit
     ///      module that offers insurance counts the insurer's payout in `principalReturned`; who may
@@ -779,6 +845,8 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///        `INTEREST`), and paid to the distributor for Senior's holders in a pool with one,
     ///        inside `seniorAmount` of `notifyReward`. There Senior's holders are paid back in
     ///        rewards: the loss falls and Senior capital does not rise.
+    ///      - What is paid back comes off Senior's `expectedRecovery` by the same amount, down
+    ///        to zero, as a recovery does.
     ///      - Interest paid in a token other than `asset()`: Junior's whole part goes to
     ///        Senior's holders while Senior's loss is above zero, and the loss does not fall.
     ///        PoolCore reads no price, so it cannot count that token against a loss in assets;
@@ -809,11 +877,13 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///      `unrecoveredLoss` first, then Junior: they are added to tranche capital, so to the
     ///      realized share price of whoever holds the shares then. Both figures include losses
     ///      of the idle vault, so a recovery larger than the credit losses restores those before
-    ///      any of it counts as interest. Proceeds beyond both recorded losses are realized
-    ///      interest paid in `asset()`: they are split by the waterfall and routed as `returnCapital`
-    ///      routes interest. In a pool with a reward distributor whose `interestToken()` is `asset()`
-    ///      they are transferred to it with `notifyReward`; in every other pool they are added to
-    ///      tranche capital.
+    ///      any of it counts as interest. Each restoration lowers the tranche's
+    ///      `expectedRecovery` by the same amount, down to zero, so a recovery the deposit
+    ///      price had counted on does not move that price. Proceeds beyond both recorded
+    ///      losses are realized interest paid in `asset()`: they are split by the waterfall
+    ///      and routed as `returnCapital` routes interest. In a pool with a reward distributor
+    ///      whose `interestToken()` is `asset()` they are transferred to it with `notifyReward`;
+    ///      in every other pool they are added to tranche capital.
     ///
     ///      Ends by settling matured redemption requests, as `processRedemptions` does.
     /// @param recoveredAssets Recovery proceeds, in assets.
@@ -918,21 +988,21 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///      complete before the fill starts: its capital is booked and its shares are minted.
     ///
     ///      The cover. A deposit of `x` assets into a vault bears, on entry,
-    ///        entryCost(x) = fee(x) + (x - fee(x)) * (A + L) / (C + A + L)
+    ///        entryCost(x) = fee(x) + (x - fee(x)) * (A + E) / (C + A + E)
     ///      where `fee(x)` is the vault's entry fee, `C` the tranche's capital, `A` its
-    ///      accrued, unrealized interest (`trancheAccruedInterest`) and `L` its
-    ///      `unrecoveredLoss`: the entry fee, and the deposit's share of the interest that
-    ///      accrued and of the losses that were booked before it arrived. It is the distance
+    ///      accrued, unrealized interest (`trancheAccruedInterest`) and `E` its
+    ///      `expectedRecovery`: the entry fee, and the deposit's share of the interest that
+    ///      accrued and of the recoveries the deposit price counts on. It is the distance
     ///      between the deposit price and the realized share price (`unrecoveredLoss`, "Two
     ///      prices"). In a pool without a reward distributor the deposit pays both shares in
     ///      its price, and `entryCost(x)` is `x` less the realized value of the shares the
     ///      deposit itself mints (`vault.convertToAssets` of them, cover shares left out). In
     ///      a pool with one the price leaves the accrued interest out and the distributor
     ///      holds the depositor's rewards back by the same share (invariant RWD-12). The cost
-    ///      is the same in both kinds of pool, and so is the cover. In a tranche with a large
-    ///      unrecovered loss the cost is most of the deposit, and `maxCoverBps` bounds the
-    ///      borrower's share of it. The borrower pays a share of the cost that rises with the
-    ///      age of the demand:
+    ///      is the same in both kinds of pool, and so is the cover. In a tranche whose
+    ///      expected recovery is large against its capital the cost is most of the deposit,
+    ///      and `maxCoverBps` bounds the borrower's share of it. The borrower pays a share of
+    ///      the cost that rises with the age of the demand:
     ///        coverBps = maxCoverBps * min(now - postedAt, coverRamp) / coverRamp
     ///        cover    = entryCost(coveredAssets) * coverBps / 10_000, rounded down
     ///      (`coverBps` is `maxCoverBps` when `coverRamp` is 0). `coveredAssets` is the part of
@@ -1053,7 +1123,7 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///         the destination's deposit price as it stood before the move:
     ///           sharesMinted = (capitalMoved + accruedMoved) * destinationSupply
     ///                          / (destinationCapital + destinationAccruedProfits
-    ///                             + destinationUnrecoveredLoss)
+    ///                             + destinationExpectedRecovery)
     ///         rounded down; one share per unit of value when the destination has no shares.
     ///         PoolCore calls the destination vault's `mintForSwitch`, which checks its deposit
     ///         permissions and mints.
@@ -1074,7 +1144,7 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///        Senior shares worth 104. The other 5 stay with the remaining Junior holders.
     ///      - Unrecovered losses, in both directions: the switcher leaves its part of the
     ///        source tranche's unrecovered loss to the holders who stay, as an exit does, and
-    ///        pays for its part of the destination's, as a deposit does.
+    ///        pays for its part of the destination's expected recovery, as a deposit does.
     ///
     ///      Capital moving up to Junior adds first-loss cover and takes nothing from a borrower,
     ///      so this direction needs no notice. Capital leaving Junior removes cover: the other
@@ -1227,7 +1297,8 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///
     ///      A negative yield is a loss of the idle vault. It goes through the loss waterfall: it is
     ///      taken from Junior capital down to zero, then from Senior, and recorded in
-    ///      `unrecoveredLoss` of the tranche that bears it, like a credit loss.
+    ///      `unrecoveredLoss` of the tranche that bears it, like a credit loss. Unlike one, it
+    ///      adds nothing to `expectedRecovery`.
     /// @return grossYield Change in the idle position's value since the last harvest.
     function harvestIdleYield() external returns (int256 grossYield);
 
