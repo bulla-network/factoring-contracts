@@ -32,8 +32,19 @@ contract PreDeployChecks is DeployConfig {
         address complianceDepositPermissions;
     }
 
-    string internal constant ADAPTER_INTERFACE_ARTIFACT =
-        "/artifacts/foundry/IInvoiceProviderAdapter.sol/IInvoiceProviderAdapterV2.json";
+    /// @notice The pool version these checks are for, as pools.json names it: the one DeployBullaFactoring deploys.
+    string public constant POOL_VERSION = "V2_2";
+
+    /// @dev The adapter interface a V2.2 pool calls, by source file (POOLDEPLOY-02). On release/v2.2 that is the one in
+    ///      contracts/. A branch whose contracts/ builds a later version (main) keeps V2.2 as a frozen copy under
+    ///      test/reference/v2_2, and the checks read that copy, so a V2.2 pool's adapter is never compared with
+    ///      another version's interface.
+    string internal constant ADAPTER_INTERFACE_NAME = "IInvoiceProviderAdapterV2";
+    string internal constant ADAPTER_INTERFACE_IN_CONTRACTS = "contracts/interfaces/IInvoiceProviderAdapter.sol";
+    string internal constant ADAPTER_INTERFACE_IN_V2_2_REFERENCE =
+        "test/reference/v2_2/interfaces/IInvoiceProviderAdapter.sol";
+
+    string internal constant ARTIFACTS = "artifacts/foundry/";
 
     /// @dev Arbitrary account used to probe isAllowed (scripts may not use address(this))
     address internal constant PROBE_ACCOUNT = address(0xdead);
@@ -114,10 +125,31 @@ contract PreDeployChecks is DeployConfig {
     // Reusable check primitives (public so tests can call them directly)
     // ------------------------------------------------------------------
 
-    /// @notice Function signatures of IInvoiceProviderAdapterV2 as compiled in this build.
+    /// @notice Source file of the adapter interface a POOL_VERSION pool calls, in this checkout: the frozen V2.2 copy
+    ///         where the branch has one, contracts/ otherwise.
+    function adapterInterfaceSource() public view returns (string memory) {
+        return vm.exists(ADAPTER_INTERFACE_IN_V2_2_REFERENCE) ? ADAPTER_INTERFACE_IN_V2_2_REFERENCE : ADAPTER_INTERFACE_IN_CONTRACTS;
+    }
+
+    /// @notice Function signatures of the POOL_VERSION IInvoiceProviderAdapterV2 as compiled in this build.
     function adapterInterfaceSignatures() public view returns (string[] memory) {
-        string memory json = vm.readFile(string.concat(vm.projectRoot(), ADAPTER_INTERFACE_ARTIFACT));
+        string memory json = vm.readFile(artifactPath(adapterInterfaceSource(), ADAPTER_INTERFACE_NAME));
         return vm.parseJsonKeys(json, ".methodIdentifiers");
+    }
+
+    /// @notice The artifact forge wrote for contract `name` of source file `source` (a path from the project root).
+    /// @dev Forge writes <File>.sol/<name>.json, and when two source files would get the same path it prefixes the
+    ///      deeper one with its parent directories until they differ. Which file keeps the short path depends on what
+    ///      else is in the build, so the artifact is identified by the compilation target it records, not by its path.
+    function artifactPath(string memory source, string memory name) public view returns (string memory) {
+        bytes memory src = bytes(source);
+        // File.sol, then dir/File.sol, then parent/dir/File.sol, ... up to the whole source path
+        for (uint256 i = src.length; i > 0; i--) {
+            if (i != 1 && src[i - 2] != "/") continue;
+            string memory candidate = string.concat(ARTIFACTS, _from(src, i - 1), "/", name, ".json");
+            if (vm.exists(candidate) && _isCompiledFrom(candidate, source)) return candidate;
+        }
+        revert(string.concat("PreDeployChecks: no artifact of ", source, ":", name, " (run forge build)"));
     }
 
     /// @notice Signatures from the compiled interface that `adapter` does not implement.
@@ -188,7 +220,18 @@ contract PreDeployChecks is DeployConfig {
 
         string[] memory missing = adapterMissingSignatures(adapter);
         if (missing.length == 0) {
-            _pass("POOLDEPLOY-02", string.concat("adapter implements all ", vm.toString(adapterInterfaceSignatures().length), " IInvoiceProviderAdapterV2 functions"));
+            _pass(
+                "POOLDEPLOY-02",
+                string.concat(
+                    "adapter implements all ",
+                    vm.toString(adapterInterfaceSignatures().length),
+                    " IInvoiceProviderAdapterV2 functions of ",
+                    POOL_VERSION,
+                    " (",
+                    adapterInterfaceSource(),
+                    ")"
+                )
+            );
         } else {
             string memory list;
             for (uint256 i = 0; i < missing.length; i++) {
@@ -317,6 +360,19 @@ contract PreDeployChecks is DeployConfig {
         e.sanctionsList = vm.envOr("SANCTIONS_LIST_ADDRESS", address(0));
         e.kycGate = vm.envOr("BULLA_KYC_GATE_ADDRESS", address(0));
         e.complianceDepositPermissions = vm.envOr("COMPLIANCE_DEPOSIT_PERMISSIONS_ADDRESS", address(0));
+    }
+
+    /// @dev True if the artifact at `artifact` was compiled from `source`.
+    function _isCompiledFrom(string memory artifact, string memory source) internal view returns (bool) {
+        string[] memory targets = vm.parseJsonKeys(vm.readFile(artifact), ".metadata.settings.compilationTarget");
+        return targets.length == 1 && keccak256(bytes(targets[0])) == keccak256(bytes(source));
+    }
+
+    /// @dev `s` from byte `start` to its end.
+    function _from(bytes memory s, uint256 start) internal pure returns (string memory) {
+        bytes memory out = new bytes(s.length - start);
+        for (uint256 i = 0; i < out.length; i++) out[i] = s[start + i];
+        return string(out);
     }
 
     /// @dev A call to a selector the contract doesn't dispatch (and no fallback) reverts with empty data.

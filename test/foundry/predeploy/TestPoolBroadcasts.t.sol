@@ -6,6 +6,8 @@ import "forge-std/Test.sol";
 /// @title Every configured pool has its deploy broadcast (POOLDEPLOY-15)
 /// @notice Spec: bulla-specs deploy-pool.md, R6 and POOLDEPLOY-15. Reads the pool config, bulla_registry_export/pools.json
 ///         (DEV-2937), and the committed broadcasts under broadcast/DeployBullaFactoring.s.sol/<chainId>/, so it needs no RPC.
+/// @dev Compiles nothing from contracts/. The rule a pool is held to comes from its `version` in pools.json, so the
+///      test gives the same answer on every branch, whatever version that branch's contracts/ builds.
 contract TestPoolBroadcasts is Test {
     string internal constant POOLS = "bulla_registry_export/pools.json";
     string internal constant BROADCASTS = "broadcast/DeployBullaFactoring.s.sol/";
@@ -32,14 +34,31 @@ contract TestPoolBroadcasts is Test {
         return _predatesBroadcasts(pool) || (pool.chainId == LOST_BROADCAST_CHAIN_ID && pool.addr == LOST_BROADCAST_POOL);
     }
 
+    /// The contract a pool of `version` is created as in its DeployBullaFactoring broadcast: BullaFactoringV2_2 for
+    /// V2_2 (poolContractName in scripts/network-config.ts). Empty for a version with no rule here: a version deployed
+    /// by another script needs its own rule before its pools can be configured.
+    function poolContractName(string memory version) public pure returns (string memory) {
+        if (_eq(version, "V2_1") || _eq(version, "V2_2")) return string.concat("BullaFactoring", version);
+        return "";
+    }
+
+    /// Why `pool` fails POOLDEPLOY-15, or empty if it passes. A pool is checked against the rule of its own version.
+    function broadcastProblem(ConfiguredPool memory pool) public view returns (string memory) {
+        if (_isExempt(pool)) return "";
+        string memory contractName = poolContractName(pool.version);
+        if (bytes(contractName).length == 0) return string.concat("no broadcast rule for version ", pool.version);
+        if (_broadcastCreates(pool.chainId, pool.addr, contractName, true)) return "";
+        return string.concat("no deploy broadcast creates it as ", contractName);
+    }
+
     function test_POOLDEPLOY15_everyConfiguredPoolHasItsBroadcast() public view {
         ConfiguredPool[] memory pools = configuredPools(vm.readFile(POOLS));
         assertGt(pools.length, 0, "POOLDEPLOY-15: no pools parsed from pools.json");
 
         string memory missing;
         for (uint256 i; i < pools.length; i++) {
-            if (_isExempt(pools[i])) continue;
-            if (!broadcastCreatesPool(pools[i].chainId, pools[i].addr)) {
+            string memory problem = broadcastProblem(pools[i]);
+            if (bytes(problem).length > 0) {
                 missing = string.concat(
                     missing,
                     "\n  ",
@@ -49,7 +68,9 @@ contract TestPoolBroadcasts is Test {
                     ") ",
                     pools[i].displayName,
                     " ",
-                    vm.toString(pools[i].addr)
+                    vm.toString(pools[i].addr),
+                    ": ",
+                    problem
                 );
             }
         }
@@ -89,12 +110,64 @@ contract TestPoolBroadcasts is Test {
         assertFalse(broadcastCreatesPool(42161, 0x7B3776dcCDb3965Ab9d414F5c9Db5a07177Ea449), "POOLDEPLOY-15: counted an adapter as a pool");
     }
 
+    function test_POOLDEPLOY15_poolIsCheckedAgainstItsOwnVersion() public view {
+        // Arbitrum TCS Wyoming is V2_2 and Arbitrum TCS is V2_1; each was created as the contract of its version
+        address wyoming = 0xA7033191Eb07DC6205015075B204Ba0544bc460d;
+        address tcs = 0xc099773267308D8e9E805f47EABf9ab13bBc9e37;
+        assertEq(broadcastProblem(ConfiguredPool(42161, "arbitrum", "wyoming", wyoming, "V2_2")), "", "POOLDEPLOY-15: V2_2 pool");
+        assertEq(broadcastProblem(ConfiguredPool(42161, "arbitrum", "tcs", tcs, "V2_1")), "", "POOLDEPLOY-15: V2_1 pool");
+
+        // The same pools under the other version's label are not what that version's broadcast creates
+        assertEq(
+            broadcastProblem(ConfiguredPool(42161, "arbitrum", "wyoming", wyoming, "V2_1")),
+            "no deploy broadcast creates it as BullaFactoringV2_1",
+            "POOLDEPLOY-15: V2_2 pool labelled V2_1"
+        );
+        assertEq(
+            broadcastProblem(ConfiguredPool(42161, "arbitrum", "tcs", tcs, "V2_2")),
+            "no deploy broadcast creates it as BullaFactoringV2_2",
+            "POOLDEPLOY-15: V2_1 pool labelled V2_2"
+        );
+    }
+
+    function test_POOLDEPLOY15_versionWithoutARuleIsReported() public view {
+        // A later version is deployed by its own script. Its pools must not pass, or fail, on the V2 rule.
+        address wyoming = 0xA7033191Eb07DC6205015075B204Ba0544bc460d;
+        assertEq(poolContractName("V3"), "", "POOLDEPLOY-15: V3 has no rule yet");
+        assertEq(
+            broadcastProblem(ConfiguredPool(42161, "arbitrum", "wyoming", wyoming, "V3")),
+            "no broadcast rule for version V3",
+            "POOLDEPLOY-15: a version with no rule is reported, not matched as BullaFactoring*"
+        );
+    }
+
+    function test_POOLDEPLOY15_everyConfiguredVersionHasARule() public view {
+        ConfiguredPool[] memory pools = configuredPools(vm.readFile(POOLS));
+        for (uint256 i; i < pools.length; i++) {
+            assertTrue(
+                _predatesBroadcasts(pools[i]) || bytes(poolContractName(pools[i].version)).length > 0,
+                string.concat("POOLDEPLOY-15: no broadcast rule for version ", pools[i].version, " (", pools[i].displayName, ")")
+            );
+        }
+    }
+
     // ------------------------------------------------------------------
     // Broadcasts
     // ------------------------------------------------------------------
 
-    /// True if a committed DeployBullaFactoring broadcast for `chainId` creates a BullaFactoring contract at `pool`.
+    /// True if a committed DeployBullaFactoring broadcast for `chainId` creates a BullaFactoring contract, of any
+    /// version, at `pool`.
     function broadcastCreatesPool(uint256 chainId, address pool) public view returns (bool) {
+        return _broadcastCreates(chainId, pool, "BullaFactoring", false);
+    }
+
+    /// True if a committed DeployBullaFactoring broadcast for `chainId` creates, at `pool`, a contract named
+    /// `contractName` (`exact`) or one whose name starts with it.
+    function _broadcastCreates(uint256 chainId, address pool, string memory contractName, bool exact)
+        internal
+        view
+        returns (bool)
+    {
         string memory dir = string.concat(BROADCASTS, vm.toString(chainId));
         if (!vm.exists(dir)) return false;
         Vm.DirEntry[] memory entries = vm.readDir(dir);
@@ -105,7 +178,8 @@ contract TestPoolBroadcasts is Test {
                 string memory key = string.concat("$.transactions[", vm.toString(t), "]");
                 if (!vm.keyExistsJson(json, key)) break;
                 if (!vm.keyExistsJson(json, string.concat(key, ".contractName"))) continue;
-                if (!_startsWith(_jsonString(json, string.concat(key, ".contractName")), "BullaFactoring")) continue;
+                string memory created = _jsonString(json, string.concat(key, ".contractName"));
+                if (exact ? !_eq(created, contractName) : !_startsWith(created, contractName)) continue;
                 if (!_eq(_jsonString(json, string.concat(key, ".transactionType")), "CREATE")) continue;
                 if (vm.parseJsonAddress(json, string.concat(key, ".contractAddress")) == pool) return true;
             }
