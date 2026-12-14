@@ -54,9 +54,12 @@ import {Tranche} from "./V3Types.sol";
 ///                            than was previewed for that reason (`IPoolCore.postDemand`).
 ///      `mint(s, r)`          Disabled, as in V2.2. Reverts
 ///                            `FunctionNotSupported(mint.selector)`; `maxMint` returns 0.
-///      `maxDeposit(r)`       0 when `depositPermissions.checkHolder(r)` refuses or the tranche
-///                            cannot be priced (`IPoolCore.TrancheHasNoValue`), otherwise
-///                            `type(uint256).max`.
+///      `maxDeposit(r)`       0 when `depositPermissions.checkHolder(r)` refuses, when the
+///                            tranche cannot be priced (`IPoolCore.TrancheHasNoValue`) or,
+///                            on a Senior vault, while the Senior tranche is not open
+///                            (`IPoolCore.seniorOpen`); otherwise `type(uint256).max`. A
+///                            deposit into a Senior vault that is not open reverts
+///                            `IPoolCore.TrancheNotOpen`.
 ///
 ///      ---- Redemptions: ERC-7540, asynchronous ------------------------------------------------
 ///      Redemptions follow ERC-7540 in full. `supportsInterface` returns true for ERC-165
@@ -384,9 +387,9 @@ interface ITrancheVault is IERC4626, IERC20Permit, IERC5267, IERC165, IV3Errors 
     ///      OpenZeppelin's `ERC20InsufficientBalance` when the caller holds
     ///      fewer shares, `SlippageExceeded` when fewer than `minJuniorSharesOut` would
     ///      be minted, `ZeroAmount` when the shares have no realized value,
-    ///      `IPoolCore.TrancheHasNoValue` when the Junior tranche cannot be priced,
-    ///      `IPoolCore.TrancheNotConfigured` in a single-tranche pool, and
-    ///      `FunctionNotSupported(switchToJunior.selector)` on a Junior vault.
+    ///      `IPoolCore.TrancheHasNoValue` when the Junior tranche cannot be priced, and
+    ///      `FunctionNotSupported(switchToJunior.selector)` on a Junior vault. Every pool has
+    ///      a Junior tranche, and a Senior vault that is not open has no shares to switch.
     ///
     ///      Burns the Senior shares and mints the Junior shares, each with its reward hook call.
     ///
@@ -432,7 +435,9 @@ interface ITrancheVault is IERC4626, IERC20Permit, IERC5267, IERC165, IV3Errors 
     ///      (`IPoolCore.SwitchRequestCancelled` carries the reason). A request does not
     ///      settle while Junior capital is zero: it stays queued, as a redemption request
     ///      does. Reverts
-    ///      `FunctionNotSupported(requestSwitchToSenior.selector)` on a Senior vault.
+    ///      `FunctionNotSupported(requestSwitchToSenior.selector)` on a Senior vault,
+    ///      `IPoolCore.TrancheNotConfigured` in a pool with no Senior vault and
+    ///      `IPoolCore.TrancheNotOpen` while the Senior tranche is not open.
     /// @param shares Junior shares to switch. Non-zero.
     /// @param controller Account that controls the request and receives the Senior shares.
     /// @param owner Account whose Junior shares the vault takes.
@@ -553,7 +558,7 @@ interface ITrancheVault is IERC4626, IERC20Permit, IERC5267, IERC165, IV3Errors 
     ///      switch brings enough Junior capital. A `switchToJunior` in the same transaction
     ///      mints exactly this or reverts.
     ///      Checks neither a balance nor the deposit permissions. Returns 0 on a Junior
-    ///      vault, in a single-tranche pool and when the Junior tranche cannot be priced.
+    ///      vault and when the Junior tranche cannot be priced.
     ///      Reverts only
     ///      `IPoolCore.InsufficientGasForFill`, as the switch would.
     function previewSwitchToJunior(uint256 shares) external view returns (uint256 juniorShares);

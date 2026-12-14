@@ -30,8 +30,9 @@ interface IPoolCore is IV3Errors, IPayeeSource {
 
     /// @notice Every module address wired to this pool (plan section 11.2).
     /// @param asset Underlying principal token.
-    /// @param seniorVault Senior TrancheVault. Never zero.
-    /// @param juniorVault Junior TrancheVault, or zero for a single-tranche pool.
+    /// @param seniorVault Senior TrancheVault, or zero for a pool that can never have a Senior
+    ///        tranche. A pool created with one may open it later (`seniorOpen`).
+    /// @param juniorVault Junior TrancheVault. Never zero: a single-tranche pool is Junior only.
     /// @param queue Redemption queue. Never zero.
     /// @param rewardDistributor Reward distributor, or zero when realized interest accumulates into
     ///        tranche capital.
@@ -59,8 +60,8 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     /// @param maxNoticePeriod Upper bound of the queue's `noticePeriod`, in seconds.
     /// @param maxFeeBps Upper bound of every bps fee of this pool (entry, exit, idle performance).
     /// @param minJuniorRatioFloor Lower bound of `minJuniorRatioBps`.
-    /// @param maxRiskTransferBps Upper bound of `riskTransferBps`, the plan's `k`. 0 for a
-    ///        single-tranche pool. It caps what the owner can ever move from Senior's interest to
+    /// @param maxRiskTransferBps Upper bound of `riskTransferBps`, the plan's `k`. It has no
+    ///        effect while the pool has no Senior capital. It caps what the owner can ever move from Senior's interest to
     ///        Junior.
     /// @param recoveryStartBps Part of a credit loss, in bps, that the deposit price counts as
     ///        coming back when the loss is booked (`expectedRecovery`). At most 10_000. 0
@@ -216,14 +217,20 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///         a fill never attempted and a demand never removed for lack of gas.
     error InsufficientGasForFill(uint256 demandId, uint256 fillGas, uint256 gasLeft);
 
-    /// @notice The pool has no vault for this tranche.
+    /// @notice The pool has no vault for this tranche. Only SENIOR can be missing.
     error TrancheNotConfigured(Tranche tranche);
+
+    /// @notice The pool has a vault for this tranche, but the tranche has not been opened
+    ///         (`seniorOpen`). Only SENIOR can be in that state.
+    error TrancheNotOpen(Tranche tranche);
 
     // ------------------------------------------------------------------
     // Events (indexed by the subgraph)
     // ------------------------------------------------------------------
 
-    /// @notice Emitted once, at clone initialization.
+    /// @notice Emitted once, at clone initialization. `seniorVault` is zero for a pool that can
+    ///         never have a Senior tranche; `seniorOpen` tells whether the Senior tranche is
+    ///         open from creation.
     event PoolCoreInitialized(
         address indexed asset,
         address indexed seniorVault,
@@ -231,7 +238,8 @@ interface IPoolCore is IV3Errors, IPayeeSource {
         address queue,
         address rewardDistributor,
         address feeEscrow,
-        ImmutableBounds bounds
+        ImmutableBounds bounds,
+        bool seniorOpen
     );
 
     /// @notice Emitted on every change of a tranche's capital, whatever the cause. `capitalAfter`
@@ -413,6 +421,16 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     /// @notice The owner proposed a change of `riskTransferBps` to `newBps`, applicable from
     ///         `applicableAt`. `applicableAt == 0` means the pending change was dropped.
     event RiskTransferBpsChangeProposed(uint16 newBps, uint64 applicableAt);
+
+    /// @notice The owner proposed to open the Senior tranche. It can be applied from
+    ///         `applicableAt`.
+    event SeniorOpeningProposed(uint64 applicableAt);
+
+    /// @notice The owner withdrew the pending proposal to open the Senior tranche.
+    event SeniorOpeningCancelled();
+
+    /// @notice The Senior tranche is open, for good.
+    event SeniorTrancheOpened();
     event IdlePerformanceFeeBpsChanged(uint16 oldBps, uint16 newBps);
     event AdminFeeRecipientChanged(address indexed oldRecipient, address indexed newRecipient);
     event InsurerChanged(address indexed oldInsurer, address indexed newInsurer);
@@ -434,8 +452,24 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///         otherwise the distributor's `interestToken()`. Immutable.
     function interestToken() external view returns (address);
 
-    /// @notice The vault of `tranche`, or zero if the pool has no such tranche. Immutable.
+    /// @notice The vault of `tranche`. Never zero for JUNIOR; zero for SENIOR in a pool that can
+    ///         never have a Senior tranche. Immutable.
     function trancheVault(Tranche tranche) external view returns (address);
+
+    /// @notice Whether the Senior tranche takes capital. False for ever in a pool with no Senior
+    ///         vault. In a pool created with a Senior vault it is true from creation, or
+    ///         becomes true once, when the owner opens the tranche (`proposeSeniorOpening`),
+    ///         and never becomes false again.
+    /// @dev While it is false the pool is a single-tranche pool: `trancheCapital(SENIOR)` and
+    ///      the Senior vault's `totalSupply()` are zero, a deposit into the Senior vault and a
+    ///      request to switch to Senior revert (`TrancheNotConfigured(SENIOR)` with no Senior
+    ///      vault, `TrancheNotOpen(SENIOR)` otherwise), and the Junior holders bear every loss
+    ///      and receive all interest (invariant WTF-10).
+    function seniorOpen() external view returns (bool);
+
+    /// @notice When the pending proposal to open the Senior tranche can be applied. 0 when
+    ///         there is none.
+    function pendingSeniorOpening() external view returns (uint64 applicableAt);
 
     /// @notice The values fixed at initialization: the safety bounds and the two recovery
     ///         settings (`expectedRecovery`).
@@ -735,7 +769,7 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     function pendingMinJuniorRatioBps() external view returns (uint16 newBps, uint64 applicableAt);
 
     /// @notice The plan's `k`: the share of the Senior tranche's credit interest paid to Junior
-    ///         for first-loss cover, in bps. 0 for a single-tranche pool. Bounded by
+    ///         for first-loss cover, in bps. Moves nothing while the pool has no Senior capital. Bounded by
     ///         `maxRiskTransferBps`. The owner changes it only after a delay
     ///         (`proposeRiskTransferBps`).
     function riskTransferBps() external view returns (uint16);
@@ -1080,6 +1114,8 @@ interface IPoolCore is IV3Errors, IPayeeSource {
 
     /// @notice Books a deposit the calling TrancheVault has just transferred into PoolCore.
     /// @dev Caller must be one of the pool's TrancheVaults (`Unauthorized(caller, PoolRoles.TRANCHE_VAULT)`).
+    ///      Reverts `TrancheNotOpen(SENIOR)` when the caller is the Senior vault and the Senior
+    ///      tranche is not open (`seniorOpen`).
     ///      The vault transfers `assets` from the depositor to PoolCore, then calls this. The
     ///      vault's tranche capital rises by `assets - feeAssets`, and PoolCore credits `feeAssets`
     ///      to the fee escrow, the registry's `protocolTrancheFeeShareBps` of it (read in this
@@ -1106,7 +1142,7 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///         once (`ITrancheVault.switchToJunior`).
     /// @dev Caller must be the pool's Senior vault, which has just burned `sharesBurned` Senior
     ///      shares of `account` worth `capitalMoved` at the realized share price. Reverts
-    ///      `TrancheNotConfigured(JUNIOR)` in a single-tranche pool, `ZeroAmount` when
+    ///      `ZeroAmount` when
     ///      `capitalMoved` is zero (no share is burned for zero assets) and
     ///      `TrancheHasNoValue(JUNIOR)` when the Junior tranche cannot be priced.
     ///
@@ -1385,6 +1421,38 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     /// @notice Applies the pending change of `riskTransferBps`. Callable by anyone once its delay
     ///         has elapsed (`ChangeTimelocked` before, `NoPendingChange` if there is none).
     function applyRiskTransferBps() external;
+
+    /// @notice Proposes to open the Senior tranche of a pool that was created with a Senior
+    ///         vault and has run as a single-tranche (Junior only) pool so far. Owner only.
+    /// @dev Reverts `TrancheNotConfigured(SENIOR)` in a pool with no Senior vault: such a pool
+    ///      stays Junior only for good, which its investors can read from `getTopology()` on
+    ///      the day it is created. Does nothing when the tranche is already open.
+    ///
+    ///      Why a delay. Opening Senior changes what a Junior share is: Junior becomes the
+    ///      first-loss cover of Senior capital, earns the premium `k` for it, is held by the
+    ///      Junior minimum when it exits (`settleRequest`), settles after Senior requests, and
+    ///      pays Senior's loss back out of its interest (`returnCapital`). So the opening can
+    ///      be applied with `applySeniorOpening` only once 3 days plus the queue's
+    ///      `noticePeriod` at the time of this call have elapsed, the delay of a new credit
+    ///      module: a Junior holder has 3 days to see the proposal and give notice, and that
+    ///      notice matures before the tranche opens. A new proposal restarts the delay.
+    ///
+    ///      `riskTransferBps` and `minJuniorRatioBps` are not part of the proposal. They have
+    ///      no effect while there is no Senior capital and keep their own rules and delays;
+    ///      an owner who wants other values at the opening proposes them in the same block.
+    ///      The Senior vault's fees and deposit permissions are set on that vault.
+    function proposeSeniorOpening() external;
+
+    /// @notice Withdraws the pending proposal to open the Senior tranche. Owner only.
+    ///         `NoPendingChange` if there is none.
+    function cancelSeniorOpening() external;
+
+    /// @notice Opens the Senior tranche. Callable by anyone once the delay of the proposal has
+    ///         elapsed (`ChangeTimelocked` before, `NoPendingChange` if there is none).
+    /// @dev Moves nothing: no balance, no capital account and no price changes in this call.
+    ///      From the next call on the Senior vault takes deposits and Junior holders can
+    ///      request a switch to Senior. A tranche that is open never closes.
+    function applySeniorOpening() external;
 
     /// @notice Sets the idle performance fee. Owner only. Bounded by `maxFeeBps`.
     function setIdlePerformanceFeeBps(uint16 newBps) external;
