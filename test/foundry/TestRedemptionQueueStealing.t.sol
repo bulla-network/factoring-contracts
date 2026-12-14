@@ -3,7 +3,7 @@ pragma solidity ^0.8.20;
 
 import 'forge-std/Test.sol';
 import { CommonSetup } from './CommonSetup.t.sol';
-import "contracts/interfaces/IRedemptionQueue.sol";
+import "test/reference/v2_2/interfaces/IRedemptionQueue.sol";
 
 /// @title Test case to confirm redemption queue protection against stealing
 /// @notice This test demonstrates that an attacker CANNOT queue a redemption 

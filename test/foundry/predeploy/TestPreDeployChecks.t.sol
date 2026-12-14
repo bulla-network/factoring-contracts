@@ -105,6 +105,35 @@ contract TestPreDeployChecks is CommonSetup {
         assertTrue(found, "POOLDEPLOY-02: getImpairTarget read from the compiled ABI");
     }
 
+    function test_POOLDEPLOY02_interfaceIsThePoolVersionsOwn() public view {
+        // V2.2 is contracts/ on release/v2.2 and the frozen copy on a branch that has one. Never both, never neither.
+        string memory frozen = "test/reference/v2_2/interfaces/IInvoiceProviderAdapter.sol";
+        string memory source = checks.adapterInterfaceSource();
+        assertEq(checks.POOL_VERSION(), "V2_2", "POOLDEPLOY-02: the checks are for V2.2 pools");
+        assertEq(
+            source,
+            vm.exists(frozen) ? frozen : "contracts/interfaces/IInvoiceProviderAdapter.sol",
+            "POOLDEPLOY-02: V2.2 adapter interface source"
+        );
+
+        // The ABI that is read was compiled from that source file, whatever path forge gave the artifact
+        string memory artifact = checks.artifactPath(source, "IInvoiceProviderAdapterV2");
+        string[] memory targets = vm.parseJsonKeys(vm.readFile(artifact), ".metadata.settings.compilationTarget");
+        assertEq(targets.length, 1, "POOLDEPLOY-02: one compilation target");
+        assertEq(targets[0], source, "POOLDEPLOY-02: artifact compiled from the V2.2 interface");
+    }
+
+    function test_POOLDEPLOY02_artifactIsFoundBySourceNotByPath() public {
+        // IERC20.sol exists in contracts/interfaces and in OpenZeppelin, so forge cannot give both the short path
+        string memory source = "contracts/interfaces/IERC20.sol";
+        string memory artifact = checks.artifactPath(source, "IERC20");
+        string[] memory targets = vm.parseJsonKeys(vm.readFile(artifact), ".metadata.settings.compilationTarget");
+        assertEq(targets[0], source, "POOLDEPLOY-02: the artifact of the source asked for");
+
+        vm.expectRevert(bytes("PreDeployChecks: no artifact of contracts/interfaces/Nope.sol:IERC20 (run forge build)"));
+        checks.artifactPath("contracts/interfaces/Nope.sol", "IERC20");
+    }
+
     function test_POOLDEPLOY02_v21AdapterFailsNamingGetImpairTarget() public {
         DeployConfig.NetworkConfig memory c = _validConfig();
         c.bullaClaimInvoiceProviderAdapterAddress = address(new AdapterWithoutImpairTarget());

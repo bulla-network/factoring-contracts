@@ -13,7 +13,6 @@ import { TestSafe } from 'contracts/mocks/gnosisSafe.sol';
 import "../../contracts/interfaces/IInvoiceProviderAdapter.sol";
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 import "@openzeppelin/contracts/token/ERC721/IERC721.sol";
-import "contracts/interfaces/IBullaFactoring.sol";
 // The pool under test. This import is the one place that picks the fixture the whole suite runs against.
 import {V2Fixture as ActivePoolFixture} from './helpers/V2Fixture.sol';
 import {IBullaClaimV2, LockState} from "bulla-contracts-v2/src/interfaces/IBullaClaimV2.sol";
