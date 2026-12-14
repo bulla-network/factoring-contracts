@@ -43,7 +43,7 @@ interface IV3Errors {
 
 /// @notice Role ids of the pool's own wiring, used in `IV3Errors.Unauthorized`.
 library PoolRoles {
-    /// @dev The pool owner, stored on PoolCore.
+    /// @dev The pool owner: `IPoolSettings.owner()` of the pool's settings contract.
     bytes32 internal constant OWNER = "OWNER";
     /// @dev The Bulla DAO multisig: `IProtocolRegistry.bullaDao()`, read from the pool's registry.
     bytes32 internal constant BULLA_DAO = "BULLA_DAO";
@@ -55,4 +55,6 @@ library PoolRoles {
     bytes32 internal constant REDEMPTION_QUEUE = "REDEMPTION_QUEUE";
     /// @dev A credit module registered on the PoolCore.
     bytes32 internal constant CREDIT_MODULE = "CREDIT_MODULE";
+    /// @dev The pool's demand book.
+    bytes32 internal constant DEMAND_BOOK = "DEMAND_BOOK";
 }

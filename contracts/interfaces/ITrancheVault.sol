@@ -35,7 +35,7 @@ import {Tranche} from "./V3Types.sol";
 ///                            "Two prices"). Then the
 ///                            cover shares the deposit would
 ///                            earn for the funding demands it would fill
-///                            (`IPoolCore.previewCoverShares`): none when no demand is open.
+///                            (`IDemandBook.previewCoverShares`): none when no demand is open.
 ///      `previewMint(s)`      Assets needed for `s` shares at the price of a deposit's own
 ///                            shares, rounded up, with no cover: `mint` is disabled and fills
 ///                            no demand. This is the marketplace ceiling (plan section 8.4).
@@ -44,20 +44,20 @@ import {Tranche} from "./V3Types.sol";
 ///                            (`ComplianceRejected`). Transfers `a` assets from the caller to PoolCore.
 ///                            A deposit that brings the capital a funding demand was waiting
 ///                            for funds it in the same call, with nothing more to send, and
-///                            earns cover shares, minted to `r` on top (`IPoolCore.postDemand`).
+///                            earns cover shares, minted to `r` on top (`IDemandBook.postDemand`).
 ///                            `deposit` returns, and `Deposit` carries, the deposit's shares
 ///                            plus the cover shares, and `previewDeposit` includes them. A
 ///                            demand whose module says the funding would fail
 ///                            (`ICreditModule.previewFillDemand`) is removed and gives no
 ///                            cover. A fill that fails after its module said it would go
 ///                            through reverts the deposit, so a deposit never mints less
-///                            than was previewed for that reason (`IPoolCore.postDemand`).
+///                            than was previewed for that reason (`IDemandBook.postDemand`).
 ///      `mint(s, r)`          Disabled, as in V2.2. Reverts
 ///                            `FunctionNotSupported(mint.selector)`; `maxMint` returns 0.
 ///      `maxDeposit(r)`       0 when `depositPermissions.checkHolder(r)` refuses, when the
 ///                            tranche cannot be priced (`IPoolCore.TrancheHasNoValue`) or,
 ///                            on a Senior vault, while the Senior tranche is not open
-///                            (`IPoolCore.seniorOpen`); otherwise `type(uint256).max`. A
+///                            (`IPoolSettings.seniorOpen`); otherwise `type(uint256).max`. A
 ///                            deposit into a Senior vault that is not open reverts
 ///                            `IPoolCore.TrancheNotOpen`.
 ///
@@ -395,7 +395,7 @@ interface ITrancheVault is IERC4626, IERC20Permit, IERC5267, IERC165, IV3Errors 
     ///
     ///      Funding demands. A switch that brings the Junior capital a funding demand was held
     ///      back by funds it in the same call and earns cover shares: Junior shares minted to
-    ///      `receiver` on top (`IPoolCore.postDemand`, "A switch from Senior to Junior").
+    ///      `receiver` on top (`IDemandBook.postDemand`, "A switch from Senior to Junior").
     ///      A fill that fails reverts the switch, as it reverts a deposit.
     ///      `previewSwitchToJunior` gives the whole of what a switch would mint, and
     ///      `minJuniorSharesOut` is compared with that whole, cover shares included.
@@ -550,23 +550,23 @@ interface ITrancheVault is IERC4626, IERC20Permit, IERC5267, IERC165, IV3Errors 
     /// @notice Junior shares a `switchToJunior` of `shares` made now would mint to its
     ///         receiver: the shares of the switch itself, by the switch rule of
     ///         `IPoolCore.switchTranche`, plus the cover shares it would earn for the funding
-    ///         demands it would fill (`IPoolCore.previewSwitchCoverShares`). On the Senior
+    ///         demands it would fill (`IDemandBook.previewSwitchCoverShares`). On the Senior
     ///         vault only.
     /// @dev The cover is counted as in `previewDeposit`: only for the demands whose module
-    ///      says the funding would go through (`IPoolCore.postDemand`, "The preview"). It is
+    ///      says the funding would go through (`IDemandBook.postDemand`, "The preview"). It is
     ///      zero unless the Junior minimum is what holds the oldest demand back and the
     ///      switch brings enough Junior capital. A `switchToJunior` in the same transaction
     ///      mints exactly this or reverts.
     ///      Checks neither a balance nor the deposit permissions. Returns 0 on a Junior
     ///      vault and when the Junior tranche cannot be priced.
     ///      Reverts only
-    ///      `IPoolCore.InsufficientGasForFill`, as the switch would.
+    ///      `IDemandBook.InsufficientGasForFill`, as the switch would.
     function previewSwitchToJunior(uint256 shares) external view returns (uint256 juniorShares);
 
     /// @notice Mints `shares` cover shares to `receiver`. PoolCore only, inside the fill of a
-    ///         funding demand (`IPoolCore.postDemand`).
-    /// @dev PoolCore has pulled the cover's assets from the credit module and added them to
-    ///      this tranche's capital. The vault mints with the reward hook call of any mint and
+    ///         funding demand (`IDemandBook.postDemand`).
+    /// @dev PoolCore has pulled the cover's assets from the demand book, which had them from
+    ///      the credit module, and added them to this tranche's capital (`IPoolCore.bookCover`). The vault mints with the reward hook call of any mint and
     ///      makes no deposit permission check: `receiver` passed it for the deposit or the
     ///      switch the cover rewards, in the same call.
     function mintForCover(address receiver, uint256 shares) external;

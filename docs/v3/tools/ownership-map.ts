@@ -39,6 +39,8 @@ const TARGETS: [string, string][] = [
 // Every value allowed in an assignment's "to" list.
 const MODULES = [
     'PoolCore',
+    'PoolSettings',
+    'DemandBook',
     'TrancheVault',
     'NoticeFifoQueue',
     'InvoiceFactoringModule',

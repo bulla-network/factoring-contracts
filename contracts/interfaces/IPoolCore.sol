@@ -2,7 +2,6 @@
 pragma solidity ^0.8.20;
 
 import {IV3Errors} from "./IV3Errors.sol";
-import {IPayeeSource} from "./IFeeEscrow.sol";
 import {Tranche} from "./V3Types.sol";
 
 /// @title IPoolCore
@@ -12,6 +11,15 @@ import {Tranche} from "./V3Types.sol";
 /// @dev One PoolCore per pool, deployed as an EIP-1167 clone. Outside callers reach it only through
 ///      a TrancheVault, the redemption queue or a credit module, apart from the views, the keeper
 ///      entrypoints and the owner / DAO setters.
+///
+///      Two contracts of the pool hold what is neither custody nor accounting, so that PoolCore
+///      stays under the contract size limit. The settings contract (`IPoolSettings`) holds the
+///      owner, the fee recipient, the insurer and every value the owner can change apart from
+///      the credit module registry and the idle vault; PoolCore reads a setting in the call
+///      that uses it. The demand book (`IDemandBook`) holds the funding demands and runs
+///      their fills; PoolCore calls it at the end of a deposit and of a switch to Junior, in
+///      `processDemands` and in every draw, and takes one call from it (`bookCover`). The
+///      projections of capital over time are on the lens (`IFactoringLens`).
 ///
 ///      Accounting never reads a token balance: tranche capital changes only through the functions
 ///      below, so a direct token transfer to PoolCore cannot move a share price (invariant SOL-4).
@@ -23,7 +31,7 @@ import {Tranche} from "./V3Types.sol";
 ///      `PROVISIONAL(Gn)` marks a point where the plan is silent or two sections disagree and this
 ///      interface picked one reading. The reading and its reason are stated at the tag. CI lists
 ///      every open tag on each pull request (docs/v3/tools/provisional.ts).
-interface IPoolCore is IV3Errors, IPayeeSource {
+interface IPoolCore is IV3Errors {
     // ------------------------------------------------------------------
     // Types
     // ------------------------------------------------------------------
@@ -31,7 +39,7 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     /// @notice Every module address wired to this pool (plan section 11.2).
     /// @param asset Underlying principal token.
     /// @param seniorVault Senior TrancheVault, or zero for a pool that can never have a Senior
-    ///        tranche. A pool created with one may open it later (`seniorOpen`).
+    ///        tranche. A pool created with one may open it later (`IPoolSettings.seniorOpen`).
     /// @param juniorVault Junior TrancheVault. Never zero: a single-tranche pool is Junior only.
     /// @param queue Redemption queue. Never zero.
     /// @param rewardDistributor Reward distributor, or zero when realized interest accumulates into
@@ -41,9 +49,11 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     /// @param feeEscrow The pool's `IFeeEscrow`: holds fees and insurance premiums until their
     ///        payees claim them. Never zero. PoolCore and the credit modules credit it.
     /// @param creditModules Every registered credit module that is not RETIRED, in registration order.
-    /// @param rateModel Borrow-rate model. Never zero: every pool has one. One pointer for the
-    ///        pool, stored here and set by the owner; every credit module reads it and clamps
-    ///        what it returns to its own immutable bounds.
+    /// @param rateModel Borrow-rate model (`IPoolSettings.rateModel`). Never zero: every pool has
+    ///        one. One pointer for the pool, set by the owner; every credit module reads it and
+    ///        clamps what it returns to its own immutable bounds.
+    /// @param settings The pool's `IPoolSettings`. Never zero.
+    /// @param demandBook The pool's `IDemandBook`. Never zero.
     struct Topology {
         address asset;
         address seniorVault;
@@ -54,13 +64,15 @@ interface IPoolCore is IV3Errors, IPayeeSource {
         address feeEscrow;
         address[] creditModules;
         address rateModel;
+        address settings;
+        address demandBook;
     }
 
     /// @notice Values fixed at clone initialization (plan section 10, "Strictly Immutable").
     /// @param maxNoticePeriod Upper bound of the queue's `noticePeriod`, in seconds.
     /// @param maxFeeBps Upper bound of every bps fee of this pool (entry, exit, idle performance).
-    /// @param minJuniorRatioFloor Lower bound of `minJuniorRatioBps`.
-    /// @param maxRiskTransferBps Upper bound of `riskTransferBps`, the plan's `k`. It has no
+    /// @param minJuniorRatioFloor Lower bound of `IPoolSettings.minJuniorRatioBps`.
+    /// @param maxRiskTransferBps Upper bound of `IPoolSettings.riskTransferBps`, the plan's `k`. It has no
     ///        effect while the pool has no Senior capital. It caps what the owner can ever move from Senior's interest to
     ///        Junior.
     /// @param recoveryStartBps Part of a credit loss, in bps, that the deposit price counts as
@@ -108,49 +120,6 @@ interface IPoolCore is IV3Errors, IPayeeSource {
         DEMAND_COVER
     }
 
-    /// @notice A funding demand: capital a credit module is waiting for because the pool cannot
-    ///         give it yet, kept on chain so that anyone can read it and a deposit can fill it
-    ///         ("Funding demands", `postDemand`).
-    /// @param module The credit module that posted it, and that a fill calls.
-    /// @param amount The most the module draws when the demand is filled, in assets.
-    /// @param maxCoverBps The most the borrower pays of a filler's entry cost, in bps of that
-    ///        cost. 0 to 10_000. 0: the borrower pays no cover, whatever `coverRamp`; the
-    ///        demand is filled in its turn all the same and pays its fill fee only.
-    /// @param postedAt Timestamp of `postDemand`.
-    /// @param coverRamp Seconds over which the cover rises from 0 to `maxCoverBps`. 0: no
-    ///        ramp, the cover is `maxCoverBps` from the start. It does not mean no cover:
-    ///        that is `maxCoverBps` 0.
-    /// @param expiry Timestamp from which the demand is no longer filled.
-    /// @param fillGas Gas PoolCore gives the module's `previewFillDemand`, and then its
-    ///        `fillDemand`: the module's rough cost of one funding, which is what the pool's
-    ///        `demandGasBudget` is counted in.
-    /// @param fillFee The pool's `demandFillFee` when the demand was posted, in assets: what
-    ///        the borrower pays whoever's call fills the demand.
-    struct Demand {
-        address module;
-        uint256 amount;
-        uint16 maxCoverBps;
-        uint64 postedAt;
-        uint32 coverRamp;
-        uint64 expiry;
-        uint32 fillGas;
-        uint256 fillFee;
-    }
-
-    /// @notice Why a demand left the queue without being filled; carried by `DemandRemoved`.
-    /// @dev `WOULD_FAIL`: its module answered that the funding would fail
-    ///      (`ICreditModule.previewFillDemand`), and no fill was attempted. `FILL_FAILED`: its
-    ///      module answered that the funding would go through and the fill failed, in
-    ///      `processDemands`; in a deposit or a switch such a fill reverts the call instead.
-    enum DemandRemoval {
-        CANCELLED,
-        EXPIRED,
-        MODULE_NOT_ACTIVE,
-        FILL_FAILED,
-        REMOVED_BY_OWNER,
-        WOULD_FAIL
-    }
-
     // ------------------------------------------------------------------
     // Errors (generic errors: IV3Errors)
     // ------------------------------------------------------------------
@@ -165,7 +134,7 @@ interface IPoolCore is IV3Errors, IPayeeSource {
 
     /// @notice The draw would leave Junior first-loss cover below the pool minimum.
     /// @param currentBps `juniorCapital * 10_000 / drawnCapital` as it would be after the draw.
-    /// @param minBps The pool's `minJuniorRatioBps`.
+    /// @param minBps The pool's `IPoolSettings.minJuniorRatioBps`.
     error SubordinationBreached(uint256 currentBps, uint256 minBps);
 
     /// @notice The credit module is not in a status that allows the call.
@@ -200,28 +169,11 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///         cannot be priced (`unrecoveredLoss`, "Two prices").
     error TrancheHasNoValue(Tranche tranche);
 
-    /// @notice A credit module tried to draw outside a fill while a funding demand is open.
-    ///         The demands asked first: post a demand, or wait until the queue is empty.
-    /// @param oldestDemandId The demand at the head of the queue.
-    error DemandsOpen(uint256 oldestDemandId);
-
-    /// @notice `demandId` is not an open funding demand.
-    error DemandNotOpen(uint256 demandId);
-
-    /// @notice Inside the fill of demand `demandId`, its module tried to draw more than the
-    ///         demand's `amount` in total.
-    error DrawExceedsDemand(uint256 demandId, uint256 drawn, uint256 amount);
-
-    /// @notice The call has less gas left than the module of demand `demandId` must be given,
-    ///         to answer for the fill or to make it. Send more gas: a module is never asked,
-    ///         a fill never attempted and a demand never removed for lack of gas.
-    error InsufficientGasForFill(uint256 demandId, uint256 fillGas, uint256 gasLeft);
-
     /// @notice The pool has no vault for this tranche. Only SENIOR can be missing.
     error TrancheNotConfigured(Tranche tranche);
 
     /// @notice The pool has a vault for this tranche, but the tranche has not been opened
-    ///         (`seniorOpen`). Only SENIOR can be in that state.
+    ///         (`IPoolSettings.seniorOpen`). Only SENIOR can be in that state.
     error TrancheNotOpen(Tranche tranche);
 
     // ------------------------------------------------------------------
@@ -229,8 +181,8 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     // ------------------------------------------------------------------
 
     /// @notice Emitted once, at clone initialization. `seniorVault` is zero for a pool that can
-    ///         never have a Senior tranche; `seniorOpen` tells whether the Senior tranche is
-    ///         open from creation.
+    ///         never have a Senior tranche; `seniorOpen` is `IPoolSettings.seniorOpen` at that
+    ///         moment: whether the Senior tranche is open from creation.
     event PoolCoreInitialized(
         address indexed asset,
         address indexed seniorVault,
@@ -238,6 +190,8 @@ interface IPoolCore is IV3Errors, IPayeeSource {
         address queue,
         address rewardDistributor,
         address feeEscrow,
+        address settings,
+        address demandBook,
         ImmutableBounds bounds,
         bool seniorOpen
     );
@@ -353,50 +307,9 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     /// @notice A pull claim was paid out, in whole or in part.
     event ClaimPaid(uint256 indexed requestId, address indexed receiver, uint256 assets);
 
-    /// @notice A credit module posted a funding demand (`postDemand`).
-    event DemandPosted(
-        uint256 indexed demandId,
-        address indexed module,
-        uint256 amount,
-        uint16 maxCoverBps,
-        uint32 coverRamp,
-        uint64 expiry,
-        uint256 fillFee
-    );
-
-    /// @notice A funding demand was filled: its module drew `drawn` and funded its borrower.
-    /// @param receiver Account the cover shares were minted to: the receiver of the deposit
-    ///        or of the switch to Junior that made the fill possible. Zero when the fill gave
-    ///        no cover.
-    /// @param tranche Tranche of those shares. Meaningless when `receiver` is zero.
-    /// @param drawn Assets the module drew.
-    /// @param coveredAssets Part of the deposit, or of the capital switched, the demand needed.
-    /// @param cover Assets the borrower paid towards the entry cost of `coveredAssets`; the
-    ///        tranche's capital rose by it.
-    /// @param coverShares Shares minted for `cover`.
-    /// @param filler Account whose call filled the demand: the caller of the vault's `deposit`
-    ///        or `switchToJunior`, or of `processDemands`.
-    /// @param fillFee Assets paid to `filler`.
-    event DemandFilled(
-        uint256 indexed demandId,
-        address indexed module,
-        address indexed receiver,
-        Tranche tranche,
-        uint256 drawn,
-        uint256 coveredAssets,
-        uint256 cover,
-        uint256 coverShares,
-        address filler,
-        uint256 fillFee
-    );
-
-    /// @notice A funding demand left the queue without being filled.
-    event DemandRemoved(uint256 indexed demandId, address indexed module, DemandRemoval reason);
-
     event CreditModuleProposed(address indexed module, uint64 activatableAt);
     event CreditModuleStatusChanged(address indexed module, CreditModuleStatus status);
     event IdleVaultChanged(address indexed oldIdleVault, address indexed newIdleVault);
-    event CashBufferTargetChanged(uint256 oldTarget, uint256 newTarget);
 
     /// @notice Cash was parked in (`assetsIn`) or pulled from (`assetsOut`) the idle vault.
     event IdleRebalanced(uint256 assetsIn, uint256 assetsOut, uint256 idleAssetsBooked);
@@ -409,34 +322,6 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     event IdleYieldHarvested(
         int256 grossYield, uint256 feeAssets, uint256 protocolFeeAssets, uint256 idleAssetsBooked
     );
-
-    event RateModelChanged(address indexed oldRateModel, address indexed newRateModel);
-    event MinJuniorRatioBpsChanged(uint16 oldBps, uint16 newBps);
-    event RiskTransferBpsChanged(uint16 oldBps, uint16 newBps);
-
-    /// @notice The owner proposed a raise of `minJuniorRatioBps` to `newBps`, applicable from
-    ///         `applicableAt`. `applicableAt == 0` means the pending raise was dropped.
-    event MinJuniorRatioBpsRaiseProposed(uint16 newBps, uint64 applicableAt);
-
-    /// @notice The owner proposed a change of `riskTransferBps` to `newBps`, applicable from
-    ///         `applicableAt`. `applicableAt == 0` means the pending change was dropped.
-    event RiskTransferBpsChangeProposed(uint16 newBps, uint64 applicableAt);
-
-    /// @notice The owner proposed to open the Senior tranche. It can be applied from
-    ///         `applicableAt`.
-    event SeniorOpeningProposed(uint64 applicableAt);
-
-    /// @notice The owner withdrew the pending proposal to open the Senior tranche.
-    event SeniorOpeningCancelled();
-
-    /// @notice The Senior tranche is open, for good.
-    event SeniorTrancheOpened();
-    event IdlePerformanceFeeBpsChanged(uint16 oldBps, uint16 newBps);
-    event AdminFeeRecipientChanged(address indexed oldRecipient, address indexed newRecipient);
-    event InsurerChanged(address indexed oldInsurer, address indexed newInsurer);
-    event DemandFillFeeChanged(uint256 oldFee, uint256 newFee);
-    event MaxDemandLifetimeChanged(uint64 oldLifetime, uint64 newLifetime);
-    event DemandGasBudgetChanged(uint256 oldBudget, uint256 newBudget);
 
     // ------------------------------------------------------------------
     // Discovery and configuration views
@@ -456,53 +341,22 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///         never have a Senior tranche. Immutable.
     function trancheVault(Tranche tranche) external view returns (address);
 
-    /// @notice Whether the Senior tranche takes capital. False for ever in a pool with no Senior
-    ///         vault. In a pool created with a Senior vault it is true from creation, or
-    ///         becomes true once, when the owner opens the tranche (`proposeSeniorOpening`),
-    ///         and never becomes false again.
-    /// @dev While it is false the pool is a single-tranche pool: `trancheCapital(SENIOR)` and
-    ///      the Senior vault's `totalSupply()` are zero, a deposit into the Senior vault and a
-    ///      request to switch to Senior revert (`TrancheNotConfigured(SENIOR)` with no Senior
-    ///      vault, `TrancheNotOpen(SENIOR)` otherwise), and the Junior holders bear every loss
-    ///      and receive all interest (invariant WTF-10).
-    function seniorOpen() external view returns (bool);
-
-    /// @notice When the pending proposal to open the Senior tranche can be applied. 0 when
-    ///         there is none.
-    function pendingSeniorOpening() external view returns (uint64 applicableAt);
-
     /// @notice The values fixed at initialization: the safety bounds and the two recovery
     ///         settings (`expectedRecovery`).
     function immutableBounds() external view returns (ImmutableBounds memory);
 
-    /// @notice Pool owner. Every V3 module of the pool authorizes "owner" calls against this address.
-    /// @dev Same semantics as OpenZeppelin `Ownable` in V2.2, including `transferOwnership` and
-    ///      `renounceOwnership`, which the implementation exposes. The owner is stored once per
-    ///      pool, here. The Bulla DAO is not stored on a pool: every module authorizes "DAO" calls
-    ///      against `IProtocolRegistry.bullaDao()`, read from `registry()` at the moment of the call.
-    function owner() external view returns (address);
-
-    /// @notice Recipient of admin-side fees: the payee of the pool role `Payees.ADMIN_FEE` in the
-    ///         fee escrow (its part of the tranche entry and exit fees and of the idle performance
-    ///         fee, credited by PoolCore; admin fees and spread gains, credited by credit modules).
-    ///         Owner-editable; a new recipient also receives what the previous one had not claimed.
-    function adminFeeRecipient() external view returns (address);
-
-    /// @notice The pool's insurer, or zero when the pool has no insurance. Payee of the pool role
-    ///         `Payees.INSURER` in the fee escrow, and the only address a credit module lets impair.
-    /// @dev PoolCore stores who the insurer is and nothing else about insurance. Whether a credit
-    ///      module charges a premium, at what rate, what the insurer pays on an impairment and how
-    ///      it shares in recoveries are settings of that module; a module that offers no insurance
-    ///      has none of them and never reads this. Owner-editable; a new insurer also receives what
-    ///      the previous one had not claimed. While it is zero, a balance of `Payees.INSURER` stays
-    ///      in the escrow.
-    function insurer() external view returns (address);
-
-    /// @notice The pool's fee escrow. Immutable. For it, PoolCore answers `payeeOf` with the
-    ///         registry's `protocolFeeRecipient()`, read in that call, for `Payees.PROTOCOL_FEE`,
-    ///         with `adminFeeRecipient()` for `Payees.ADMIN_FEE`, with `insurer()` for
-    ///         `Payees.INSURER`, and with zero for every other role.
+    /// @notice The pool's fee escrow. Immutable. It pays a pool role to the payee the settings
+    ///         contract names (`IPoolSettings.payeeOf`).
     function feeEscrow() external view returns (address);
+
+    /// @notice The pool's settings contract (`IPoolSettings`): the owner, the fee recipient, the
+    ///         insurer and the values the owner can change. Immutable, never zero. Every
+    ///         "owner only" call of this interface is authorized against its `owner()`.
+    function settings() external view returns (address);
+
+    /// @notice The pool's demand book (`IDemandBook`): the funding demands and their fills.
+    ///         Immutable, never zero.
+    function demandBook() external view returns (address);
 
     /// @notice The protocol registry (`IProtocolRegistry`). Immutable.
     /// @dev Holds what is the same for every pool and is stored on none: the Bulla DAO address,
@@ -545,7 +399,7 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     /// @dev With a distributor the deposit price leaves this figure out. It is then what the
     ///      distributor holds a new holder's rewards back by (`IRewardDistributor`, invariant
     ///      RWD-12), and in both kinds of pool it is what the cover of a funding demand is
-    ///      measured on (`postDemand`, "The cover").
+    ///      measured on (`IDemandBook.postDemand`, "The cover").
     function trancheAccruedInterest(Tranche tranche) external view returns (uint256);
 
     /// @notice Capital `tranche` lost and has not got back: credit losses (`returnCapital`) and
@@ -569,7 +423,7 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///      when more does. The deposit price is the pool's fixed estimate, not a measurement:
     ///      shares change hands between permitted holders at the price they agree, and a
     ///      borrower can pay part of the difference between the two prices to bring a deposit
-    ///      in (`postDemand`, "The cover").
+    ///      in (`IDemandBook.postDemand`, "The cover").
     ///
     ///      The pool never needs to know who held a share when a loss was booked. A loss, the
     ///      right to its recovery and what Junior's interest owes Senior belong to the tranche:
@@ -649,140 +503,16 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///         vault lets PoolCore withdraw now (`idleVault.maxWithdraw`).
     function availableLiquidity() external view returns (uint256);
 
-    /// @notice Lower bound on tranche capital that will still be in the pool at `targetTimestamp`:
-    ///         total tranche capital minus the current value of every redemption request maturing on
-    ///         or before `targetTimestamp` (plan section 4.3). A request to switch tranche is not
-    ///         counted: it takes no capital out of the pool.
-    /// @dev A request submitted from now on cannot mature before the queue's `noticeHorizon()`,
-    ///      so for `targetTimestamp < noticeHorizon()` the figure can only be raised by later calls
-    ///      (cancellations), never lowered by new requests. The comparison is strict: a request
-    ///      made now may mature exactly at the horizon. Losses can still lower it.
-    function projectedAvailableCapital(uint64 targetTimestamp) external view returns (uint256);
-
-    /// @notice Lower bound on what the credit modules together can still draw and have
-    ///         outstanding at `targetTimestamp`, in assets. It is the smaller of two figures,
-    ///         floored at zero:
-    ///         - capital: `projectedAvailableCapital(targetTimestamp) - drawnCapital()`;
-    ///         - Junior cover: `juniorCapitalAt * 10_000 / minJuniorRatioAt - drawnCapital()`,
-    ///           where `juniorCapitalAt` is Junior capital minus the current value of every
-    ///           Junior request, to redeem or to switch to Senior, maturing on or before
-    ///           `targetTimestamp`, and
-    ///           `minJuniorRatioAt` is `minJuniorRatioBps`, or the pending raise when it is
-    ///           applicable on or before `targetTimestamp`. No limit when `minJuniorRatioAt` is 0.
-    /// @dev What a borrower can rely on (invariant NTC-24): for a `targetTimestamp` before the
-    ///      queue's `noticeHorizon()`, nothing lowers this figure except a draw and a loss. An
-    ///      investor who wants out, a transfer of shares, a switch of tranche and every change
-    ///      the owner can make take effect at the horizon or later. A borrower who reads the
-    ///      figure today for a date inside the horizon knows what the pool can still lend it by
-    ///      then, short of a loss.
-    ///
-    ///      Two limits. It is a figure about capital, not about cash: it says the capital stays
-    ///      in the pool, not that the idle vault will let PoolCore withdraw it on that day
-    ///      (`availableLiquidity`). And a draw is still subject to the liquidity check of
-    ///      `drawCapital`, which holds cash back for the requests that have already matured.
-    function projectedDrawCapacity(uint64 targetTimestamp) external view returns (uint256);
-
-    /// @notice The open funding demand `demandId`, as posted. All zero for an id that is not
-    ///         open: never posted, filled or removed.
-    function demand(uint256 demandId) external view returns (Demand memory);
-
-    /// @notice Id of the oldest open funding demand, the next one to be filled, or 0 when none
-    ///         is open.
-    function oldestDemand() external view returns (uint256 demandId);
-
-    /// @notice Number of open funding demands and the sum of their `amount`: what borrowers are
-    ///         waiting for beyond what the pool can lend now.
-    function openDemand() external view returns (uint256 count, uint256 amount);
-
-    /// @notice Share of a filler's entry cost the borrower of demand `demandId` pays now, in
-    ///         bps: `maxCoverBps * min(now - postedAt, coverRamp) / coverRamp`, or `maxCoverBps`
-    ///         when `coverRamp` is 0. Zero for a demand that is not open or has expired.
-    function demandCoverBps(uint256 demandId) external view returns (uint256 coverBps);
-
-    /// @notice The flat fee, in assets, a borrower pays whoever's call fills its demand, for
-    ///         the gas of the funding. Owner-editable (`setDemandFillFee`). A demand keeps the
-    ///         fee in force when it was posted (`Demand.fillFee`).
-    function demandFillFee() external view returns (uint256);
-
-    /// @notice The longest a funding demand can stay open, in seconds: `postDemand` accepts no
-    ///         `expiry` later than this from now. It bounds how long one demand can hold back
-    ///         the draws behind it. Owner-editable (`setMaxDemandLifetime`).
-    function maxDemandLifetime() external view returns (uint64);
-
-    /// @notice Gas one deposit or one switch may spend on fundings: it fills demands, oldest
-    ///         first, for as long as the sum of their `fillGas` stays within this budget.
-    ///         Owner-editable (`setDemandGasBudget`). 0: deposits and switches fill nothing,
-    ///         and only `processDemands` does.
-    function demandGasBudget() external view returns (uint256);
-
-    /// @notice What the oldest open demand is missing to be filled, in assets.
-    /// @dev Both figures are capital the pool must gain, after any entry fee. They are zero
-    ///      when the demand can be filled now, and when no demand is open.
-    /// @return demandId The oldest open demand, or 0.
-    /// @return liquidity Liquidity short of what `drawCapital(amount)` needs: any deposit
-    ///         brings it.
-    /// @return juniorCapital Junior capital short of the Junior minimum after such a draw: only
-    ///         capital entering Junior brings it.
-    function demandShortfall()
-        external
-        view
-        returns (uint256 demandId, uint256 liquidity, uint256 juniorCapital);
-
-    /// @notice Cover shares a deposit of `assets` into `tranche` made now would earn: what
-    ///         `recordDeposit` would return for it. The vault's `previewDeposit` adds them to
-    ///         the deposit's own shares.
-    /// @dev The rule is on `postDemand`, "The preview". Reverts only
-    ///      `InsufficientGasForFill`, as the deposit would. Zero when no demand is open, when
-    ///      the deposit would leave the oldest demand short, and when that demand could
-    ///      already be filled without it.
-    /// @param tranche The tranche deposited into.
-    /// @param assets Assets of the deposit, entry fee included.
-    /// @param feeAssets Entry fee inside `assets`, as the vault would pass it to
-    ///        `recordDeposit`.
-    function previewCoverShares(Tranche tranche, uint256 assets, uint256 feeAssets)
-        external
-        view
-        returns (uint256 coverShares);
-
-    /// @notice Junior cover shares a switch from Senior to Junior moving `capitalMoved` made
-    ///         now would earn: the second value `switchTranche` would return for it. The
-    ///         Senior vault's `previewSwitchToJunior` adds them to the shares of the switch.
-    /// @dev By the same rule as `previewCoverShares` (`postDemand`, "The preview"), and with
-    ///      the same one revert. Zero unless the Junior minimum is what holds the oldest
-    ///      demand back and the switch brings enough Junior capital.
-    /// @param capitalMoved Realized value of the Senior shares the switch would burn.
-    function previewSwitchCoverShares(uint256 capitalMoved) external view returns (uint256 coverShares);
-
-    /// @notice The pool's borrow-rate model (`IRateModel`). Never zero: a pool is initialized
-    ///         with one and cannot be left without one. One pointer for the whole pool; each
-    ///         credit module reads it when it prices a loan and clamps the result to its own
-    ///         immutable bounds. Owner-editable (`setRateModel`).
-    function rateModel() external view returns (address);
-
-    /// @notice Minimum Junior first-loss cover, in bps of drawn capital. See `drawCapital`.
-    ///         The owner lowers it at once and raises it only after a delay
-    ///         (`setMinJuniorRatioBps`).
-    function minJuniorRatioBps() external view returns (uint16);
-
-    /// @notice A raise of `minJuniorRatioBps` that is waiting for its delay. `applicableAt == 0`
-    ///         when there is none.
-    function pendingMinJuniorRatioBps() external view returns (uint16 newBps, uint64 applicableAt);
-
-    /// @notice The plan's `k`: the share of the Senior tranche's credit interest paid to Junior
-    ///         for first-loss cover, in bps. Moves nothing while the pool has no Senior capital. Bounded by
-    ///         `maxRiskTransferBps`. The owner changes it only after a delay
-    ///         (`proposeRiskTransferBps`).
-    function riskTransferBps() external view returns (uint16);
-
-    /// @notice A change of `riskTransferBps` that is waiting for its delay. `applicableAt == 0`
-    ///         when there is none.
-    function pendingRiskTransferBps() external view returns (uint16 newBps, uint64 applicableAt);
-
-    /// @notice Share of positive idle yield taken as a performance fee, in bps.
-    function idlePerformanceFeeBps() external view returns (uint16);
-
-    /// @notice Cash the pool tries to keep outside the idle vault.
-    function cashBufferTarget() external view returns (uint256);
+    /// @notice The most a credit module could draw now by each of the two checks of
+    ///         `drawCapital`, funding demands left aside.
+    /// @dev The demand book reads it to tell whether a demand can be filled and what it is
+    ///      short of (`IDemandBook.demandShortfall`).
+    /// @return liquidity `availableLiquidity()` minus the current value of every redemption
+    ///         request that has matured and is not settled yet, floored at zero.
+    /// @return juniorCover The largest `p` for which `juniorCapital * 10_000 >=
+    ///         minJuniorRatioBps * (drawnCapital + p)`. `type(uint256).max` when the minimum
+    ///         is 0.
+    function drawHeadroom() external view returns (uint256 liquidity, uint256 juniorCover);
 
     /// @notice Status of a credit module, and when a PENDING module becomes activatable.
     function creditModuleStatus(address module)
@@ -804,7 +534,7 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///      does not restrict a draw, whatever the maturity of either. The pool can therefore
     ///      lend cash that a request maturing tomorrow will want; that request is then paid from
     ///      repayments, in queue order, before any later draw. The notice period guarantees the
-    ///      wait before a request can settle and what `projectedDrawCapacity` tells borrowers;
+    ///      wait before a request can settle and what `IFactoringLens.projectedDrawCapacity` tells borrowers;
     ///      it does not guarantee that the cash is there on the day of maturity.
     ///
     ///      Reverts `SubordinationBreached(currentBps, minBps)` when, after the draw,
@@ -815,12 +545,14 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///      Effects: pulls from the idle vault if cash is short; `drawnCapitalOf(msg.sender)`
     ///      and `drawnCapital` rise by `principal`; transfers `principal` assets to the caller.
     ///
-    ///      A draw outside a fill reverts `DemandsOpen` while a funding demand is open that
+    ///      Before either check and before any asset moves, PoolCore tells the demand book
+    ///      of the draw (`IDemandBook.onDraw`), and a draw the book refuses reverts. A draw
+    ///      outside a fill reverts `IDemandBook.DemandsOpen` while a funding demand is open that
     ///      can still be filled: the demands asked first, and no draw passes ahead of the
     ///      queue. Demands at the head that can no longer be filled (expired, or of a module
     ///      that is not ACTIVE) do not count and are removed by the call. Inside the fill of a
     ///      demand, the draws of the module being filled are subject to the same two checks
-    ///      and may not exceed the demand's `amount` in total (`DrawExceedsDemand`).
+    ///      and may not exceed the demand's `amount` in total (`IDemandBook.DrawExceedsDemand`).
     /// @param principal Assets to draw. For the invoice module this is the invoice's
     ///        `fundedAmountGross`.
     /// @param expectedMaturity Timestamp by which the module expects the principal back.
@@ -851,17 +583,18 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///      loss raises `expectedRecovery` of the tranche that bears it by `recoveryStartBps`
     ///      of the loss.
     ///
-    ///      PoolCore takes no part in insurance; it only names the insurer (`insurer()`). A credit
-    ///      module that offers insurance counts the insurer's payout in `principalReturned`; who may
-    ///      trigger that, and when, is the module's rule (`IInvoiceFactoringModule`).
+    ///      PoolCore takes no part in insurance; the pool only names the insurer
+    ///      (`IPoolSettings.insurer`). A credit module that offers insurance counts the insurer's
+    ///      payout in `principalReturned`; who may trigger that, and when, is the module's rule
+    ///      (`IInvoiceFactoringModule`).
     ///
     ///      Interest routing (plan section 5):
     ///      - No reward distributor: the interest is split between the tranches by WaterfallMath and
     ///        added to tranche capital.
     ///      - With a reward distributor: the same split is computed and the interest is transferred
     ///        to it with `notifyReward(seniorAmount, juniorAmount)`. Tranche capital is unchanged.
-    ///      The split applies `riskTransferBps` to the whole realized interest: Senior receives its
-    ///      pro-rata share less `riskTransferBps` of that share, and Junior the rest. (The plan's
+    ///      The split applies `IPoolSettings.riskTransferBps` to the whole realized interest: Senior receives its
+    ///      pro-rata share less `IPoolSettings.riskTransferBps` of that share, and Junior the rest. (The plan's
     ///      formula applies it to the spread over the idle rate, which this call does not carry.)
     ///
     ///      Senior's loss before Junior's interest. Junior carries the first loss, so it earns
@@ -924,208 +657,24 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     function recoverLoss(uint256 recoveredAssets) external;
 
     // ------------------------------------------------------------------
-    // Funding demands
-    // ------------------------------------------------------------------
-    // A draw the pool cannot make reverts and leaves no trace. A demand is the trace: a credit
-    // module posts the capital it is waiting for, anyone can read it, and the deposit that
-    // brings the missing capital funds it in the same call. To bring that deposit in, the
-    // borrower pays part of what entering the pool costs the depositor: the cover.
-
-    /// @notice Posts a funding demand for `amount` assets. Credit module only.
-    /// @dev Caller must be an ACTIVE credit module (`CreditModuleNotActive`). Reverts
-    ///      `ZeroAmount` for a zero `amount`, and
-    ///      `ParameterOutOfBounds` when `maxCoverBps > 10_000`, `expiry <= block.timestamp` or
-    ///      `expiry > block.timestamp + maxDemandLifetime`. Moves no asset and changes no
-    ///      capital and no price. Ids rise by one from 1, in posting order.
-    ///
-    ///      Order. Demands are filled oldest first and none is passed over: a demand is filled
-    ///      only when every older one has left the queue. And the queue comes before any
-    ///      direct draw: while a demand is open, no credit module can draw outside a fill
-    ///      (`drawCapital`, `DemandsOpen`). The capital that arrives goes to the demands in
-    ///      the order they asked. So that one demand the pool cannot fill does not hold back
-    ///      the others for long, a demand lives at most `maxDemandLifetime`, its module can
-    ///      cancel it, and the pool owner can remove it (`removeDemand`).
-    ///
-    ///      When a demand can be filled. When `drawCapital(amount)` by its module would pass
-    ///      its two checks now: the liquidity not held for matured redemption requests, and
-    ///      the Junior minimum. `demandShortfall` reports what is missing.
-    ///
-    ///      Who fills it. PoolCore, at the end of `recordDeposit`, so with every deposit into
-    ///      either vault, at the end of `switchTranche`, so with every switch from Senior to
-    ///      Junior, and in `processDemands`, which anyone can call. There is no call to fill a
-    ///      demand: an investor deposits or switches as always.
-    ///
-    ///      A fill, of the oldest demand, in this order:
-    ///      1. PoolCore works out the cover (below) and calls
-    ///         `ICreditModule.fillDemand(demandId, charge)` on the demand's module, with
-    ///         `fillGas` gas. `charge` is the cover plus the demand's `fillFee`.
-    ///      2. In that call the module funds its borrower as it would in a direct funding,
-    ///         except that the borrower receives `charge` less. It draws with `drawCapital`:
-    ///         more than zero, and at most `amount` in total.
-    ///      3. PoolCore pulls `charge` assets from the module, adds the cover to the capital of
-    ///         the tranche the deposit went into (`CapitalChangeReason.DEMAND_COVER`) and has
-    ///         that vault mint the cover shares to the deposit's receiver
-    ///         (`ITrancheVault.mintForCover`).
-    ///      4. PoolCore pays the `fillFee` to the filler: the account whose call triggered the
-    ///         fill.
-    ///      The demand leaves the queue and `DemandFilled` is emitted. `surplus` (invariant
-    ///      SOL-1) does not change: cash falls by the draw less the cover, drawn capital rises
-    ///      by the draw and tranche capital by the cover.
-    ///
-    ///      A deposit plans its fills before it makes any. Once its capital is booked and its
-    ///      shares are minted, PoolCore walks the open demands, oldest first, and asks the
-    ///      module of each one the deposit can fill what the fill would draw:
-    ///      `ICreditModule.previewFillDemand(demandId, charge)`, with `fillGas` gas. An answer
-    ///      of 0, or a call that reverts, means the funding would fail: the demand is removed
-    ///      (`DemandRemoved`, `WOULD_FAIL`) without a call to `fillDemand`. Any other answer
-    ///      puts the fill in the plan, and the walk goes on with the liquidity and the
-    ///      capital the pool will have after it. Every module so answers on the state before
-    ///      the first fill, which is the state it answers on for the vault's
-    ///      `previewDeposit`. PoolCore then makes the planned fills, in order. A demand whose
-    ///      invoice was paid, cancelled or refused since it was posted therefore never makes
-    ///      a deposit fail.
-    ///
-    ///      A fill is all or nothing, and in a deposit or a switch one that fails reverts the
-    ///      whole call. A fill fails when the module reverts, draws another amount than it
-    ///      answered, or leaves PoolCore unable to pull the charge. A deposit therefore mints
-    ///      exactly what the vault's `previewDeposit` returned for it, or reverts, as
-    ///      ERC-4626 requires ("The preview"). The price: a demand whose module answers yes
-    ///      and whose fill fails blocks every deposit and switch that would fill it, until it
-    ///      expires, its module cancels it or the pool owner removes it (`removeDemand`). A
-    ///      correct module never answers yes to a fill that then fails for a reason it could
-    ///      read. It can still happen between two demands: the first, once funded, makes the
-    ///      second fail, by using up a limit of the underwriter module for instance. Every
-    ///      deposit that would fill both then reverts; one that fills the first alone goes
-    ///      through, and the second is removed on its module's next answer.
-    ///      `processDemands` has nothing to preview: it asks each module right before its
-    ///      fill, and does not revert on a failed fill. Everything the fill did is undone and
-    ///      the demand is removed (`FILL_FAILED`), which is how anyone clears such a demand
-    ///      once the pool has the capital for it.
-    ///      Gas. PoolCore asks a module, and starts a fill, only with `fillGas` gas left for
-    ///      the call, and reverts the whole call otherwise (`InsufficientGasForFill`), so
-    ///      that nobody can have a demand removed by sending too little gas.
-    ///
-    ///      The fill fee. A funding runs inside someone else's deposit, and that depositor
-    ///      pays its gas. The fee repays it: a flat amount per demand, in the pool asset, set
-    ///      by the pool owner (`setDemandFillFee`) and fixed for a demand when it is posted.
-    ///      The borrower pays it out of its advance, as it pays the cover. The filler is the
-    ///      caller of the vault's `deposit` or `switchToJunior`, or the caller of
-    ///      `processDemands`. A fee PoolCore cannot pay reverts the whole call and is not a
-    ///      failed fill, so an account that cannot receive the asset cannot have a demand
-    ///      removed.
-    ///
-    ///      A demand is removed without a call to its module when it has expired
-    ///      (`EXPIRED`) and when its module is no longer ACTIVE (`MODULE_NOT_ACTIVE`).
-    ///
-    ///      While a fill runs, PoolCore, the vaults and the queue accept one call only:
-    ///      `drawCapital` from the module being filled. The deposit that triggered the fill is
-    ///      complete before the fill starts: its capital is booked and its shares are minted.
-    ///
-    ///      The cover. A deposit of `x` assets into a vault bears, on entry,
-    ///        entryCost(x) = fee(x) + (x - fee(x)) * (A + E) / (C + A + E)
-    ///      where `fee(x)` is the vault's entry fee, `C` the tranche's capital, `A` its
-    ///      accrued, unrealized interest (`trancheAccruedInterest`) and `E` its
-    ///      `expectedRecovery`: the entry fee, and the deposit's share of the interest that
-    ///      accrued and of the recoveries the deposit price counts on. It is the distance
-    ///      between the deposit price and the realized share price (`unrecoveredLoss`, "Two
-    ///      prices"). In a pool without a reward distributor the deposit pays both shares in
-    ///      its price, and `entryCost(x)` is `x` less the realized value of the shares the
-    ///      deposit itself mints (`vault.convertToAssets` of them, cover shares left out). In
-    ///      a pool with one the price leaves the accrued interest out and the distributor
-    ///      holds the depositor's rewards back by the same share (invariant RWD-12). The cost
-    ///      is the same in both kinds of pool, and so is the cover. In a tranche whose
-    ///      expected recovery is large against its capital the cost is most of the deposit,
-    ///      and `maxCoverBps` bounds the borrower's share of it. The borrower pays a share of
-    ///      the cost that rises with the age of the demand:
-    ///        coverBps = maxCoverBps * min(now - postedAt, coverRamp) / coverRamp
-    ///        cover    = entryCost(coveredAssets) * coverBps / 10_000, rounded down
-    ///      (`coverBps` is `maxCoverBps` when `coverRamp` is 0). `coveredAssets` is the part of
-    ///      the deposit the demand needed: the smallest amount the deposit could have been for
-    ///      the demand to be fillable, less what the demands filled before it in the same call
-    ///      needed. A deposit therefore earns cover only on a demand it made fillable, and
-    ///      only on the part of it that was needed: nothing on a demand that could already be
-    ///      filled before it, and nothing for a deposit that leaves the demand short. In
-    ///      `processDemands` there is no deposit and the cover is 0.
-    ///
-    ///      Cover shares are what a deposit of `cover` assets with no entry fee would mint, at
-    ///      the vault's deposit price as it stands before the fill, rounded down. The holders
-    ///      already in the tranche pay nothing: the cover's assets come from the borrower, and
-    ///      neither the realized share price nor the deposit price of the tranche falls.
-    ///
-    ///      A switch from Senior to Junior. It fills demands as a deposit does and earns cover
-    ///      by the same rule, with the capital it moves in place of the deposit's assets and
-    ///      the Junior vault's `entryCost`. A switch brings Junior capital and no liquidity,
-    ///      so it makes a demand fillable only when the Junior minimum is what refuses the
-    ///      draw, and it earns nothing in any other case. Unlike a deposit, a switch pays no
-    ///      entry fee and keeps its accrued interest (`switchTranche`): its cover is a reward
-    ///      for taking the first loss, of the size a Junior deposit filling the same demand
-    ///      would have earned. The
-    ///      cover shares are Junior shares, minted to the switch's receiver.
-    ///
-    ///      How many. Each demand states the rough gas cost of its funding (`fillGas`), and
-    ///      the pool owner sets a budget (`demandGasBudget`). One deposit or switch fills
-    ///      demands for as long as the sum of their `fillGas` stays within the budget, and
-    ///      stops at the first that would exceed it; that one waits for the next deposit or
-    ///      for `processDemands`, which is bounded by its own argument and not by the budget.
-    ///      A demand counts for its `fillGas` whether it is filled or removed on its module's
-    ///      answer, and the module is given that much gas for its answer and again for the
-    ///      fill. A deposit can therefore fund several invoices, and what it can cost in gas
-    ///      is known in advance: at most twice the budget.
-    ///
-    ///      The preview. `previewCoverShares` returns the cover shares a deposit made now
-    ///      would earn, and the vault's `previewDeposit` includes them. PoolCore walks the
-    ///      open demands as the deposit would, by the rules above, and asks the same question
-    ///      of each module: an answer of 0, or a call that reverts, is a demand the deposit
-    ///      would remove, which gives no cover; any other answer is a fill, with its cover.
-    ///      A deposit in the same transaction mints exactly what was previewed, or reverts:
-    ///      the preview and the deposit ask the same modules the same questions on the same
-    ///      state, and the deposit reverts unless every planned fill does what was answered.
-    ///      A switch from Senior to Junior is previewed by the same rule:
-    ///      `previewSwitchCoverShares`, which the Senior vault's `previewSwitchToJunior`
-    ///      includes.
-    /// @param amount The most the module will draw when the demand is filled. Non-zero.
-    /// @param maxCoverBps The most the borrower pays of a filler's entry cost, in bps. 0: no
-    ///        cover.
-    /// @param coverRamp Seconds over which the cover rises from 0 to `maxCoverBps`. 0: the
-    ///        cover is `maxCoverBps` from the start.
-    /// @param expiry Timestamp from which the demand is no longer filled.
-    /// @param fillGas Gas the module's `fillDemand` needs at most, and its
-    ///        `previewFillDemand`. A fill that runs out of it fails.
-    /// @return demandId The new demand's id.
-    function postDemand(uint256 amount, uint16 maxCoverBps, uint32 coverRamp, uint64 expiry, uint32 fillGas)
-        external
-        returns (uint256 demandId);
-
-    /// @notice Removes an open demand. Only the credit module that posted it
-    ///         (`Unauthorized(caller, PoolRoles.CREDIT_MODULE)`).
-    /// @dev Reverts `DemandNotOpen` when the demand is not open. Works whatever the module's
-    ///      status. Emits `DemandRemoved` with `CANCELLED`.
-    function cancelDemand(uint256 demandId) external;
-
-    /// @notice Removes an open demand. Pool owner only.
-    /// @dev The owner's way to clear a demand that holds the queue back. Reverts
-    ///      `DemandNotOpen` when the demand is not open. Emits `DemandRemoved` with
-    ///      `REMOVED_BY_OWNER`.
-    function removeDemand(uint256 demandId) external;
-
-    // ------------------------------------------------------------------
     // TrancheVault calls
     // ------------------------------------------------------------------
 
     /// @notice Books a deposit the calling TrancheVault has just transferred into PoolCore.
     /// @dev Caller must be one of the pool's TrancheVaults (`Unauthorized(caller, PoolRoles.TRANCHE_VAULT)`).
     ///      Reverts `TrancheNotOpen(SENIOR)` when the caller is the Senior vault and the Senior
-    ///      tranche is not open (`seniorOpen`).
+    ///      tranche is not open (`IPoolSettings.seniorOpen`).
     ///      The vault transfers `assets` from the depositor to PoolCore, then calls this. The
     ///      vault's tranche capital rises by `assets - feeAssets`, and PoolCore credits `feeAssets`
     ///      to the fee escrow, the registry's `protocolTrancheFeeShareBps` of it (read in this
     ///      call, rounded down) to `Payees.PROTOCOL_FEE` and the rest to `Payees.ADMIN_FEE`,
     ///      approving the escrow for exactly that amount. Ends by settling matured redemption
     ///      requests, and
-    ///      then by filling the funding demands this deposit lets it fill (`postDemand`); a
+    ///      then by having the demand book fill the funding demands this deposit lets the pool
+    ///      fill (`IDemandBook.fillForDeposit`, rules on `IDemandBook.postDemand`); a
     ///      fill that fails reverts this call, and the deposit with it. The vault mints the
     ///      deposit's shares before it calls this, so the deposit is complete and every price
-    ///      is final when PoolCore settles and fills.
+    ///      is final when PoolCore settles and the demand book fills.
     /// @param assets Assets the vault transferred in, entry fee included.
     /// @param feeAssets Entry fee inside `assets`, computed by the vault from its `feeConfig`,
     ///        rounded up. At most `assets`.
@@ -1133,7 +682,7 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///        deposit fills go to it.
     /// @param receiver Account the deposit's shares were minted to; cover shares go to it.
     /// @return coverShares Cover shares PoolCore had the vault mint to `receiver` for the
-    ///         demands this deposit filled. Zero when it earned no cover.
+    ///         demands this deposit filled (`bookCover`). Zero when it earned no cover.
     function recordDeposit(uint256 assets, uint256 feeAssets, address sender, address receiver)
         external
         returns (uint256 coverShares);
@@ -1174,7 +723,7 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///      - Junior to Senior: `accruedMoved` is what the capital accrues at the Senior rate.
     ///        The first-loss premium accrued on interest not yet realized stays in Junior, with
     ///        the holders who carry the first loss until that interest is paid. Example: Senior
-    ///        800, Junior 200, `riskTransferBps` 2_000, 50 of accrued interest (Senior's part
+    ///        800, Junior 200, `IPoolSettings.riskTransferBps` 2_000, 50 of accrued interest (Senior's part
     ///        32, Junior's 18). A holder of half of Junior (100 of capital, 9 accrued) switches:
     ///        100 of capital moves, Senior's accrued part rises to 36, and the holder receives
     ///        Senior shares worth 104. The other 5 stay with the remaining Junior holders.
@@ -1186,8 +735,9 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///      so this direction needs no notice. Capital leaving Junior removes cover: the other
     ///      direction is a request that waits the notice period (`settleSwitch`).
     ///
-    ///      Ends, once the Junior shares are minted, by filling the funding demands this switch
-    ///      lets PoolCore fill (`postDemand`, "A switch from Senior to Junior").
+    ///      Ends, once the Junior shares are minted, by having the demand book fill the funding
+    ///      demands this switch lets the pool fill (`IDemandBook.fillForSwitch`, rules on
+    ///      `IDemandBook.postDemand`, "A switch from Senior to Junior").
     /// @param account The investor switching; the fill fees of the demands the switch fills
     ///        go to it.
     /// @param receiver Account that receives the Junior shares.
@@ -1277,6 +827,34 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     function payClaim(uint256 requestId, address receiver, uint256 assets) external;
 
     // ------------------------------------------------------------------
+    // Demand book calls
+    // ------------------------------------------------------------------
+
+    /// @notice Books the cover of a filled funding demand: adds `coverAssets` to the capital of
+    ///         `tranche` and has its vault mint the cover shares to `receiver`. Demand book
+    ///         only (`Unauthorized(caller, PoolRoles.DEMAND_BOOK)`), inside a fill.
+    /// @dev The one way the demand book changes the pool's books (invariant DMD-16). PoolCore
+    ///      pulls `coverAssets` of `asset()` from the demand book, which approves it for
+    ///      exactly that amount immediately before the call; capital of `tranche` rises by
+    ///      `coverAssets` (`CapitalChangeReason.DEMAND_COVER`); and PoolCore calls the vault's
+    ///      `mintForCover` for the shares a deposit of `coverAssets` with no entry fee would
+    ///      mint at the vault's deposit price, rounded down. That is the price before the
+    ///      fill: a draw moves no price. PoolCore works the shares out itself. The demand book
+    ///      states assets and never shares, so it can add capital to a tranche and cannot
+    ///      dilute it. A call with zero `coverAssets` does nothing and returns 0.
+    ///
+    ///      Reverts outside a fill that PoolCore started (`IDemandBook.fillForDeposit`,
+    ///      `IDemandBook.fillForSwitch`, `IDemandBook.process`), and `TrancheHasNoValue` when the
+    ///      tranche cannot be priced.
+    /// @param tranche The tranche the deposit went into; JUNIOR for a switch.
+    /// @param receiver Account the cover shares are minted to.
+    /// @param coverAssets The cover, in assets.
+    /// @return coverShares Shares minted to `receiver`.
+    function bookCover(Tranche tranche, address receiver, uint256 coverAssets)
+        external
+        returns (uint256 coverShares);
+
+    // ------------------------------------------------------------------
     // Permissionless keeper entrypoints (idempotent: a no-op returns zero, never reverts)
     // ------------------------------------------------------------------
 
@@ -1298,7 +876,10 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///      batch that pays invoices a V3 pool is the creditor of adds this call after the
     ///      payments, in the same transaction: the liquidity they brought then goes to the
     ///      waiting demands at once.
-    ///      Fills as `postDemand` describes, with no cover; the fill fees go to the caller,
+    ///      PoolCore passes the call to the demand book (`IDemandBook.process`) with its caller
+    ///      as the filler, so that this fill too runs inside a PoolCore call and under its
+    ///      reentrancy lock.
+    ///      Fills as `IDemandBook.postDemand` describes, with no cover; the fill fees go to the caller,
     ///      which is what pays a keeper to make this call. It asks the module of each demand
     ///      it visits, whether or not the pool has the capital for it, and removes the demand
     ///      on an answer of 0: anyone can so clear a demand that can no longer be funded,
@@ -1311,7 +892,7 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///         module answered would fail, or whose fill failed.
     function processDemands(uint256 maxDemands) external returns (uint256 filled, uint256 removed);
 
-    /// @notice Moves cash above `cashBufferTarget` into the idle vault, or pulls from the idle vault
+    /// @notice Moves cash above `IPoolSettings.cashBufferTarget` into the idle vault, or pulls from the idle vault
     ///         to restore the buffer. Parks no more than the idle vault accepts
     ///         (`idleVault.maxDeposit`). No-op when nothing needs to move or nothing can, which
     ///         is always the case with an empty idle vault.
@@ -1320,7 +901,7 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     function rebalanceIdle() external returns (uint256 assetsIn, uint256 assetsOut);
 
     /// @notice Books idle-vault yield since the last harvest and takes the performance fee.
-    /// @dev A positive yield, net of `idlePerformanceFeeBps`, is split between the tranches pro rata
+    /// @dev A positive yield, net of `IPoolSettings.idlePerformanceFeeBps`, is split between the tranches pro rata
     ///      to capital. The fee is paid in the asset: the registry's
     ///      `protocolPerformanceFeeShareBps` of it, read in this call and rounded down, is
     ///      credited to the pool role `Payees.PROTOCOL_FEE` in the fee escrow and
@@ -1339,7 +920,8 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     function harvestIdleYield() external returns (int256 grossYield);
 
     // ------------------------------------------------------------------
-    // Owner and DAO configuration (plan section 10). The DAO is `IProtocolRegistry.bullaDao()`.
+    // Owner and DAO configuration (plan section 10). The owner is `IPoolSettings.owner()`, the DAO
+    // `IProtocolRegistry.bullaDao()`. Every other setting of the pool is on `IPoolSettings`.
     // ------------------------------------------------------------------
 
     /// @notice Proposes a credit module. Owner only.
@@ -1381,98 +963,4 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///      accepts nothing at the moment. The empty vault holds nothing and has no owner, so
     ///      one per asset serves every pool.
     function setIdleVault(address newIdleVault) external;
-
-    /// @notice Sets the cash buffer target. Owner only.
-    function setCashBufferTarget(uint256 newTarget) external;
-
-    /// @notice Sets the rate model credit modules read. Owner only. Reverts `ZeroAddress` for
-    ///         the zero address: a pool always has a rate model. A loan already priced keeps
-    ///         its rate.
-    function setRateModel(address newRateModel) external;
-
-    /// @notice Sets the minimum Junior ratio. Owner only. Bounded below by `minJuniorRatioFloor`
-    ///         and above by 10_000 (`ParameterOutOfBounds`).
-    /// @dev The two directions are not treated alike, because they do not affect the same people.
-    ///      - `newBps` at or below the current value applies at once, and drops a pending raise.
-    ///        A lower minimum takes nothing from a borrower. For investors it is bounded by the
-    ///        immutable `minJuniorRatioFloor`.
-    ///      - `newBps` above the current value is only recorded. It can be applied with
-    ///        `applyMinJuniorRatioBps` once 3 days plus the queue's `noticePeriod` at the time of
-    ///        this call have elapsed. A higher minimum lowers what borrowers can draw, so they
-    ///        learn of it at least a notice period ahead (invariant NTC-24). A new proposal
-    ///        replaces the pending one and starts the delay again.
-    function setMinJuniorRatioBps(uint16 newBps) external;
-
-    /// @notice Applies the pending raise of `minJuniorRatioBps`. Callable by anyone once its
-    ///         delay has elapsed (`ChangeTimelocked` before, `NoPendingChange` if there is none).
-    function applyMinJuniorRatioBps() external;
-
-    /// @notice Proposes a new `riskTransferBps`. Owner only. Bounded by `maxRiskTransferBps`
-    ///         (`ParameterOutOfBounds`).
-    /// @dev Never applies at once, in either direction: a higher `k` takes interest from Senior
-    ///      and a lower one takes it from Junior. The change can be applied with
-    ///      `applyRiskTransferBps` once 3 days plus the queue's `noticePeriod` at the time of this
-    ///      call have elapsed, the delay of a new credit module: an investor has 3 days to see
-    ///      the proposal and give notice, and that notice matures before the change applies. A new
-    ///      proposal replaces the pending one and starts the delay again; proposing the current
-    ///      value drops the pending change.
-    function proposeRiskTransferBps(uint16 newBps) external;
-
-    /// @notice Applies the pending change of `riskTransferBps`. Callable by anyone once its delay
-    ///         has elapsed (`ChangeTimelocked` before, `NoPendingChange` if there is none).
-    function applyRiskTransferBps() external;
-
-    /// @notice Proposes to open the Senior tranche of a pool that was created with a Senior
-    ///         vault and has run as a single-tranche (Junior only) pool so far. Owner only.
-    /// @dev Reverts `TrancheNotConfigured(SENIOR)` in a pool with no Senior vault: such a pool
-    ///      stays Junior only for good, which its investors can read from `getTopology()` on
-    ///      the day it is created. Does nothing when the tranche is already open.
-    ///
-    ///      Why a delay. Opening Senior changes what a Junior share is: Junior becomes the
-    ///      first-loss cover of Senior capital, earns the premium `k` for it, is held by the
-    ///      Junior minimum when it exits (`settleRequest`), settles after Senior requests, and
-    ///      pays Senior's loss back out of its interest (`returnCapital`). So the opening can
-    ///      be applied with `applySeniorOpening` only once 3 days plus the queue's
-    ///      `noticePeriod` at the time of this call have elapsed, the delay of a new credit
-    ///      module: a Junior holder has 3 days to see the proposal and give notice, and that
-    ///      notice matures before the tranche opens. A new proposal restarts the delay.
-    ///
-    ///      `riskTransferBps` and `minJuniorRatioBps` are not part of the proposal. They have
-    ///      no effect while there is no Senior capital and keep their own rules and delays;
-    ///      an owner who wants other values at the opening proposes them in the same block.
-    ///      The Senior vault's fees and deposit permissions are set on that vault.
-    function proposeSeniorOpening() external;
-
-    /// @notice Withdraws the pending proposal to open the Senior tranche. Owner only.
-    ///         `NoPendingChange` if there is none.
-    function cancelSeniorOpening() external;
-
-    /// @notice Opens the Senior tranche. Callable by anyone once the delay of the proposal has
-    ///         elapsed (`ChangeTimelocked` before, `NoPendingChange` if there is none).
-    /// @dev Moves nothing: no balance, no capital account and no price changes in this call.
-    ///      From the next call on the Senior vault takes deposits and Junior holders can
-    ///      request a switch to Senior. A tranche that is open never closes.
-    function applySeniorOpening() external;
-
-    /// @notice Sets the idle performance fee. Owner only. Bounded by `maxFeeBps`.
-    function setIdlePerformanceFeeBps(uint16 newBps) external;
-
-    /// @notice Sets the admin fee recipient. Owner only. Non-zero.
-    function setAdminFeeRecipient(address newRecipient) external;
-
-    /// @notice Sets the pool's insurer. Owner only, as V2.2. Zero means the pool has no insurance.
-    function setInsurer(address newInsurer) external;
-
-    /// @notice Sets `demandGasBudget`. Owner only. Sized to the gas of the credit modules'
-    ///         fundings: a budget below a module's `fillGas` leaves that module's demands to
-    ///         `processDemands`.
-    function setDemandGasBudget(uint256 newBudget) external;
-
-    /// @notice Sets `maxDemandLifetime`. Owner only. Takes effect for demands posted from now
-    ///         on; an open demand keeps its `expiry`.
-    function setMaxDemandLifetime(uint64 newLifetime) external;
-
-    /// @notice Sets `demandFillFee`. Owner only. Takes effect for demands posted from now on;
-    ///         an open demand keeps its fee.
-    function setDemandFillFee(uint256 newFee) external;
 }
