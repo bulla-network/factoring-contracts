@@ -37,7 +37,7 @@ interface IRewardDistributor is IRewardHook {
     ///         PoolCore only.
     /// @dev PoolCore transfers `seniorAmount + juniorAmount` of `interestToken()` to this contract
     ///      before calling, in the same call. It pushes the tokens: PoolCore never grants the
-    ///      distributor an allowance. `juniorAmount` is zero in a single-tranche pool.
+    ///      distributor an allowance. `seniorAmount` is zero in a single-tranche pool.
     /// @param seniorAmount Interest for the holders of Senior shares. While Senior has an
     ///        unrecovered loss it includes what Junior would have received
     ///        (`IPoolCore.returnCapital`, "Senior's loss before Junior's interest").
