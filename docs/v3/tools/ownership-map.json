@@ -42,7 +42,7 @@
           "FeeEscrow"
         ],
         "v3": "IFeeEscrow.poolRoleBalance(Payees.ADMIN_FEE)",
-        "note": "The module credits admin fee and spread to the fee escrow when it books them and keeps no balance. One balance per pool. Paid to IPoolCore.adminFeeRecipient() at claim."
+        "note": "The module credits admin fee and spread to the fee escrow when it books them and keeps no balance. One balance per pool. Paid to IPoolSettings.adminFeeRecipient() at claim."
       },
       "assetAddress": {
         "to": [
@@ -99,7 +99,7 @@
           "REMOVED"
         ],
         "v3": "",
-        "note": "No V3 equivalent. In V2.2 it was an owner-set figure that no formula read (each approval carried the underwriter's rate). In V3 the rate of every approval is the quote of the pool's rate model (IPoolCore.rateModel)."
+        "note": "No V3 equivalent. In V2.2 it was an owner-set figure that no formula read (each approval carried the underwriter's rate). In V3 the rate of every approval is the quote of the pool's rate model (IPoolSettings.rateModel)."
       },
       "gracePeriodDays": {
         "to": [
@@ -224,10 +224,10 @@
       },
       "insurer": {
         "to": [
-          "PoolCore"
+          "PoolSettings"
         ],
-        "v3": "IPoolCore.insurer()",
-        "note": "Stored once on PoolCore for the whole pool and set by the pool owner; credit modules read it. Optional: a zero insurer means the pool has no insurance and the Junior tranche is the first loss."
+        "v3": "IPoolSettings.insurer()",
+        "note": "Stored once on the pool's settings contract for the whole pool and set by the pool owner; credit modules read it. Optional: a zero insurer means the pool has no insurance and the Junior tranche is the first loss."
       },
       "insuranceFeeBps": {
         "to": [
@@ -273,10 +273,10 @@
       },
       "_owner": {
         "to": [
-          "PoolCore"
+          "PoolSettings"
         ],
-        "v3": "IPoolCore.owner()",
-        "note": "One owner per pool, stored on PoolCore; other modules read it."
+        "v3": "IPoolSettings.owner()",
+        "note": "One owner per pool, stored on the pool's settings contract; PoolCore and the other modules read it."
       },
       "_asset": {
         "to": [
@@ -518,7 +518,7 @@
           "FeeEscrow"
         ],
         "v3": "IFeeEscrow.claimPoolRole(Payees.ADMIN_FEE)",
-        "note": "Callable by anyone; pays IPoolCore.adminFeeRecipient() instead of msg.sender."
+        "note": "Callable by anyone; pays IPoolSettings.adminFeeRecipient() instead of msg.sender."
       },
       "setBullaDaoAddress(address)": {
         "to": [
@@ -574,13 +574,13 @@
           "REMOVED"
         ],
         "v3": "",
-        "note": "No V3 equivalent: see targetYieldBps. The owner changes pricing with IPoolCore.setRateModel."
+        "note": "No V3 equivalent: see targetYieldBps. The owner changes pricing with IPoolSettings.setRateModel."
       },
       "setInsurer(address)": {
         "to": [
-          "PoolCore"
+          "PoolSettings"
         ],
-        "v3": "IPoolCore.setInsurer",
+        "v3": "IPoolSettings.setInsurer",
         "note": "Owner only, as V2.2. The new insurer also receives what the previous one had not claimed from the fee escrow."
       },
       "setInsuranceParams(uint16,uint16,uint16)": {
@@ -595,7 +595,7 @@
           "FeeEscrow"
         ],
         "v3": "IFeeEscrow.claimPoolRole(Payees.INSURER)",
-        "note": "Callable by anyone; pays the pool's insurer (IPoolCore.insurer())."
+        "note": "Callable by anyone; pays the pool's insurer (IPoolSettings.insurer())."
       },
       "previewImpair(uint256)": {
         "to": [
@@ -656,21 +656,21 @@
       },
       "owner()": {
         "to": [
-          "PoolCore"
+          "PoolSettings"
         ],
-        "v3": "IPoolCore.owner()",
+        "v3": "IPoolSettings.owner()",
         "note": ""
       },
       "renounceOwnership()": {
         "to": [
-          "PoolCore"
+          "PoolSettings"
         ],
         "v3": "renounceOwnership",
         "note": "OpenZeppelin Ownable, as V2.2."
       },
       "transferOwnership(address)": {
         "to": [
-          "PoolCore"
+          "PoolSettings"
         ],
         "v3": "transferOwnership",
         "note": "OpenZeppelin Ownable, as V2.2."
@@ -890,10 +890,10 @@
       },
       "InsurerChanged": {
         "to": [
-          "PoolCore"
+          "PoolSettings"
         ],
-        "v3": "IPoolCore.InsurerChanged",
-        "note": "Emitted by PoolCore."
+        "v3": "IPoolSettings.InsurerChanged",
+        "note": "Emitted by the pool's settings contract."
       },
       "InvoiceApproved": {
         "to": [
@@ -939,10 +939,10 @@
       },
       "OwnershipTransferred": {
         "to": [
-          "PoolCore"
+          "PoolSettings"
         ],
         "v3": "OwnershipTransferred",
-        "note": "One owner per pool, on PoolCore."
+        "note": "One owner per pool, on the pool's settings contract."
       },
       "ProtocolFeeBpsChanged": {
         "to": [
@@ -977,7 +977,7 @@
           "REMOVED"
         ],
         "v3": "",
-        "note": "No V3 equivalent: see targetYieldBps. A change of rate model emits IPoolCore.RateModelChanged."
+        "note": "No V3 equivalent: see targetYieldBps. A change of rate model emits IPoolSettings.RateModelChanged."
       },
       "Transfer": {
         "to": [
@@ -1042,9 +1042,9 @@
       },
       "_owner": {
         "to": [
-          "PoolCore"
+          "PoolSettings"
         ],
-        "v3": "IPoolCore.owner()",
+        "v3": "IPoolSettings.owner()",
         "note": "The queue has no owner of its own; proposeNoticePeriod authorizes against the pool owner."
       }
     },
@@ -1165,24 +1165,24 @@
       },
       "owner()": {
         "to": [
-          "PoolCore"
+          "PoolSettings"
         ],
-        "v3": "IPoolCore.owner()",
+        "v3": "IPoolSettings.owner()",
         "note": ""
       },
       "renounceOwnership()": {
         "to": [
-          "PoolCore"
+          "PoolSettings"
         ],
         "v3": "renounceOwnership",
-        "note": "On PoolCore only."
+        "note": "On the pool's settings contract only."
       },
       "transferOwnership(address)": {
         "to": [
-          "PoolCore"
+          "PoolSettings"
         ],
         "v3": "transferOwnership",
-        "note": "On PoolCore only."
+        "note": "On the pool's settings contract only."
       }
     },
     "events": {

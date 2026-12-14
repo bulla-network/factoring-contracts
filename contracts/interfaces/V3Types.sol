@@ -9,7 +9,7 @@ pragma solidity ^0.8.20;
 ///         is JUNIOR only: its holders take the first loss with no tranche beneath them, which
 ///         is what Junior means. Such a pool has no Senior capital, either because it has no
 ///         Senior vault (`seniorVault == address(0)`, for good) or because its Senior tranche
-///         has not been opened yet (`IPoolCore.seniorOpen`).
+///         has not been opened yet (`IPoolSettings.seniorOpen`).
 /// @dev Two tranches are fixed in the ABI because the waterfall (WaterfallMath) is defined for two:
 ///      one first-loss tranche under one protected tranche. With no Senior capital every rule
 ///      of the waterfall holds as written, with no special case: all interest and every loss

@@ -80,7 +80,7 @@ import {IUnderwriterModule} from "./IUnderwriterModule.sol";
 ///        `Payees.ADMIN_FEE`.
 ///      The V2.2 balances (`protocolFeeBalance`, `adminFeeBalance`, `insuranceBalance`) and their
 ///      withdrawal functions do not exist here; payees claim from the escrow. The three roles are
-///      pool-wide and PoolCore names their payees (`IPoolCore.payeeOf`: the registry's protocol
+///      pool-wide and PoolCore names their payees (`IPoolSettings.payeeOf`: the registry's protocol
 ///      fee recipient, `adminFeeRecipient`, `insurer`); a new payee also receives what the
 ///      previous one had not claimed.
 ///
@@ -137,7 +137,7 @@ import {IUnderwriterModule} from "./IUnderwriterModule.sol";
 ///
 ///      Pricing. An invoice's interest rate is the V2.2 `targetYieldBps` of its record, and
 ///      the pool owner's margin on top of it is the V2.2 `spreadBps`. In V3 nobody sets the
-///      interest rate by hand. Every pool has a rate model (`IPoolCore.rateModel()`, never
+///      interest rate by hand. Every pool has a rate model (`IPoolSettings.rateModel()`, never
 ///      zero), and the module takes the rate from it, in `fundInvoices`:
 ///
 ///          targetYieldBps = clamp(IRateModel.getBorrowRateBps(poolCore, drawAmount, tenorSeconds),
@@ -157,16 +157,16 @@ import {IUnderwriterModule} from "./IUnderwriterModule.sol";
 ///      revert tells nobody that an invoice is waiting. A factorer who can wait calls
 ///      `requestFunding` instead. The module checks that the invoice would be funded now if
 ///      the capital were there (its own checks of "Underwriting", and the underwriter module's
-///      preview), records the request and posts a funding demand on PoolCore
-///      (`IPoolCore.postDemand`) for the invoice's `fundedAmountGross` as it would be now. The
+///      preview), records the request and posts a funding demand on the pool's demand book
+///      (`IDemandBook.postDemand`) for the invoice's `fundedAmountGross` as it would be now. The
 ///      demand is public, and the deposit, or the switch to Junior, that brings the missing
-///      capital funds the invoice in the same call: PoolCore calls `fillDemand`.
+///      capital funds the invoice in the same call: the demand book calls `fillDemand`.
 ///
 ///      `fillDemand` funds the invoice exactly as `fundInvoices` would at that moment for the
 ///      request's factorer, receiver, advance and `underwriterData`: it reads the invoice from
 ///      the adapter, makes the module's checks, calls `underwrite`, reads the rate, takes the
 ///      claim from the factorer and draws. It differs in one thing: the receiver is paid
-///      `fundedAmountNet - charge`, and `charge` stays on the module for PoolCore to pull.
+///      `fundedAmountNet - charge`, and `charge` stays on the module for the demand book to pull.
 ///      `charge` is the cover the factorer agreed to pay the investor who brought the capital,
 ///      at most `maxCoverBps` of that investor's entry cost, plus the pool's flat fill fee. It
 ///      is the factorer's cost and changes nothing in the invoice's record:
@@ -175,32 +175,32 @@ import {IUnderwriterModule} from "./IUnderwriterModule.sol";
 ///      request, so the factorer names the least its receiver must be paid (`minReceived`).
 ///
 ///      `previewFillDemand` says, without changing anything, what `fillDemand` would do if
-///      PoolCore called it now: it makes the same checks on the state of the call, with the
+///      the demand book called it now: it makes the same checks on the state of the call, with the
 ///      underwriter module's `previewUnderwrite` in place of `underwrite`, and returns the
-///      amount the fill would draw, or 0 when the fill would revert. PoolCore asks it before
+///      amount the fill would draw, or 0 when the fill would revert. The demand book asks it before
 ///      it makes the fill. It answers 0 when the invoice can no longer be funded as asked: the
 ///      invoice was paid or cancelled, the underwriter module refuses it, the factorer no
 ///      longer holds the claim or no longer lets the module take it, the draw would exceed
-///      the demand's amount, or the receiver would be paid less than `minReceived`. PoolCore
+///      the demand's amount, or the receiver would be paid less than `minReceived`. The demand book
 ///      then removes the demand, and the request is gone with it, without calling
 ///      `fillDemand`, and the deposit goes on. `fillDemand` reverts in the same cases; since
-///      PoolCore calls it only after an answer that the funding would go through, a revert
-///      there reverts the deposit that triggered the fill (`IPoolCore.postDemand`).
+///      the demand book calls it only after an answer that the funding would go through, a revert
+///      there reverts the deposit that triggered the fill (`IDemandBook.postDemand`).
 ///
 ///      One thing `previewFillDemand` does not read: whether the asset can be paid to the
 ///      request's receiver. The fill pays the receiver in the call, as `fundInvoices` does,
 ///      and reverts when that transfer fails, for a receiver the asset refuses for
 ///      instance. The deposit that triggered the fill then reverts, and so does every
 ///      deposit that would fill the demand, until the request is cancelled or expires or
-///      the pool owner removes its demand (`IPoolCore.removeDemand`). The advance is not
+///      the pool owner removes its demand (`IDemandBook.removeDemand`). The advance is not
 ///      set aside for the receiver to collect later. Who may name a receiver, and which
 ///      one, is a rule of the underwriter module.
 ///
 ///      Until it is filled a request moves nothing: the factorer remains the creditor of the
 ///      invoice, is paid by the debtor as before, and can cancel (`cancelFundingRequest`). The
 ///      module holds no claim and no money for an open request. A request ends when its
-///      demand leaves PoolCore's queue: filled, cancelled, expired or removed. While any
-///      demand is open on the pool, `fundInvoices` reverts (`IPoolCore.DemandsOpen`): the
+///      demand leaves the demand book's queue: filled, cancelled, expired or removed. While any
+///      demand is open on the pool, `fundInvoices` reverts (`IDemandBook.DemandsOpen`): the
 ///      queue comes first, so an invoice is then funded through a request.
 ///
 ///      Kickbacks. A kickback is owed to the invoice's receiver when the invoice is paid. V2.2
@@ -218,7 +218,7 @@ import {IUnderwriterModule} from "./IUnderwriterModule.sol";
 ///      reconciled and the kickback balances (invariant INV-2).
 ///
 ///      Insurance. Optional per pool. The insurer is the pool's: it is stored on PoolCore
-///      (`IPoolCore.insurer()`, set by the pool owner), and the V2.2 `insurer` variable and
+///      (`IPoolSettings.insurer()`, set by the pool owner), and the V2.2 `insurer` variable and
 ///      `setInsurer` do not exist on the module. The premium rate, the insurer's payout rate and
 ///      the recovery split stay settings of this module (`setInsuranceParams`). A zero insurer
 ///      means no insurance: no premium is charged and `impairInvoice` cannot succeed. With an
@@ -390,7 +390,7 @@ interface IInvoiceFactoringModule is ICreditModule, IV3Errors {
     ///        It bounds what a change of rate or of terms, the cover and the fill fee can cost
     ///        the factorer together.
     /// @param maxCoverBps The most the factorer pays of the entry cost of the investor who
-    ///        brings the capital, in bps of that cost (`IPoolCore.postDemand`, "The cover").
+    ///        brings the capital, in bps of that cost (`IDemandBook.postDemand`, "The cover").
     ///        0: the factorer pays no cover; the request is filled in its turn all the same.
     /// @param coverRamp Seconds over which that share rises from 0 to `maxCoverBps`. 0: the
     ///        share is `maxCoverBps` from the start.
@@ -408,7 +408,7 @@ interface IInvoiceFactoringModule is ICreditModule, IV3Errors {
 
     /// @notice An open funding request, as recorded.
     /// @param factorer The account that made the request, from which the fill takes the claim.
-    /// @param demandId The request's funding demand on PoolCore.
+    /// @param demandId The request's funding demand on the demand book.
     struct FundingRequest {
         address factorer;
         address receiver;
@@ -457,7 +457,7 @@ interface IInvoiceFactoringModule is ICreditModule, IV3Errors {
     event UnderwriterModuleChanged(address indexed oldUnderwriterModule, address indexed newUnderwriterModule);
 
     /// @notice A factorer asked for an invoice to be funded when the pool has the capital.
-    ///         The demand's figures are in PoolCore's `DemandPosted` for `demandId`.
+    ///         The demand's figures are in the demand book's `DemandPosted` for `demandId`.
     event FundingRequested(
         uint256 indexed invoiceId,
         address indexed factorer,
@@ -469,7 +469,7 @@ interface IInvoiceFactoringModule is ICreditModule, IV3Errors {
 
     /// @notice A funding request was filled: the invoice is funded. Emitted after the carried
     ///         `InvoiceFunded`.
-    /// @param charge Cover plus fill fee, taken off the advance and pulled by PoolCore.
+    /// @param charge Cover plus fill fee, taken off the advance and pulled by the demand book.
     /// @param received What the receiver was paid: `fundedAmountNet - charge`.
     event FundingRequestFilled(
         uint256 indexed invoiceId, uint256 indexed demandId, uint256 charge, uint256 received
@@ -542,7 +542,7 @@ interface IInvoiceFactoringModule is ICreditModule, IV3Errors {
     ///      record and takes the claim. It then draws the batch's total `fundedAmountGross` with
     ///      one `IPoolCore.drawCapital` call and pays the advances, as V2.2. Emits
     ///      `InvoiceUnderwritten` and the carried `InvoiceFunded` for each invoice. Not
-    ///      reentrant. Reverts `IPoolCore.DemandsOpen` while a funding demand is open on the
+    ///      reentrant. Reverts `IDemandBook.DemandsOpen` while a funding demand is open on the
     ///      pool: the draw would pass ahead of the queue ("Funding requests").
     /// @param params The invoices to fund.
     /// @param receiverAddresses Addresses the advances are paid to, referenced by index; the
@@ -559,11 +559,11 @@ interface IInvoiceFactoringModule is ICreditModule, IV3Errors {
     ///      the module's own checks, `UnderwritingRefused` when
     ///      `IUnderwriterModule.previewUnderwrite` does not allow it for the caller now, and
     ///      `FundingRequestExists` when the invoice has an open request. Posts one demand
-    ///      with `IPoolCore.postDemand`: its `amount` is the `fundedAmountGross` the invoice
+    ///      with `IDemandBook.postDemand`: its `amount` is the `fundedAmountGross` the invoice
     ///      would have if funded in this call, and its `fillGas` is the module's own figure.
     ///      Takes no claim and moves no asset. When no demand is open and the pool can fund
     ///      the invoice, `fundInvoices` is the cheaper call: a request adds the fill fee.
-    /// @return demandId The demand posted on PoolCore.
+    /// @return demandId The demand posted on the demand book.
     function requestFunding(RequestFundingParams calldata params) external returns (uint256 demandId);
 
     /// @notice Cancels the open funding request of `invoiceId` and its demand. Only the
@@ -572,10 +572,10 @@ interface IInvoiceFactoringModule is ICreditModule, IV3Errors {
     function cancelFundingRequest(uint256 invoiceId) external;
 
     /// @notice The open funding request of `invoiceId`. All zero when it has none: never
-    ///         requested, or its demand has left PoolCore's queue.
+    ///         requested, or its demand has left the demand book's queue.
     function fundingRequest(uint256 invoiceId) external view returns (FundingRequest memory);
 
-    /// @notice The invoice behind PoolCore demand `demandId`, or 0 when the demand is not an
+    /// @notice The invoice behind demand `demandId` of the pool's demand book, or 0 when the demand is not an
     ///         open funding request of this module.
     function invoiceOfDemand(uint256 demandId) external view returns (uint256 invoiceId);
 

@@ -14,16 +14,18 @@ pragma solidity ^0.8.20;
 ///      A loss is not a call: it is the part of `drawnClosed` that `returnCapital` does not
 ///      return, computed by PoolCore.
 ///
-///      The module approves PoolCore to pull the tokens for `returnCapital` and `recoverLoss`,
-///      and the charge of a fill (below): PoolCore books exactly what it pulls and does not rely
-///      on what a module says it sent. That is the only standing allowance a module grants on
-///      the asset, and PoolCore pulls only from the module that is calling it or that it is
-///      filling.
+///      The module approves PoolCore to pull the tokens for `returnCapital` and `recoverLoss`:
+///      PoolCore books exactly what it pulls and does not rely on what a module says it sent.
+///      That is the only standing allowance a module grants on the asset, and PoolCore pulls
+///      only from the module that is calling it. The charge of a fill (below) goes to the
+///      pool's demand book, which the module approves inside `fillDemand` for exactly that
+///      charge.
 ///
 ///      A module whose borrowers can wait for capital posts a funding demand
-///      (`IPoolCore.postDemand`) and cancels it (`IPoolCore.cancelDemand`). PoolCore calls a
-///      credit module in one case only: `fillDemand`, for a demand that module posted.
-///      Otherwise it only reads the views below.
+///      (`IDemandBook.postDemand`) and cancels it (`IDemandBook.cancelDemand`) on the pool's demand
+///      book (`IPoolCore.demandBook`). The demand book calls a credit module in one case only:
+///      `fillDemand`, for a demand that module posted, and asks it `previewFillDemand` first.
+///      PoolCore never calls a credit module: it only reads the views below.
 ///      A module owns its own borrower-side state, fees, underwriter and compliance checks.
 interface ICreditModule {
     /// @notice The PoolCore this module lends from. Immutable. `IPoolCore.proposeCreditModule`
@@ -44,38 +46,39 @@ interface ICreditModule {
     function drawnCapital() external view returns (uint256);
 
     /// @notice Funds the position behind demand `demandId`, which this module posted with
-    ///         `IPoolCore.postDemand`. PoolCore only, inside the fill of that demand
-    ///         (`Unauthorized(caller, PoolRoles.POOL_CORE)` otherwise).
+    ///         `IDemandBook.postDemand`. The pool's demand book only, inside the fill of that demand
+    ///         (`Unauthorized(caller, PoolRoles.DEMAND_BOOK)` otherwise).
     /// @dev The module funds its borrower as in a direct funding, on the terms and at the
     ///      prices of this call. It draws with `IPoolCore.drawCapital`, more than zero, at
     ///      most the demand's `amount` in total and exactly what `previewFillDemand` answered
     ///      (in a deposit or a switch), pays the borrower `charge` less than a direct
-    ///      funding would, and leaves `charge` assets for PoolCore to pull when the call
-    ///      returns. It reverts when it cannot do all of this. PoolCore calls it only after
+    ///      funding would, and approves the demand book for exactly `charge` assets, which the
+    ///      book pulls when the call returns. It reverts when it cannot do all of this. The
+    ///      demand book calls it only after
     ///      `previewFillDemand` answered that the funding would go through, so a revert here
     ///      reverts the deposit or the switch that triggered the fill; in
     ///      `IPoolCore.processDemands` it removes the demand instead.
     ///      A module that posts no demand reverts.
     /// @param demandId The demand.
-    /// @param charge Assets PoolCore pulls from the module after the call: the cover the
+    /// @param charge Assets the demand book pulls from the module after the call: the cover the
     ///        borrower pays the investor whose deposit or switch made the fill possible, plus
     ///        the demand's fill fee. Can be 0.
     function fillDemand(uint256 demandId, uint256 charge) external;
 
-    /// @notice What `fillDemand(demandId, charge)` would draw if PoolCore called it now: the
+    /// @notice What `fillDemand(demandId, charge)` would draw if the demand book called it now: the
     ///         amount, or 0 when the call would revert. Changes nothing.
-    /// @dev PoolCore asks it when it plans the fills of a deposit or a switch, before the
-    ///      first of them, and in their previews (`IPoolCore.previewCoverShares`). On an
+    /// @dev The demand book asks it when it plans the fills of a deposit or a switch, before the
+    ///      first of them, and in their previews (`IDemandBook.previewCoverShares`). On an
     ///      answer of 0 it removes the demand without calling `fillDemand`; on any other
     ///      answer it makes the fill, and a fill that then fails, or draws another amount,
     ///      reverts the deposit. The answer must therefore be what the fill would do: a
     ///      module that answers yes to a funding that fails blocks the deposits that reach
     ///      its demand. The module answers from the checks its fill makes, on the
-    ///      state of this call, and takes PoolCore's checks on the draw as passed. PoolCore
-    ///      gives the call the demand's `fillGas` and reads a revert as 0. A module that
+    ///      state of this call, and takes PoolCore's checks on the draw as passed. The demand
+    ///      book gives the call the demand's `fillGas` and reads a revert as 0. A module that
     ///      posts no demand returns 0.
     /// @param demandId The demand.
-    /// @param charge What PoolCore would pull after the fill, as in `fillDemand`.
+    /// @param charge What the demand book would pull after the fill, as in `fillDemand`.
     /// @return drawn Assets the fill would draw: more than zero and at most the demand's
     ///         `amount`. 0: the fill would fail.
     function previewFillDemand(uint256 demandId, uint256 charge) external view returns (uint256 drawn);
