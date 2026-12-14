@@ -259,16 +259,16 @@ interface IPoolCore is IV3Errors, IPayeeSource {
         address indexed module, uint256 recoveredAssets, uint256 seniorRestored, uint256 juniorRestored, uint256 surplus
     );
 
-    /// @notice Junior's part of an interest payment or of idle yield went to Senior, because
-    ///         Senior has an unrecovered loss (`returnCapital`, "Senior's loss before Junior's
-    ///         interest"). Emitted by `returnCapital` and `harvestIdleYield`, only when
-    ///         `redirected > 0`.
-    /// @param redirected What Junior would have received and Senior received instead, in the
-    ///        token it was paid in.
-    /// @param restored Part of `redirected` counted against `unrecoveredLoss(SENIOR)`: all of
-    ///        it when it was paid in `asset()`, zero otherwise.
-    /// @param unrecoveredLossAfter `unrecoveredLoss(SENIOR)` after the call.
-    event SeniorLossRestoredFromJunior(uint256 redirected, uint256 restored, uint256 unrecoveredLossAfter);
+    /// @notice Junior's part of an interest payment went to Senior, because Junior owes Senior
+    ///         a loss (`returnCapital`, "Senior's loss before Junior's interest"). Emitted by
+    ///         `returnCapital`, only when `redirected > 0`.
+    /// @param redirected What Junior would have received and Senior received instead, in
+    ///        `interestToken()` units.
+    /// @param restored Part of `redirected` counted against `seniorLossOwedByJunior()` and
+    ///        `unrecoveredLoss(SENIOR)`: all of it when the interest token is `asset()`, zero
+    ///        otherwise.
+    /// @param owedAfter `seniorLossOwedByJunior()` after the call.
+    event SeniorLossRestoredFromJunior(uint256 redirected, uint256 restored, uint256 owedAfter);
 
     /// @notice Shares the vault held for a redemption request were burned and their value, less
     ///         the exit fee, moved into the request's pull claim.
@@ -483,6 +483,8 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///      - everything that brings money back or lets it out keeps working: `returnCapital`,
     ///        `recoverLoss`, redemption requests, cancellations, settlements and claims, the idle
     ///        vault and the fee escrow;
+    ///      - Junior's part of the interest still coming in goes to Senior until Junior has paid
+    ///        back what Senior lost (`seniorLossOwedByJunior`);
     ///      - the owner can lower the notice period at once, down to zero
     ///        (`IRedemptionQueueV3.proposeNoticePeriod`), so holders leave as cash comes back.
     ///      To lend again, the owner creates a new pool.
@@ -508,8 +510,8 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///         distributor. `previewDeposit` and `previewMint` price against `trancheCapital +
     ///         trancheAccruedProfits`.
     /// @dev The tranche's share is what `returnCapital` would give it if all of that interest
-    ///      were realized now. While Senior has an unrecovered loss, that counts Junior's part
-    ///      for Senior, up to the loss (`returnCapital`, "Senior's loss before Junior's
+    ///      were realized now. While Junior owes Senior a loss, that counts Junior's part for
+    ///      Senior, up to what it owes (`returnCapital`, "Senior's loss before Junior's
     ///      interest"). The same holds for `trancheAccruedInterest`.
     function trancheAccruedProfits(Tranche tranche) external view returns (uint256);
 
@@ -522,12 +524,29 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///      measured on (`postDemand`, "The cover").
     function trancheAccruedInterest(Tranche tranche) external view returns (uint256);
 
-    /// @notice Principal written off against `tranche` and not yet restored.
-    /// @dev `recoverLoss` restores it, Senior's first. Senior's is also restored out of
-    ///      Junior's interest and idle yield, which Junior does not receive while this figure
-    ///      is above zero for Senior (`returnCapital`, "Senior's loss before Junior's
-    ///      interest"). Junior's is restored by `recoverLoss` only.
+    /// @notice Capital `tranche` lost and has not been paid back: credit losses
+    ///         (`returnCapital`) and losses of the idle vault (`harvestIdleYield`).
+    /// @dev `recoverLoss` restores it, Senior's first. The part of Senior's that Junior owes
+    ///      (`seniorLossOwedByJunior`) is also paid back out of Junior's interest. Junior's is
+    ///      restored by `recoverLoss` only.
     function unrecoveredLoss(Tranche tranche) external view returns (uint256);
+
+    /// @notice The part of `unrecoveredLoss(SENIOR)` that Junior pays back out of its interest:
+    ///         what Senior lost while Junior had holders, and has not been paid back. While it
+    ///         is above zero Junior receives no interest (`returnCapital`, "Senior's loss
+    ///         before Junior's interest"). Always zero in a single-tranche pool.
+    /// @dev Rises in the call that books a loss on Senior, a credit loss or a loss of the idle
+    ///      vault, while the Junior vault's `totalSupply()` is above zero, by Senior's part of
+    ///      that loss. Junior capital is then at zero and the pool is closed, so this figure is
+    ///      above zero only in a closed pool, and Junior capital stays at zero for as long as
+    ///      it is. A loss Senior takes while the Junior tranche has no shares does not enter it.
+    ///
+    ///      Falls by what `returnCapital` redirects from Junior to Senior. A recovery
+    ///      (`recoverLoss`) restores first the part of Senior's loss that Junior does not owe:
+    ///      it lowers this figure only as far as needed to keep it at or below
+    ///      `unrecoveredLoss(SENIOR)`, so Junior stops owing when its interest has paid the
+    ///      figure off or when Senior's whole loss has been restored, whichever comes first.
+    function seniorLossOwedByJunior() external view returns (uint256);
 
     /// @notice Assets all credit modules have drawn from PoolCore and not yet returned or written
     ///         off. The Junior minimum and the loss limit are measured against this figure.
@@ -767,35 +786,30 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///      formula applies it to the spread over the idle rate, which this call does not carry.)
     ///
     ///      Senior's loss before Junior's interest. Junior carries the first loss, so it earns
-    ///      nothing while Senior is out of pocket: as long as `unrecoveredLoss(SENIOR)` is above
-    ///      zero, Junior's part of the split goes to Senior instead, up to that loss, and lowers
-    ///      it by the same amount. Junior receives only what is left once Senior's loss is back
-    ///      to zero. The loss of this call is booked before its interest is split, so the rule
-    ///      already applies to the interest paid in with the loss.
+    ///      nothing while it owes Senior a loss: as long as `seniorLossOwedByJunior()` is above
+    ///      zero, Junior's part of the split goes to Senior instead, up to that figure, and
+    ///      lowers it and `unrecoveredLoss(SENIOR)` by the same amount. Junior receives only
+    ///      what is left once it owes nothing. The loss of this call is booked before its
+    ///      interest is split, so the rule already applies to the interest paid in with the loss.
+    ///      - What Junior owes is what Senior lost while Junior had holders
+    ///        (`seniorLossOwedByJunior`). Such a loss has wiped Junior out and closed the pool,
+    ///        so the rule only ever applies in a closed pool, to the interest on what was still
+    ///        drawn at the loss, and the holders who forgo it are the ones who were Junior at
+    ///        the loss. A loss Senior took while the Junior tranche had no shares is owed by
+    ///        no one: whoever enters Junior later earns its interest in full.
     ///      - The redirected amount is routed as Senior's interest is: added to Senior capital
     ///        in a pool without a reward distributor (reported with the reason `RECOVERY`, not
     ///        `INTEREST`), and paid to the distributor for Senior's holders in a pool with one,
     ///        inside `seniorAmount` of `notifyReward`. There Senior's holders are paid back in
     ///        rewards: the loss falls and Senior capital does not rise.
+    ///      - Interest paid in a token other than `asset()`: Junior's whole part goes to
+    ///        Senior's holders while Junior owes anything, and neither figure falls. PoolCore
+    ///        reads no price, so it cannot count that token against a loss in assets; the
+    ///        redirection ends when recoveries have restored Senior's loss (`recoverLoss`).
     ///      - Senior's own part of the interest is interest: it does not lower Senior's loss.
     ///        Junior's own loss is restored by `recoverLoss` only, never out of interest.
-    ///      - The same rule applies to Junior's part of positive idle yield
-    ///        (`harvestIdleYield`) and to the accrued-interest views (`trancheAccruedProfits`,
+    ///      - The accrued-interest views follow the rule (`trancheAccruedProfits`,
     ///        `trancheAccruedInterest`). `SeniorLossRestoredFromJunior` reports each redirection.
-    ///      - PROVISIONAL(G30): the rule holds whoever holds the Junior shares, including
-    ///        holders who entered after the loss. That can only happen in a pool that stayed
-    ///        open: a two-tranche pool whose Junior tranche had no shares when Senior took the
-    ///        loss. In every other case a loss that reaches Senior has wiped Junior out and
-    ///        closed the pool, so the holders who forgo the interest are the ones who were
-    ///        Junior at the loss.
-    ///      - PROVISIONAL(G31): when interest is paid in a token other than `asset()`, Junior's
-    ///        whole part goes to Senior's holders while Senior's loss is above zero, and the
-    ///        loss does not fall. PoolCore has no price for that token, so the amount cannot be
-    ///        counted against a loss in assets: in such a pool only `recoverLoss` and idle
-    ///        yield lower it.
-    ///      - PROVISIONAL(G32): a loss of the idle vault that reaches Senior is not paid back
-    ///        out of Junior's interest; only a credit loss is. An idle-vault loss is not
-    ///        recorded in `unrecoveredLoss`, so nothing is redirected for it.
     ///
     ///      Ends by settling matured redemption requests, as `processRedemptions` does. A failure
     ///      in the settlement that ends `returnCapital`, `recoverLoss` or `recordDeposit` does not
@@ -815,7 +829,10 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     /// @notice Pays into the pool money received on capital that was closed at a loss.
     /// @dev Caller must be a registered credit module in status ACTIVE, PAUSED or RETIRED. PoolCore
     ///      pulls `recoveredAssets` of `asset()` from the caller. The proceeds restore Senior
-    ///      `unrecoveredLoss` first, then Junior. Proceeds beyond both recorded losses are realized
+    ///      `unrecoveredLoss` first, then Junior. Both figures include losses of the idle vault,
+    ///      so a recovery larger than the credit losses restores those before any of it counts
+    ///      as interest. Of Senior's loss, the part Junior does not owe is restored first
+    ///      (`seniorLossOwedByJunior`). Proceeds beyond both recorded losses are realized
     ///      interest paid in `asset()`: they are split by the waterfall and routed as `returnCapital`
     ///      routes interest. In a pool with a reward distributor whose `interestToken()` is `asset()`
     ///      they are transferred to it with `notifyReward`; in every other pool they are added to
@@ -1214,14 +1231,14 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///      the rest to `Payees.ADMIN_FEE`; PoolCore approves the escrow for exactly their sum and
     ///      pulls from the idle vault if cash is short. The net yield raises tranche capital, except
     ///      in a pool with a reward distributor whose `interestToken()` is `asset()`, where it goes
-    ///      to the distributor. While Senior has an unrecovered loss, Junior's part of the net
-    ///      yield goes to Senior, up to that loss, and lowers it (`returnCapital`, "Senior's
-    ///      loss before Junior's interest").
+    ///      to the distributor.
     ///
     ///      A negative yield is a loss of the idle vault. It goes through the loss waterfall: it is
-    ///      taken from Junior capital down to zero, then from Senior. It is not recorded in
-    ///      `unrecoveredLoss`, which holds credit losses only. Like a credit loss, it closes the
-    ///      pool when it leaves a tranche with shares outstanding and zero capital.
+    ///      taken from Junior capital down to zero, then from Senior, and recorded in
+    ///      `unrecoveredLoss` of the tranche that bears it, like a credit loss. What Senior bears
+    ///      while Junior has holders is owed by Junior (`seniorLossOwedByJunior`). Like a credit
+    ///      loss, it closes the pool when it leaves a tranche with shares outstanding and zero
+    ///      capital.
     /// @return grossYield Change in the idle position's value since the last harvest.
     function harvestIdleYield() external returns (int256 grossYield);
 
