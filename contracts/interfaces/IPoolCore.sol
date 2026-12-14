@@ -133,7 +133,6 @@ interface IPoolCore is IV3Errors, IPayeeSource {
         CANCELLED,
         EXPIRED,
         MODULE_NOT_ACTIVE,
-        POOL_CLOSED,
         FILL_FAILED,
         REMOVED_BY_OWNER,
         WOULD_FAIL
@@ -183,8 +182,10 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     /// @notice The proposed idle vault's `asset()` is not the pool asset.
     error IdleVaultAssetMismatch(address idleVault, address expected, address actual);
 
-    /// @notice The pool is closed (`closed()`): it accepts no deposit and no draw, for good.
-    error PoolIsClosed();
+    /// @notice The tranche has shares outstanding and no value at the deposit price (no capital,
+    ///         no accrued interest and no unrecovered loss), so a deposit or a switch into it
+    ///         cannot be priced (`unrecoveredLoss`, "Two prices").
+    error TrancheHasNoValue(Tranche tranche);
 
     /// @notice A credit module tried to draw outside a fill while a funding demand is open.
     ///         The demands asked first: post a demand, or wait until the queue is empty.
@@ -259,16 +260,16 @@ interface IPoolCore is IV3Errors, IPayeeSource {
         address indexed module, uint256 recoveredAssets, uint256 seniorRestored, uint256 juniorRestored, uint256 surplus
     );
 
-    /// @notice Junior's part of an interest payment went to Senior, because Junior owes Senior
-    ///         a loss (`returnCapital`, "Senior's loss before Junior's interest"). Emitted by
-    ///         `returnCapital`, only when `redirected > 0`.
-    /// @param redirected What Junior would have received and Senior received instead, in
-    ///        `interestToken()` units.
-    /// @param restored Part of `redirected` counted against `seniorLossOwedByJunior()` and
-    ///        `unrecoveredLoss(SENIOR)`: all of it when the interest token is `asset()`, zero
-    ///        otherwise.
-    /// @param owedAfter `seniorLossOwedByJunior()` after the call.
-    event SeniorLossRestoredFromJunior(uint256 redirected, uint256 restored, uint256 owedAfter);
+    /// @notice Junior's part of an interest payment or of idle yield went to Senior, because
+    ///         Senior has an unrecovered loss (`returnCapital`, "Senior's loss before Junior's
+    ///         interest"). Emitted by `returnCapital` and `harvestIdleYield`, only when
+    ///         `redirected > 0`.
+    /// @param redirected What Junior would have received and Senior received instead, in the
+    ///        token it was paid in.
+    /// @param restored Part of `redirected` counted against `unrecoveredLoss(SENIOR)`: all of
+    ///        it when it was paid in `asset()`, zero otherwise.
+    /// @param unrecoveredLossAfter `unrecoveredLoss(SENIOR)` after the call.
+    event SeniorLossRestoredFromJunior(uint256 redirected, uint256 restored, uint256 unrecoveredLossAfter);
 
     /// @notice Shares the vault held for a redemption request were burned and their value, less
     ///         the exit fee, moved into the request's pull claim.
@@ -324,15 +325,10 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     /// @param controller The request's controller, who would have received the Senior shares.
     /// @param sharesReturned Junior shares returned to the request's owner.
     /// @param reason Why: the `ComplianceReasons` code the Senior vault's deposit permissions
-    ///        returned for `controller`, unchanged, or `ComplianceReasons.NONE` when the pool is
-    ///        closed.
+    ///        returned for `controller`, unchanged.
     event SwitchRequestCancelled(
         uint256 indexed requestId, address indexed controller, uint256 sharesReturned, uint8 reason
     );
-
-    /// @notice A loss left `wipedOutTranche` with shares outstanding and zero capital, and the
-    ///         pool closed for good. Emitted once in the life of a pool.
-    event PoolClosed(Tranche indexed wipedOutTranche);
 
     /// @notice A pull claim was paid out, in whole or in part.
     event ClaimPaid(uint256 indexed requestId, address indexed receiver, uint256 assets);
@@ -470,26 +466,6 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///      `ProtocolLimits.MAX_PROTOCOL_FEE_SHARE_BPS` is applied as that cap.
     function registry() external view returns (address);
 
-    /// @notice True once a loss has wiped out a tranche. One-way: a closed pool never reopens.
-    /// @dev Set in the call that books the loss (`returnCapital`, or `harvestIdleYield` for a
-    ///      loss of the idle vault) when it leaves either tranche with shares outstanding and
-    ///      zero capital. Shares of a tranche without capital cannot be priced, so no deposit
-    ///      can be accepted there; V2.2 reverts with a division by zero and stays stuck. V3
-    ///      closes the pool instead:
-    ///      - `recordDeposit`, for both tranches, and `drawCapital` revert `PoolIsClosed`, for
-    ///        ever, including after a recovery has restored capital; no switch of tranche is
-    ///        made either, in either direction, and a queued request to switch is cancelled
-    ///        when the queue reaches it (`settleSwitch`);
-    ///      - everything that brings money back or lets it out keeps working: `returnCapital`,
-    ///        `recoverLoss`, redemption requests, cancellations, settlements and claims, the idle
-    ///        vault and the fee escrow;
-    ///      - Junior's part of the interest still coming in goes to Senior until Junior has paid
-    ///        back what Senior lost (`seniorLossOwedByJunior`);
-    ///      - the owner can lower the notice period at once, down to zero
-    ///        (`IRedemptionQueueV3.proposeNoticePeriod`), so holders leave as cash comes back.
-    ///      To lend again, the owner creates a new pool.
-    function closed() external view returns (bool);
-
     /// @notice Display name of the pool, set at initialization.
     function poolName() external view returns (string memory);
 
@@ -508,11 +484,11 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     /// @notice The tranche's share of interest accrued but not yet realized across all credit
     ///         modules that are not RETIRED, in assets. Always 0 in a pool with a reward
     ///         distributor. `previewDeposit` and `previewMint` price against `trancheCapital +
-    ///         trancheAccruedProfits`.
-    /// @dev The tranche's share is what `returnCapital` would give it if all of that interest
-    ///      were realized now. While Junior owes Senior a loss, that counts Junior's part for
-    ///      Senior, up to what it owes (`returnCapital`, "Senior's loss before Junior's
-    ///      interest"). The same holds for `trancheAccruedInterest`.
+    ///         trancheAccruedProfits + unrecoveredLoss` (`unrecoveredLoss`, "Two prices").
+    /// @dev The share is by the waterfall split alone. The rule that sends Junior's part to
+    ///      Senior while Senior has an unrecovered loss (`returnCapital`, "Senior's loss before
+    ///      Junior's interest") is not applied here: Senior's deposit price already counts its
+    ///      whole unrecovered loss. The same holds for `trancheAccruedInterest`.
     function trancheAccruedProfits(Tranche tranche) external view returns (uint256);
 
     /// @notice The tranche's share of interest accrued but not yet realized across all credit
@@ -524,29 +500,32 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///      measured on (`postDemand`, "The cover").
     function trancheAccruedInterest(Tranche tranche) external view returns (uint256);
 
-    /// @notice Capital `tranche` lost and has not been paid back: credit losses
-    ///         (`returnCapital`) and losses of the idle vault (`harvestIdleYield`).
-    /// @dev `recoverLoss` restores it, Senior's first. The part of Senior's that Junior owes
-    ///      (`seniorLossOwedByJunior`) is also paid back out of Junior's interest. Junior's is
-    ///      restored by `recoverLoss` only.
-    function unrecoveredLoss(Tranche tranche) external view returns (uint256);
-
-    /// @notice The part of `unrecoveredLoss(SENIOR)` that Junior pays back out of its interest:
-    ///         what Senior lost while Junior had holders, and has not been paid back. While it
-    ///         is above zero Junior receives no interest (`returnCapital`, "Senior's loss
-    ///         before Junior's interest"). Always zero in a single-tranche pool.
-    /// @dev Rises in the call that books a loss on Senior, a credit loss or a loss of the idle
-    ///      vault, while the Junior vault's `totalSupply()` is above zero, by Senior's part of
-    ///      that loss. Junior capital is then at zero and the pool is closed, so this figure is
-    ///      above zero only in a closed pool, and Junior capital stays at zero for as long as
-    ///      it is. A loss Senior takes while the Junior tranche has no shares does not enter it.
+    /// @notice Capital `tranche` lost and has not got back: credit losses (`returnCapital`) and
+    ///         losses of the idle vault (`harvestIdleYield`).
+    /// @dev `recoverLoss` restores it, Senior's first. Senior's is also paid back out of
+    ///      Junior's interest (`returnCapital`, "Senior's loss before Junior's interest").
+    ///      Junior's is restored by `recoverLoss` only.
     ///
-    ///      Falls by what `returnCapital` redirects from Junior to Senior. A recovery
-    ///      (`recoverLoss`) restores first the part of Senior's loss that Junior does not owe:
-    ///      it lowers this figure only as far as needed to keep it at or below
-    ///      `unrecoveredLoss(SENIOR)`, so Junior stops owing when its interest has paid the
-    ///      figure off or when Senior's whole loss has been restored, whichever comes first.
-    function seniorLossOwedByJunior() external view returns (uint256);
+    ///      Two prices. A tranche is left at the realized share price and entered at the
+    ///      deposit price:
+    ///        realized share price = trancheCapital / totalSupply
+    ///        deposit price        = (trancheCapital + trancheAccruedProfits + unrecoveredLoss)
+    ///                               / totalSupply
+    ///      The first counts no loss as coming back, the second counts every loss as coming
+    ///      back. Neither an exit nor an entry can therefore take from the holders who stay: an
+    ///      investor who leaves leaves its part of later recoveries to them, and one who enters
+    ///      pays for its part of them in full. What a share is worth lies between the two
+    ///      prices, and the pool does not say where: shares change hands between permitted
+    ///      holders at the price they agree, and a borrower can pay part of the difference to
+    ///      bring a deposit in (`postDemand`, "The cover").
+    ///
+    ///      The pool never needs to know who held a share when a loss was booked. A loss, the
+    ///      right to its recovery and what Junior's interest owes Senior belong to the tranche:
+    ///      every share of a tranche carries the same rights at all times, and a loss never
+    ///      closes the pool or cancels a share. A tranche with no shares mints one share per
+    ///      unit of value. A deposit or a switch into a tranche that has shares and whose
+    ///      deposit price is zero reverts `TrancheHasNoValue`.
+    function unrecoveredLoss(Tranche tranche) external view returns (uint256);
 
     /// @notice Assets all credit modules have drawn from PoolCore and not yet returned or written
     ///         off. The Junior minimum and the loss limit are measured against this figure.
@@ -592,7 +571,6 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///           `targetTimestamp`, and
     ///           `minJuniorRatioAt` is `minJuniorRatioBps`, or the pending raise when it is
     ///           applicable on or before `targetTimestamp`. No limit when `minJuniorRatioAt` is 0.
-    ///         Zero in a closed pool.
     /// @dev What a borrower can rely on (invariant NTC-24): for a `targetTimestamp` before the
     ///      queue's `noticeHorizon()`, nothing lowers this figure except a draw and a loss. An
     ///      investor who wants out, a transfer of shares, a switch of tranche and every change
@@ -719,8 +697,7 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     // ------------------------------------------------------------------
 
     /// @notice Draws `principal` assets to the calling credit module.
-    /// @dev Caller must be an ACTIVE credit module (`CreditModuleNotActive` otherwise). Reverts
-    ///      `PoolIsClosed` in a closed pool.
+    /// @dev Caller must be an ACTIVE credit module (`CreditModuleNotActive` otherwise).
     ///
     ///      Reverts `InsufficientLiquidity(principal, available, nextMaturityDay)` when `principal`
     ///      exceeds `availableLiquidity()` minus the current value of every redemption request
@@ -769,8 +746,10 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///      shortfall becoming a loss, and a loss cannot be recorded without closing the drawn
     ///      capital it belongs to, so the two never disagree. The loss is taken from Junior capital
     ///      down to zero, then from Senior capital, and recorded in `unrecoveredLoss`. A full
-    ///      repayment is `drawnClosed == principalReturned`. A loss that leaves a tranche with
-    ///      shares outstanding and zero capital closes the pool in this call (`closed()`).
+    ///      repayment is `drawnClosed == principalReturned`. A loss closes nothing: a tranche it
+    ///      leaves with shares outstanding and zero capital keeps its shares, which hold its
+    ///      right to later recoveries, and can still be entered at the deposit price
+    ///      (`unrecoveredLoss`, "Two prices").
     ///
     ///      PoolCore takes no part in insurance; it only names the insurer (`insurer()`). A credit
     ///      module that offers insurance counts the insurer's payout in `principalReturned`; who may
@@ -786,30 +765,28 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///      formula applies it to the spread over the idle rate, which this call does not carry.)
     ///
     ///      Senior's loss before Junior's interest. Junior carries the first loss, so it earns
-    ///      nothing while it owes Senior a loss: as long as `seniorLossOwedByJunior()` is above
-    ///      zero, Junior's part of the split goes to Senior instead, up to that figure, and
-    ///      lowers it and `unrecoveredLoss(SENIOR)` by the same amount. Junior receives only
-    ///      what is left once it owes nothing. The loss of this call is booked before its
-    ///      interest is split, so the rule already applies to the interest paid in with the loss.
-    ///      - What Junior owes is what Senior lost while Junior had holders
-    ///        (`seniorLossOwedByJunior`). Such a loss has wiped Junior out and closed the pool,
-    ///        so the rule only ever applies in a closed pool, to the interest on what was still
-    ///        drawn at the loss, and the holders who forgo it are the ones who were Junior at
-    ///        the loss. A loss Senior took while the Junior tranche had no shares is owed by
-    ///        no one: whoever enters Junior later earns its interest in full.
+    ///      nothing while Senior is out of pocket: as long as `unrecoveredLoss(SENIOR)` is above
+    ///      zero, Junior's part of the split goes to Senior instead, up to that loss, and lowers
+    ///      it by the same amount. Junior receives only what is left once Senior's loss is back
+    ///      to zero. The loss of this call is booked before its interest is split, so the rule
+    ///      already applies to the interest paid in with the loss.
+    ///      - The rule is the tranche's, not a holder's: it applies to every Junior share,
+    ///        whenever it was minted, which is what keeps the shares fungible. Capital that
+    ///        enters Junior while Senior has an unrecovered loss earns nothing until that loss
+    ///        is paid back; the figure is public before the deposit.
     ///      - The redirected amount is routed as Senior's interest is: added to Senior capital
     ///        in a pool without a reward distributor (reported with the reason `RECOVERY`, not
     ///        `INTEREST`), and paid to the distributor for Senior's holders in a pool with one,
     ///        inside `seniorAmount` of `notifyReward`. There Senior's holders are paid back in
     ///        rewards: the loss falls and Senior capital does not rise.
     ///      - Interest paid in a token other than `asset()`: Junior's whole part goes to
-    ///        Senior's holders while Junior owes anything, and neither figure falls. PoolCore
-    ///        reads no price, so it cannot count that token against a loss in assets; the
-    ///        redirection ends when recoveries have restored Senior's loss (`recoverLoss`).
+    ///        Senior's holders while Senior's loss is above zero, and the loss does not fall.
+    ///        PoolCore reads no price, so it cannot count that token against a loss in assets;
+    ///        in such a pool only `recoverLoss` and idle yield lower the loss.
     ///      - Senior's own part of the interest is interest: it does not lower Senior's loss.
     ///        Junior's own loss is restored by `recoverLoss` only, never out of interest.
-    ///      - The accrued-interest views follow the rule (`trancheAccruedProfits`,
-    ///        `trancheAccruedInterest`). `SeniorLossRestoredFromJunior` reports each redirection.
+    ///      - The same rule applies to Junior's part of positive idle yield
+    ///        (`harvestIdleYield`). `SeniorLossRestoredFromJunior` reports each redirection.
     ///
     ///      Ends by settling matured redemption requests, as `processRedemptions` does. A failure
     ///      in the settlement that ends `returnCapital`, `recoverLoss` or `recordDeposit` does not
@@ -829,10 +806,10 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     /// @notice Pays into the pool money received on capital that was closed at a loss.
     /// @dev Caller must be a registered credit module in status ACTIVE, PAUSED or RETIRED. PoolCore
     ///      pulls `recoveredAssets` of `asset()` from the caller. The proceeds restore Senior
-    ///      `unrecoveredLoss` first, then Junior. Both figures include losses of the idle vault,
-    ///      so a recovery larger than the credit losses restores those before any of it counts
-    ///      as interest. Of Senior's loss, the part Junior does not owe is restored first
-    ///      (`seniorLossOwedByJunior`). Proceeds beyond both recorded losses are realized
+    ///      `unrecoveredLoss` first, then Junior: they are added to tranche capital, so to the
+    ///      realized share price of whoever holds the shares then. Both figures include losses
+    ///      of the idle vault, so a recovery larger than the credit losses restores those before
+    ///      any of it counts as interest. Proceeds beyond both recorded losses are realized
     ///      interest paid in `asset()`: they are split by the waterfall and routed as `returnCapital`
     ///      routes interest. In a pool with a reward distributor whose `interestToken()` is `asset()`
     ///      they are transferred to it with `notifyReward`; in every other pool they are added to
@@ -852,7 +829,7 @@ interface IPoolCore is IV3Errors, IPayeeSource {
 
     /// @notice Posts a funding demand for `amount` assets. Credit module only.
     /// @dev Caller must be an ACTIVE credit module (`CreditModuleNotActive`). Reverts
-    ///      `PoolIsClosed` in a closed pool, `ZeroAmount` for a zero `amount`, and
+    ///      `ZeroAmount` for a zero `amount`, and
     ///      `ParameterOutOfBounds` when `maxCoverBps > 10_000`, `expiry <= block.timestamp` or
     ///      `expiry > block.timestamp + maxDemandLifetime`. Moves no asset and changes no
     ///      capital and no price. Ids rise by one from 1, in posting order.
@@ -934,25 +911,28 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///      removed.
     ///
     ///      A demand is removed without a call to its module when it has expired
-    ///      (`EXPIRED`), when its module is no longer ACTIVE (`MODULE_NOT_ACTIVE`) and in a
-    ///      closed pool (`POOL_CLOSED`).
+    ///      (`EXPIRED`) and when its module is no longer ACTIVE (`MODULE_NOT_ACTIVE`).
     ///
     ///      While a fill runs, PoolCore, the vaults and the queue accept one call only:
     ///      `drawCapital` from the module being filled. The deposit that triggered the fill is
     ///      complete before the fill starts: its capital is booked and its shares are minted.
     ///
     ///      The cover. A deposit of `x` assets into a vault bears, on entry,
-    ///        entryCost(x) = fee(x) + (x - fee(x)) * A / (C + A)
-    ///      where `fee(x)` is the vault's entry fee, `C` the tranche's capital and `A` its
-    ///      accrued, unrealized interest (`trancheAccruedInterest`): the entry fee, and the
-    ///      deposit's share of the interest that accrued before it arrived. In a pool without
-    ///      a reward distributor the deposit pays that share in its price, and `entryCost(x)`
-    ///      is `x` less the realized value of the shares the deposit itself mints
-    ///      (`vault.convertToAssets` of them, cover shares left out). In a pool with one the
-    ///      price leaves it out and the distributor holds the depositor's rewards back by the
-    ///      same share (invariant RWD-12). The cost is the same in both kinds of pool, and so
-    ///      is the cover. The borrower pays a share of it that rises with the age of the
-    ///      demand:
+    ///        entryCost(x) = fee(x) + (x - fee(x)) * (A + L) / (C + A + L)
+    ///      where `fee(x)` is the vault's entry fee, `C` the tranche's capital, `A` its
+    ///      accrued, unrealized interest (`trancheAccruedInterest`) and `L` its
+    ///      `unrecoveredLoss`: the entry fee, and the deposit's share of the interest that
+    ///      accrued and of the losses that were booked before it arrived. It is the distance
+    ///      between the deposit price and the realized share price (`unrecoveredLoss`, "Two
+    ///      prices"). In a pool without a reward distributor the deposit pays both shares in
+    ///      its price, and `entryCost(x)` is `x` less the realized value of the shares the
+    ///      deposit itself mints (`vault.convertToAssets` of them, cover shares left out). In
+    ///      a pool with one the price leaves the accrued interest out and the distributor
+    ///      holds the depositor's rewards back by the same share (invariant RWD-12). The cost
+    ///      is the same in both kinds of pool, and so is the cover. In a tranche with a large
+    ///      unrecovered loss the cost is most of the deposit, and `maxCoverBps` bounds the
+    ///      borrower's share of it. The borrower pays a share of the cost that rises with the
+    ///      age of the demand:
     ///        coverBps = maxCoverBps * min(now - postedAt, coverRamp) / coverRamp
     ///        cover    = entryCost(coveredAssets) * coverBps / 10_000, rounded down
     ///      (`coverBps` is `maxCoverBps` when `coverRamp` is 0). `coveredAssets` is the part of
@@ -972,9 +952,10 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///      by the same rule, with the capital it moves in place of the deposit's assets and
     ///      the Junior vault's `entryCost`. A switch brings Junior capital and no liquidity,
     ///      so it makes a demand fillable only when the Junior minimum is what refuses the
-    ///      draw, and it earns nothing in any other case. Unlike a deposit, a switch loses
-    ///      nothing on entry (`switchTranche`): its cover is a reward for taking the first
-    ///      loss, of the size a Junior deposit filling the same demand would have earned. The
+    ///      draw, and it earns nothing in any other case. Unlike a deposit, a switch pays no
+    ///      entry fee and keeps its accrued interest (`switchTranche`): its cover is a reward
+    ///      for taking the first loss, of the size a Junior deposit filling the same demand
+    ///      would have earned. The
     ///      cover shares are Junior shares, minted to the switch's receiver.
     ///
     ///      How many. Each demand states the rough gas cost of its funding (`fillGas`), and
@@ -1014,7 +995,7 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     /// @notice Removes an open demand. Only the credit module that posted it
     ///         (`Unauthorized(caller, PoolRoles.CREDIT_MODULE)`).
     /// @dev Reverts `DemandNotOpen` when the demand is not open. Works whatever the module's
-    ///      status and in a closed pool. Emits `DemandRemoved` with `CANCELLED`.
+    ///      status. Emits `DemandRemoved` with `CANCELLED`.
     function cancelDemand(uint256 demandId) external;
 
     /// @notice Removes an open demand. Pool owner only.
@@ -1033,8 +1014,8 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///      vault's tranche capital rises by `assets - feeAssets`, and PoolCore credits `feeAssets`
     ///      to the fee escrow, the registry's `protocolTrancheFeeShareBps` of it (read in this
     ///      call, rounded down) to `Payees.PROTOCOL_FEE` and the rest to `Payees.ADMIN_FEE`,
-    ///      approving the escrow for exactly that amount. Reverts `PoolIsClosed` in a closed
-    ///      pool, whichever the tranche. Ends by settling matured redemption requests, and
+    ///      approving the escrow for exactly that amount. Ends by settling matured redemption
+    ///      requests, and
     ///      then by filling the funding demands this deposit lets it fill (`postDemand`); a
     ///      fill that fails reverts this call, and the deposit with it. The vault mints the
     ///      deposit's shares before it calls this, so the deposit is complete and every price
@@ -1055,8 +1036,9 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///         once (`ITrancheVault.switchToJunior`).
     /// @dev Caller must be the pool's Senior vault, which has just burned `sharesBurned` Senior
     ///      shares of `account` worth `capitalMoved` at the realized share price. Reverts
-    ///      `PoolIsClosed` in a closed pool and `TrancheNotConfigured(JUNIOR)` in a
-    ///      single-tranche pool.
+    ///      `TrancheNotConfigured(JUNIOR)` in a single-tranche pool, `ZeroAmount` when
+    ///      `capitalMoved` is zero (no share is burned for zero assets) and
+    ///      `TrancheHasNoValue(JUNIOR)` when the Junior tranche cannot be priced.
     ///
     ///      The switch rule, the same in both directions (this call and `settleSwitch`):
     ///      1. `capitalMoved` is the realized value of the source shares burned, rounded down.
@@ -1070,7 +1052,8 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///      3. The switcher receives destination shares worth `capitalMoved + accruedMoved` at
     ///         the destination's deposit price as it stood before the move:
     ///           sharesMinted = (capitalMoved + accruedMoved) * destinationSupply
-    ///                          / (destinationCapital + destinationAccruedProfits)
+    ///                          / (destinationCapital + destinationAccruedProfits
+    ///                             + destinationUnrecoveredLoss)
     ///         rounded down; one share per unit of value when the destination has no shares.
     ///         PoolCore calls the destination vault's `mintForSwitch`, which checks its deposit
     ///         permissions and mints.
@@ -1080,7 +1063,8 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///      at the deposit price is what stops a switch from capturing interest the destination
     ///      tranche accrued before the switcher was in it.
     ///      - Senior to Junior: `accruedMoved` is the whole of the switcher's part of Senior's
-    ///        accrued interest, so the switcher loses nothing either.
+    ///        accrued interest, so the switcher loses nothing either while neither tranche
+    ///        has an unrecovered loss.
     ///      - Junior to Senior: `accruedMoved` is what the capital accrues at the Senior rate.
     ///        The first-loss premium accrued on interest not yet realized stays in Junior, with
     ///        the holders who carry the first loss until that interest is paid. Example: Senior
@@ -1088,6 +1072,9 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///        32, Junior's 18). A holder of half of Junior (100 of capital, 9 accrued) switches:
     ///        100 of capital moves, Senior's accrued part rises to 36, and the holder receives
     ///        Senior shares worth 104. The other 5 stay with the remaining Junior holders.
+    ///      - Unrecovered losses, in both directions: the switcher leaves its part of the
+    ///        source tranche's unrecovered loss to the holders who stay, as an exit does, and
+    ///        pays for its part of the destination's, as a deposit does.
     ///
     ///      Capital moving up to Junior adds first-loss cover and takes nothing from a borrower,
     ///      so this direction needs no notice. Capital leaving Junior removes cover: the other
@@ -1118,7 +1105,7 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///
     ///      No permissions contract is asked: an exit is not gated (`ITrancheVault`).
     ///
-    ///      - If the tranche has zero capital, which happens only in a closed pool, nothing is
+    ///      - If the tranche has zero capital, because a loss wiped it out, nothing is
     ///        settled and the request stays queued: burning shares for zero assets would take from
     ///        their holder the claim on a later recovery. The holder can cancel, or wait for a
     ///        recovery to restore capital.
@@ -1146,9 +1133,12 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///      switch request (invariant NTC-3). No cash is needed and none moves, so the
     ///      settlement does not depend on `availableLiquidity()`.
     ///
-    ///      - A request that can never settle, or that Senior will not take, is cancelled, not
-    ///        left in the queue. That is the case in a closed pool, and when the Senior vault's
-    ///        deposit permissions refuse the controller
+    ///      - If the Junior tranche has zero capital, because a loss wiped it out, or the
+    ///        Senior tranche cannot be priced (`TrancheHasNoValue`), nothing is settled and
+    ///        the request stays queued, as a redemption request does (`settleRequest`): no
+    ///        share is burned for zero assets.
+    ///      - A request that Senior will not take is cancelled, not left in the queue: that is
+    ///        when the Senior vault's deposit permissions refuse the controller
     ///        (`checkDeposit(controller, controller, capitalMoved)`). PoolCore then settles
     ///        nothing, has the Junior vault return `shares` to `owner`
     ///        (`ITrancheVault.returnCancelledShares`), emits `SwitchRequestCancelled` and returns
@@ -1164,8 +1154,8 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///        Nothing is added to `pendingClaims`: a switch request has nothing to claim.
     /// @return sharesSettled Junior shares taken out of the request and burned.
     /// @return seniorShares Senior shares minted to `controller`.
-    /// @return cancelled True when the pool is closed or the Senior deposit permissions refused
-    ///         the controller: `shares` went back to `owner` and the queue cancels them.
+    /// @return cancelled True when the Senior deposit permissions refused the controller:
+    ///         `shares` went back to `owner` and the queue cancels them.
     function settleSwitch(uint256 requestId, address owner, address controller, uint256 shares)
         external
         returns (uint256 sharesSettled, uint256 seniorShares, bool cancelled);
@@ -1211,8 +1201,8 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///      be funded and that the pool has no capital for. Returns (0, 0) when there is
     ///      nothing to do.
     /// @return filled Demands filled.
-    /// @return removed Demands removed: expired, of a module that is not ACTIVE, in a closed
-    ///         pool, that its module answered would fail, or whose fill failed.
+    /// @return removed Demands removed: expired, of a module that is not ACTIVE, that its
+    ///         module answered would fail, or whose fill failed.
     function processDemands(uint256 maxDemands) external returns (uint256 filled, uint256 removed);
 
     /// @notice Moves cash above `cashBufferTarget` into the idle vault, or pulls from the idle vault
@@ -1231,14 +1221,13 @@ interface IPoolCore is IV3Errors, IPayeeSource {
     ///      the rest to `Payees.ADMIN_FEE`; PoolCore approves the escrow for exactly their sum and
     ///      pulls from the idle vault if cash is short. The net yield raises tranche capital, except
     ///      in a pool with a reward distributor whose `interestToken()` is `asset()`, where it goes
-    ///      to the distributor.
+    ///      to the distributor. While Senior has an unrecovered loss, Junior's part of the net
+    ///      yield goes to Senior, up to that loss, and lowers it (`returnCapital`, "Senior's
+    ///      loss before Junior's interest").
     ///
     ///      A negative yield is a loss of the idle vault. It goes through the loss waterfall: it is
     ///      taken from Junior capital down to zero, then from Senior, and recorded in
-    ///      `unrecoveredLoss` of the tranche that bears it, like a credit loss. What Senior bears
-    ///      while Junior has holders is owed by Junior (`seniorLossOwedByJunior`). Like a credit
-    ///      loss, it closes the pool when it leaves a tranche with shares outstanding and zero
-    ///      capital.
+    ///      `unrecoveredLoss` of the tranche that bears it, like a credit loss.
     /// @return grossYield Change in the idle position's value since the last harvest.
     function harvestIdleYield() external returns (int256 grossYield);
 

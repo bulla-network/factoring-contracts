@@ -25,10 +25,13 @@ import {Tranche} from "./V3Types.sol";
 ///      `previewDeposit(a)`   Shares a deposit of `a` assets made now would mint. First the
 ///                            deposit's own shares: `a` after the entry fee, at the deposit
 ///                            price, rounded down. No reward distributor: the deposit price
-///                            is against realized capital plus the tranche's accrued profits.
-///                            With one: against realized capital only, and the depositor's
-///                            share of accrued interest is held back from its rewards
-///                            (invariant RWD-12). Then the cover shares the deposit would
+///                            is against realized capital plus the tranche's accrued profits
+///                            plus its unrecovered loss. With one: against realized capital
+///                            plus its unrecovered loss, and the depositor's share of accrued
+///                            interest is held back from its rewards (invariant RWD-12). A
+///                            tranche is entered as if every loss came back and left as if
+///                            none did (`IPoolCore.unrecoveredLoss`, "Two prices"). Then the
+///                            cover shares the deposit would
 ///                            earn for the funding demands it would fill
 ///                            (`IPoolCore.previewCoverShares`): none when no demand is open.
 ///      `previewMint(s)`      Assets needed for `s` shares at the price of a deposit's own
@@ -49,8 +52,9 @@ import {Tranche} from "./V3Types.sol";
 ///                            than was previewed for that reason (`IPoolCore.postDemand`).
 ///      `mint(s, r)`          Disabled, as in V2.2. Reverts
 ///                            `FunctionNotSupported(mint.selector)`; `maxMint` returns 0.
-///      `maxDeposit(r)`       0 when `depositPermissions.checkHolder(r)` refuses or the pool is closed
-///                            (`IPoolCore.closed`), otherwise `type(uint256).max`.
+///      `maxDeposit(r)`       0 when `depositPermissions.checkHolder(r)` refuses or the tranche
+///                            cannot be priced (`IPoolCore.TrancheHasNoValue`), otherwise
+///                            `type(uint256).max`.
 ///
 ///      ---- Redemptions: ERC-7540, asynchronous ------------------------------------------------
 ///      Redemptions follow ERC-7540 in full. `supportsInterface` returns true for ERC-165
@@ -366,15 +370,18 @@ interface ITrancheVault is IERC4626, IERC20Permit, IERC5267, IERC165, IV3Errors 
     ///      relies on, which is why it needs no notice.
     ///
     ///      Price. The switch rule of `IPoolCore.switchTranche`, with no entry fee and no exit
-    ///      fee. In this direction the investor loses nothing: the Junior shares it receives
-    ///      are worth, at the Junior deposit price, the realized value of the Senior shares
-    ///      burned plus its part of Senior's accrued interest.
+    ///      fee. The Junior shares the investor receives are worth, at the Junior deposit
+    ///      price, the realized value of the Senior shares burned plus its part of Senior's
+    ///      accrued interest: in this direction it loses nothing while neither tranche has an
+    ///      unrecovered loss. It leaves its part of Senior's unrecovered loss to the Senior
+    ///      holders who stay and pays for its part of Junior's.
     ///
     ///      Checks. The switch must pass the Junior vault's deposit permissions for the capital
     ///      moved, `checkDeposit(caller, receiver, capitalMoved)` (`ComplianceRejected`). Reverts
     ///      OpenZeppelin's `ERC20InsufficientBalance` when the caller holds
     ///      fewer shares, `SlippageExceeded` when fewer than `minJuniorSharesOut` would
-    ///      be minted, `IPoolCore.PoolIsClosed` in a closed pool,
+    ///      be minted, `ZeroAmount` when the shares have no realized value,
+    ///      `IPoolCore.TrancheHasNoValue` when the Junior tranche cannot be priced,
     ///      `IPoolCore.TrancheNotConfigured` in a single-tranche pool, and
     ///      `FunctionNotSupported(switchToJunior.selector)` on a Junior vault.
     ///
@@ -419,9 +426,9 @@ interface ITrancheVault is IERC4626, IERC20Permit, IERC5267, IERC165, IV3Errors 
     ///      `checkDeposit(controller, controller, value)`, in this call (`ComplianceRejected`)
     ///      and again when the request settles. Refused then, the request is cancelled in the
     ///      settlement pass and the Junior shares go back to `owner`
-    ///      (`IPoolCore.SwitchRequestCancelled` carries the reason); the same happens to a
-    ///      request that matures in a pool that has closed since. Reverts
-    ///      `IPoolCore.PoolIsClosed` in a closed pool, and
+    ///      (`IPoolCore.SwitchRequestCancelled` carries the reason). A request does not
+    ///      settle while Junior capital is zero: it stays queued, as a redemption request
+    ///      does. Reverts
     ///      `FunctionNotSupported(requestSwitchToSenior.selector)` on a Senior vault.
     /// @param shares Junior shares to switch. Non-zero.
     /// @param controller Account that controls the request and receives the Senior shares.
@@ -543,7 +550,8 @@ interface ITrancheVault is IERC4626, IERC20Permit, IERC5267, IERC165, IV3Errors 
     ///      switch brings enough Junior capital. A `switchToJunior` in the same transaction
     ///      mints exactly this or reverts.
     ///      Checks neither a balance nor the deposit permissions. Returns 0 on a Junior
-    ///      vault, in a closed pool and in a single-tranche pool. Reverts only
+    ///      vault, in a single-tranche pool and when the Junior tranche cannot be priced.
+    ///      Reverts only
     ///      `IPoolCore.InsufficientGasForFill`, as the switch would.
     function previewSwitchToJunior(uint256 shares) external view returns (uint256 juniorShares);
 

@@ -92,8 +92,8 @@ interface IRedemptionQueueV3 is IV3Errors {
     /// @notice The unsettled part of a request was cancelled and its shares returned to its
     ///         owner: by its controller or the controller's operator, or, for a request to
     ///         switch only, by the queue when PoolCore reports that it cannot settle
-    ///         (`IPoolCore.settleSwitch`: a closed pool, or a controller the Senior deposit
-    ///         permissions refuse). Nothing else cancels a request, and nothing but its
+    ///         (`IPoolCore.settleSwitch`: a controller the Senior deposit permissions
+    ///         refuse). Nothing else cancels a request, and nothing but its
     ///         controller cancels a request to redeem.
     event RedeemRequestCancelled(uint256 indexed requestId, uint256 sharesReturned);
 
@@ -203,7 +203,7 @@ interface IRedemptionQueueV3 is IV3Errors {
     ///      it is settled even when `maxAssetsAvailable` is zero, it commits none of it, and it
     ///      is not counted in the two return values. It stays queued, in its place, when the
     ///      Junior minimum lets PoolCore settle none or only part of it. When PoolCore returns
-    ///      `cancelled` (a closed pool, or a controller the Senior deposit permissions refuse),
+    ///      `cancelled` (a controller the Senior deposit permissions refuse),
     ///      the queue cancels the unsettled part of the request in the same pass, exactly as
     ///      `cancelRedeemRequest` does, and emits `RedeemRequestCancelled`; PoolCore has already
     ///      had the vault return the shares to the owner.
@@ -316,10 +316,6 @@ interface IRedemptionQueueV3 is IV3Errors {
     ///      once 3 days plus the current `noticePeriod` have elapsed. A new proposal replaces the
     ///      pending one and starts the delay again; proposing the current value drops the pending
     ///      change.
-    ///
-    ///      One exception: in a closed pool (`IPoolCore.closed`) a value below the current one
-    ///      applies in this call. Nothing can be drawn from a closed pool, so no borrower is
-    ///      relying on the notice period, and its investors should be able to leave.
     function proposeNoticePeriod(uint64 newNoticePeriod) external;
 
     /// @notice Applies the pending notice period. Callable by anyone once its delay has elapsed
