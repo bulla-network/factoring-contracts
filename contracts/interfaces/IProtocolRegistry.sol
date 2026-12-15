@@ -49,10 +49,13 @@ interface IProtocolRegistry {
     ///         `IPoolCore.proposeCreditModule`.
     function isCreditModuleImplementationAllowed(address implementation) external view returns (bool);
 
-    /// @notice Whether the DAO allows `vault` as an idle vault. Checked by `IPoolCore.setIdleVault`.
-    /// @dev Every pool has an idle vault. For each asset that pools use, the DAO therefore
-    ///      allows an empty idle vault: one that accepts no deposit (`IPoolCore.setIdleVault`).
-    function isIdleVaultAllowed(address vault) external view returns (bool);
+    /// @notice Whether the DAO allows clones of `implementation` as idle vaults. Checked by
+    ///         `IPoolCore.setIdleVault` and when a pool is initialized.
+    /// @dev The DAO allows the code of an idle vault, not a vault: every pool has its own idle
+    ///      vault, a clone of an allowed implementation bound to that pool (`IIdleVault`). For
+    ///      each asset that pools use, the DAO therefore allows a cash idle vault
+    ///      implementation, for the pools with no idle strategy (`IPoolCore.setIdleVault`).
+    function isIdleVaultImplementationAllowed(address implementation) external view returns (bool);
 }
 
 /// @notice Hard caps on what a pool takes from the registry. Constants of the pool contracts:

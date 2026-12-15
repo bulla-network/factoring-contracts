@@ -44,8 +44,8 @@ interface IPoolCore is IV3Errors {
     /// @param queue Redemption queue. Never zero.
     /// @param rewardDistributor Reward distributor, or zero when realized interest accumulates into
     ///        tranche capital.
-    /// @param idleVault ERC-4626 idle vault. Never zero: a pool that keeps its idle capital as
-    ///        cash names an empty idle vault (`setIdleVault`).
+    /// @param idleVault The pool's own ERC-4626 idle vault (`IIdleVault`). Never zero: a pool with
+    ///        no idle strategy names a cash idle vault (`setIdleVault`).
     /// @param feeEscrow The pool's `IFeeEscrow`: holds fees and insurance premiums until their
     ///        payees claim them. Never zero. PoolCore and the credit modules credit it.
     /// @param creditModules Every registered credit module that is not RETIRED, in registration order.
@@ -143,8 +143,8 @@ interface IPoolCore is IV3Errors {
     /// @notice The credit module's activation timelock has not elapsed.
     error CreditModuleTimelocked(address module, uint64 activatableAt, uint64 nowTs);
 
-    /// @notice The address is not a clone of a DAO-allowlisted implementation (or, for an idle vault,
-    ///         not a DAO-allowlisted vault).
+    /// @notice The address is not a clone of a DAO-allowlisted implementation, or the clone was
+    ///         not initialized for this PoolCore. Raised for a credit module and for an idle vault.
     error NotAllowlisted(address implementation);
 
     /// @notice A credit module tried to close more capital than it has drawn, or to be retired
@@ -362,7 +362,7 @@ interface IPoolCore is IV3Errors {
     /// @dev Holds what is the same for every pool and is stored on none: the Bulla DAO address,
     ///      the protocol fee recipient, the protocol's share of the tranche fees and of the idle
     ///      performance fee, and the DAO's allowlists of credit module implementations and idle
-    ///      vaults. PoolCore and the other modules of the pool read a
+    ///      vault implementations. PoolCore and the other modules of the pool read a
     ///      value in the call that uses it. A fee share above
     ///      `ProtocolLimits.MAX_PROTOCOL_FEE_SHARE_BPS` is applied as that cap.
     function registry() external view returns (address);
@@ -894,8 +894,7 @@ interface IPoolCore is IV3Errors {
 
     /// @notice Moves cash above `IPoolSettings.cashBufferTarget` into the idle vault, or pulls from the idle vault
     ///         to restore the buffer. Parks no more than the idle vault accepts
-    ///         (`idleVault.maxDeposit`). No-op when nothing needs to move or nothing can, which
-    ///         is always the case with an empty idle vault.
+    ///         (`idleVault.maxDeposit`). No-op when nothing needs to move or nothing can.
     /// @return assetsIn Assets parked in the idle vault.
     /// @return assetsOut Assets pulled from the idle vault.
     function rebalanceIdle() external returns (uint256 assetsIn, uint256 assetsOut);
@@ -950,17 +949,16 @@ interface IPoolCore is IV3Errors {
 
     /// @notice Replaces the idle vault. Owner only.
     /// @dev The current idle position must be fully withdrawn (`IdleVaultNotEmpty`). `newIdleVault`
-    ///      must be an ERC-4626 vault the registry allows
-    ///      (`IProtocolRegistry.isIdleVaultAllowed`, else `NotAllowlisted`) whose `asset()` is the
-    ///      pool asset (`IdleVaultAssetMismatch`). Reverts `ZeroAddress` for the zero address: a
-    ///      pool always has an idle vault, from its initialization.
+    ///      must be an EIP-1167 clone of an implementation the registry allows
+    ///      (`IProtocolRegistry.isIdleVaultImplementationAllowed`) whose `poolCore()` is this
+    ///      PoolCore (`IIdleVault`), else `NotAllowlisted`; and its `asset()` must be the pool
+    ///      asset (`IdleVaultAssetMismatch`). Reverts `ZeroAddress` for the zero address: a pool
+    ///      always has an idle vault, from its initialization, which makes the same checks.
     ///
-    ///      A pool that keeps its idle capital as cash names an empty idle vault: an allowed
-    ///      ERC-4626 vault of the pool asset whose `maxDeposit` is 0 for every address. PoolCore
-    ///      then never parks anything, `idleAssetsBooked()` stays 0, a harvest books nothing
-    ///      and all the pool's cash stays on PoolCore. PoolCore has no separate code path for
-    ///      a pool without an idle strategy: it treats the empty vault as any vault that
-    ///      accepts nothing at the moment. The empty vault holds nothing and has no owner, so
-    ///      one per asset serves every pool.
+    ///      Every pool has its own idle vault, and no two pools share one. A pool with no idle
+    ///      strategy names a cash idle vault: a clone that holds the asset PoolCore parks in it
+    ///      and returns it one for one. It has no yield and no loss, so a harvest books nothing.
+    ///      PoolCore has no separate code path for such a pool: it parks, pulls and harvests as
+    ///      with any idle vault.
     function setIdleVault(address newIdleVault) external;
 }
