@@ -330,9 +330,9 @@ contract NoticeFifoQueue is IRedemptionQueueV3, Initializable, ReentrancyGuard {
         while (p.visits != 0 && day <= p.today) {
             if (tranche == Tranche.SENIOR) {
                 if (p.remaining == 0) return;
-                _settleDayAll(tranche, day, p);
+                _settleDayAll(Tranche.SENIOR, day, p);
             } else if (p.remaining != 0) {
-                uint256 stoppedAt = _settleDayAll(tranche, day, p);
+                uint256 stoppedAt = _settleDayAll(Tranche.JUNIOR, day, p);
                 // Cash ran out inside this day: the switches behind need none.
                 if (stoppedAt != 0) _settleDaySwitches(day, stoppedAt, p);
             } else {
