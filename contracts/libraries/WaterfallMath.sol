@@ -12,19 +12,7 @@ pragma solidity 0.8.30;
 ///         WTF-16 to WTF-21, INV-7.
 ///
 /// @dev Input bounds. Every function is total on these bounds: it never reverts and never
-///      overflows (WTF-16). How each property is checked:
-///      - `test/halmos/` proves on the compiled bytecode the properties that hold whatever
-///        the divisions return: conservation, the loss and recovery orders, the redirection,
-///        the bookkeeping of the expected recovery.
-///      - `test/lemmas/` proves with z3, over the integers and with no bound on the inputs,
-///        the properties that rest on the value of a division: the rounding of the interest
-///        split and of the two prices, a deposit redeemed at once, the switch, the Junior
-///        minimum, the fade's halving and monotonicity, the INV-3 bound and the absence of
-///        overflow within the bounds below. It works on the formulas of this file written as
-///        integer formulas (`test/lemmas/model.smt2`), not on the bytecode.
-///      - `test/foundry/v3/math/` fuzzes all of them on the Solidity, at the bounds. Two
-///        properties are fuzzed only: fading in two steps loses at most one unit, and
-///        `FeeCalculations.calculateTargetFees` equals its V2.2 copy.
+///      overflows (WTF-16).
 ///      - amounts (capital, losses, interest, shares, supplies, expected recovery) `< 2**128`, and
 ///        so is a deposit value: the capital, accrued interest and expected recovery of the pool
 ///        together stay below `2**128` (3.4e20 tokens of 18 decimals);
@@ -35,6 +23,20 @@ pragma solidity 0.8.30;
 ///      A function that adds two or three amounts returns up to `3 * 2**128`, still far from
 ///      overflow. Above the bounds a function may revert on overflow; it never returns a wrong
 ///      figure silently.
+///
+///      How each property is checked.
+///      - `test/halmos/` proves on the compiled bytecode the properties that hold whatever
+///        the divisions return: conservation, the loss and recovery orders, the redirection,
+///        the bookkeeping of the expected recovery.
+///      - `test/lemmas/` proves with z3, over the integers and with no bound on the inputs,
+///        the properties that rest on the value of a division: the rounding of the interest
+///        split and of the two prices, a deposit redeemed at once, the switch, the Junior
+///        minimum, the fade's halving, monotonicity and two-step bound, the INV-3 bound and
+///        the absence of overflow within the bounds above. It works on the formulas of this
+///        file written as integer formulas (`test/lemmas/model.smt2`), not on the bytecode.
+///      - `test/foundry/v3/math/` fuzzes all of them on the Solidity, at the bounds. One
+///        property is fuzzed only: `FeeCalculations.calculateTargetFees` equals its V2.2
+///        copy.
 ///
 ///      Rounding (INV-7). Nothing here is carried from V2.2: `FeeCalculations` keeps the V2.2
 ///      formulas and their rounding (`Math.mulDiv`, down). The math of this library rounds

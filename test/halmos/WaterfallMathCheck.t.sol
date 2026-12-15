@@ -17,9 +17,9 @@ import {WaterfallMath} from "contracts/libraries/WaterfallMath.sol";
 ///         properties that hold for any result of the library's divisions: conservation, the loss and recovery
 ///         orders, the redirection of Junior's interest and the bookkeeping of the expected recovery. A path that
 ///         reverts is not a counterexample: a call that reverts distributes nothing. The properties that rest on
-///         the value of a division (the fade's halving and monotonicity, Senior's part at most pro rata, the
-///         rounding of the prices, the Junior minimum, no overflow) are proved over the integers in test/lemmas/
-///         (`make lemmas`) and fuzzed on the Solidity in test/foundry/v3/math/TestWaterfallMath.t.sol.
+///         the value of a division (the fade's halving, monotonicity and two-step bound, Senior's part at most pro
+///         rata, the rounding of the prices, the Junior minimum, no overflow) are proved over the integers in
+///         test/lemmas/ (`make lemmas`) and fuzzed on the Solidity in test/foundry/v3/math/TestWaterfallMath.t.sol.
 contract WaterfallMathCheck is Test {
     // ------------------------------------------------------------------
     // Conservation (WTF-1, WTF-2, WTF-4) and the loss order (WTF-3)
