@@ -3,7 +3,7 @@ pragma solidity ^0.8.20;
 
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 import "../interfaces/IInvoiceProviderAdapter.sol";
-import "../interfaces/IBullaFactoring.sol";
+import {IInvoiceFactoringModule} from "../interfaces/IInvoiceFactoringModule.sol";
 import "./ApprovalPacking.sol";
 
 /// @title Fee Calculations Library
@@ -60,7 +60,7 @@ library FeeCalculations {
     /// @return adminFee The calculated admin fee amount
     /// @return kickbackAmount The calculated kickback amount
     function calculateFees(
-        IBullaFactoringV2_2.InvoiceApproval memory approval, 
+        IInvoiceFactoringModule.InvoiceApproval memory approval, 
         uint256 secondsOfInterest, 
         IInvoiceProviderAdapterV2.Invoice memory invoice
     ) internal pure returns (
@@ -126,7 +126,7 @@ library FeeCalculations {
     /// @return trueSpreadAmount The true spread amount
     /// @return trueAdminFee The true admin fee amount
     function calculateKickbackAmount(
-        IBullaFactoringV2_2.InvoiceApproval memory approval, 
+        IInvoiceFactoringModule.InvoiceApproval memory approval, 
         IInvoiceProviderAdapterV2.Invoice memory invoice
     ) internal view returns (
         uint256 kickbackAmount, 
@@ -157,7 +157,7 @@ library FeeCalculations {
     /// @return insurancePremium The insurance premium amount
     /// @return netFundedAmount The net amount that will be funded to the factorer after deducting fees
     function calculateTargetFees(
-        IBullaFactoringV2_2.InvoiceApproval memory approval,
+        IInvoiceFactoringModule.InvoiceApproval memory approval,
         IInvoiceProviderAdapterV2.Invoice memory invoice,
         uint16 factorerUpfrontBps,
         uint16 protocolFeeBps,
