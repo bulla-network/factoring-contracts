@@ -546,15 +546,21 @@ contract PoolIdleTest is PoolTestSetup {
         bool feePulled = fee > _cash();
         uint256 shareWorth = 1 + _idleValue() / idleVault.balanceOf(address(core)) + 1;
 
-        assertEq(core.harvestIdleYield(), int256(gross));
+        int256 harvested = core.harvestIdleYield();
         if (feePulled) {
-            // The harvest pulled its own fee from the idle vault: SOL-8 then misses by the rounding
-            // of that withdrawal (FINDING test below). Bound the gap by one share's worth.
-            assertGe(core.idleAssetsBooked(), _idleValue(), "SOL-8: book above value");
-            assertLe(core.idleAssetsBooked() - _idleValue(), shareWorth, "SOL-8: within a share");
+            // The harvest pulled its own fee from the idle vault. That withdrawal burns shares
+            // rounded up, so the yield booked is the one measured before, less at most one
+            // share's worth, and the fee is charged on the yield booked.
+            assertGt(harvested, 0);
+            assertLe(uint256(harvested), gross);
+            assertLe(gross - uint256(harvested), shareWorth, "the pull's rounding is within a share");
+            gross = uint256(harvested);
+            fee = (gross * feeBps + BPS - 1) / BPS;
+            protocolPart = fee * shareBps / BPS;
         } else {
-            assertEq(core.idleAssetsBooked(), _idleValue(), "SOL-8");
+            assertEq(harvested, int256(gross));
         }
+        assertEq(core.idleAssetsBooked(), _idleValue(), "SOL-8");
         assertEq(escrow.poolRoleBalance(Payees.PROTOCOL_FEE), protocolPart);
         assertEq(escrow.poolRoleBalance(Payees.ADMIN_FEE), fee - protocolPart);
         assertEq(_juniorCapital(), jBefore + gross - fee);
@@ -562,13 +568,11 @@ contract PoolIdleTest is PoolTestSetup {
         _assertNoAllowance();
     }
 
-    // FINDING: SOL-8 says that immediately after `harvestIdleYield()`,
-    // `idle == idleVault.convertToAssets(idleVault.balanceOf(PoolCore))`. When the harvest has to
-    // pull its own performance fee from the idle vault (cash short, `_ensureCash`), PoolCore sets
-    // `idle` to the value before the pull and then lowers it by the assets pulled; the vault's
-    // `withdraw` rounds the shares it burns up, so the shares left are worth a wei less than that.
-    // Numbers: 1e6 deposited, buffer 1 wei (999_999 parked), fee 1 bp, 652_129_241_957_060 minted
-    // to the vault as yield: after the harvest `idle == convertToAssets(shares) + 1`.
+    /// SOL-8 when the harvest pulls its own performance fee from the idle vault (cash short): the
+    /// vault's `withdraw` rounds the shares it burns up, so the shares left are worth a wei less
+    /// than the value before minus the fee. The harvest measures after the pull.
+    /// Numbers: 1e6 deposited, buffer 1 wei (999_999 parked), fee 1 bp, 652_129_241_957_060 minted
+    /// to the vault as yield.
     function test_SOL8_harvestThatPullsItsFeeLeavesIdleEqualToTheShareValue() public {
         _setFee(1);
         _deposit(alice, 1e6);

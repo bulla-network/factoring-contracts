@@ -55,26 +55,52 @@ abstract contract PoolIdle is PoolCapital {
     }
 
     /// @inheritdoc IPoolCore
+    /// @dev The fee is paid in cash. When cash is short the fee is pulled from the idle vault
+    ///      before the position is measured for good: a withdrawal burns shares rounded up, so
+    ///      the shares left can be worth less than the value before minus the assets pulled.
+    ///      The yield is what the shares left are worth plus what was pulled, less the book, so
+    ///      that rounding is booked with the yield and `idle` is exactly the value of the shares
+    ///      held when the call returns (SOL-8).
     function harvestIdleYield() external lock returns (int256 grossYield) {
         IERC4626 idle = IERC4626(_idleVault);
         uint256 value = idle.convertToAssets(idle.balanceOf(address(this)));
         uint256 booked = _idleAssetsBooked;
         if (value == booked) return 0;
+
+        uint256 feeBps;
+        uint256 feeCap;
+        uint256 pulled;
+        if (value > booked) {
+            feeBps = IPoolSettings(_settings).idlePerformanceFeeBps();
+            feeCap = ((value - booked) * feeBps + BPS - 1) / BPS;
+            if (feeCap != 0 && _cash() < _totalPendingClaims + feeCap) {
+                // The book takes the value first: the pull may exceed what was booked before.
+                _idleAssetsBooked = value;
+                uint256 cashBefore = _cash();
+                _ensureCash(_totalPendingClaims + feeCap);
+                pulled = _cash() - cashBefore;
+                value = idle.convertToAssets(idle.balanceOf(address(this)));
+            }
+        }
         _idleAssetsBooked = value;
+        uint256 worth = value + pulled;
+        if (worth == booked) return 0;
 
         uint256 fee;
         uint256 protocolPart;
-        if (value > booked) {
-            uint256 gain = value - booked;
+        if (worth > booked) {
+            uint256 gain = worth - booked;
             grossYield = int256(gain);
-            fee = (gain * IPoolSettings(_settings).idlePerformanceFeeBps() + BPS - 1) / BPS;
+            fee = (gain * feeBps + BPS - 1) / BPS;
+            // Cash covers `feeCap`. With a vault that rounds as ERC-4626 requires, the yield
+            // measured after the pull is not above the one measured before it.
+            if (fee > feeCap) fee = feeCap;
             if (fee != 0) {
-                _ensureCash(_totalPendingClaims + fee);
                 protocolPart = _creditFee(fee, IProtocolRegistry(_registry).protocolPerformanceFeeShareBps());
             }
             _bookInterest(gain - fee, CapitalChangeReason.IDLE_YIELD);
         } else {
-            uint256 loss = booked - value;
+            uint256 loss = booked - worth;
             grossYield = -int256(loss);
             (uint256 seniorLoss, uint256 juniorLoss) = PoolWaterfall.allocateLoss(
                 _trancheCapital[uint256(Tranche.SENIOR)], _trancheCapital[uint256(Tranche.JUNIOR)], loss
