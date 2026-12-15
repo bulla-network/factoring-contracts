@@ -24,8 +24,9 @@ import {IPayeeSource} from "./IFeeEscrow.sol";
 ///      draw and where the pool's cash is. The demand settings are on the demand book, the
 ///      fees and permissions of a tranche on its vault, the notice period on the queue.
 ///
-///      The bounds named below (`minJuniorRatioFloor`, `maxRiskTransferBps`, `maxFeeBps`) are
-///      those of `IPoolCore.immutableBounds()`, and the notice period is the queue's.
+///      The bounds named below (`minJuniorRatioFloor`, `maxRiskTransferBps`, `maxFeeBps`) and
+///      `changeDelay`, the pool's fixed delay of at least 3 days, are those of
+///      `IPoolCore.immutableBounds()`, and the notice period is the queue's.
 interface IPoolSettings is IV3Errors, IPayeeSource {
     // ------------------------------------------------------------------
     // Events (indexed by the subgraph)
@@ -166,8 +167,8 @@ interface IPoolSettings is IV3Errors, IPayeeSource {
     ///        A lower minimum takes nothing from a borrower. For investors it is bounded by the
     ///        immutable `minJuniorRatioFloor`.
     ///      - `newBps` above the current value is only recorded. It can be applied with
-    ///        `applyMinJuniorRatioBps` once 3 days plus the queue's `noticePeriod` at the time of
-    ///        this call have elapsed. A higher minimum lowers what borrowers can draw, so they
+    ///        `applyMinJuniorRatioBps` once `changeDelay` plus the queue's `noticePeriod` at the
+    ///        time of this call have elapsed. A higher minimum lowers what borrowers can draw, so they
     ///        learn of it at least a notice period ahead (invariant NTC-24). A new proposal
     ///        replaces the pending one and starts the delay again.
     function setMinJuniorRatioBps(uint16 newBps) external;
@@ -180,11 +181,11 @@ interface IPoolSettings is IV3Errors, IPayeeSource {
     ///         (`ParameterOutOfBounds`).
     /// @dev Never applies at once, in either direction: a higher `k` takes interest from Senior
     ///      and a lower one takes it from Junior. The change can be applied with
-    ///      `applyRiskTransferBps` once 3 days plus the queue's `noticePeriod` at the time of this
-    ///      call have elapsed, the delay of a new credit module: an investor has 3 days to see
-    ///      the proposal and give notice, and that notice matures before the change applies. A new
-    ///      proposal replaces the pending one and starts the delay again; proposing the current
-    ///      value drops the pending change.
+    ///      `applyRiskTransferBps` once `changeDelay` plus the queue's `noticePeriod` at the time
+    ///      of this call have elapsed, the delay of a new credit module: an investor has
+    ///      `changeDelay` to see the proposal and give notice, and that notice matures before the
+    ///      change applies. A new proposal replaces the pending one and starts the delay again;
+    ///      proposing the current value drops the pending change.
     function proposeRiskTransferBps(uint16 newBps) external;
 
     /// @notice Applies the pending change of `riskTransferBps`. Callable by anyone once its delay
@@ -201,10 +202,10 @@ interface IPoolSettings is IV3Errors, IPayeeSource {
     ///      first-loss cover of Senior capital, earns the premium `k` for it, is held by the
     ///      Junior minimum when it exits (`IPoolCore.settleRequest`), settles after Senior requests, and
     ///      pays Senior's loss back out of its interest (`IPoolCore.returnCapital`). So the opening can
-    ///      be applied with `applySeniorOpening` only once 3 days plus the queue's
+    ///      be applied with `applySeniorOpening` only once `changeDelay` plus the queue's
     ///      `noticePeriod` at the time of this call have elapsed, the delay of a new credit
-    ///      module: a Junior holder has 3 days to see the proposal and give notice, and that
-    ///      notice matures before the tranche opens. A new proposal restarts the delay.
+    ///      module: a Junior holder has `changeDelay` to see the proposal and give notice, and
+    ///      that notice matures before the tranche opens. A new proposal restarts the delay.
     ///
     ///      `riskTransferBps` and `minJuniorRatioBps` are not part of the proposal. They have
     ///      no effect while there is no Senior capital and keep their own rules and delays;

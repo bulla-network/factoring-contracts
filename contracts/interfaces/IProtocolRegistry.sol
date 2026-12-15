@@ -58,12 +58,15 @@ interface IProtocolRegistry {
     function isIdleVaultImplementationAllowed(address implementation) external view returns (bool);
 }
 
-/// @notice Hard caps on what a pool takes from the registry. Constants of the pool contracts:
-///         the registry cannot change them.
+/// @notice Hard limits of the pool contracts. Constants: neither the registry nor the creator
+///         or owner of a pool can move them.
 library ProtocolLimits {
     /// @dev Cap of the protocol fee rate on invoices: 10% a year.
     uint16 internal constant MAX_PROTOCOL_FEE_APR_BPS = 1_000;
     /// @dev Cap of the protocol's share of a tranche fee or of an idle performance fee: the
     ///      whole fee.
     uint16 internal constant MAX_PROTOCOL_FEE_SHARE_BPS = 10_000;
+    /// @dev Floor of a pool's `IPoolCore.ImmutableBounds.changeDelay`: no pool gives its
+    ///      investors less than 3 days to see a proposed change.
+    uint64 internal constant MIN_CHANGE_DELAY = 3 days;
 }

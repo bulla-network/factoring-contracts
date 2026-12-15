@@ -70,6 +70,15 @@ interface IPoolCore is IV3Errors {
 
     /// @notice Values fixed at clone initialization (plan section 10, "Strictly Immutable").
     /// @param maxNoticePeriod Upper bound of the queue's `noticePeriod`, in seconds.
+    /// @param changeDelay Time, in seconds, an investor has to see a proposed change and give
+    ///        notice. At least 3 days (`ProtocolLimits.MIN_CHANGE_DELAY`). Every delayed change
+    ///        of the pool applies no sooner than `changeDelay` plus the queue's `noticePeriod`
+    ///        at the proposal, so a notice given within `changeDelay` matures before the change
+    ///        applies. The delayed changes: a new credit module (`proposeCreditModule`),
+    ///        `IPoolSettings.riskTransferBps`, a raise of `IPoolSettings.minJuniorRatioBps`, the
+    ///        opening of the Senior tranche and the notice period itself
+    ///        (`IRedemptionQueueV3.proposeNoticePeriod`). A pool can promise more than 3 days,
+    ///        never less, and what it promised holds for its whole life.
     /// @param maxFeeBps Upper bound of every bps fee of this pool (entry, exit, idle performance).
     /// @param minJuniorRatioFloor Lower bound of `IPoolSettings.minJuniorRatioBps`.
     /// @param maxRiskTransferBps Upper bound of `IPoolSettings.riskTransferBps`, the plan's `k`. It has no
@@ -81,12 +90,13 @@ interface IPoolCore is IV3Errors {
     ///        as in V2.2.
     /// @param recoveryHalfLife Time, in seconds, over which the amount still counted halves
     ///        (`expectedRecovery`). Above 0 when `recoveryStartBps` is above 0.
-    /// @dev Initialization reverts `ParameterOutOfBounds` when `recoveryStartBps` is above
-    ///      10_000, or is above 0 with `recoveryHalfLife` 0. The last two values are settings,
-    ///      not bounds: like the bounds, nobody can change them after initialization, the
-    ///      owner and the DAO included.
+    /// @dev Initialization reverts `ParameterOutOfBounds` when `changeDelay` is below 3 days,
+    ///      when `recoveryStartBps` is above 10_000, or is above 0 with `recoveryHalfLife` 0.
+    ///      `changeDelay` and the last two values are settings, not bounds: like the bounds,
+    ///      nobody can change them after initialization, the owner and the DAO included.
     struct ImmutableBounds {
         uint64 maxNoticePeriod;
+        uint64 changeDelay;
         uint16 maxFeeBps;
         uint16 minJuniorRatioFloor;
         uint16 maxRiskTransferBps;
@@ -341,8 +351,9 @@ interface IPoolCore is IV3Errors {
     ///         never have a Senior tranche. Immutable.
     function trancheVault(Tranche tranche) external view returns (address);
 
-    /// @notice The values fixed at initialization: the safety bounds and the two recovery
-    ///         settings (`expectedRecovery`).
+    /// @notice The values fixed at initialization: the safety bounds, the delay of every
+    ///         delayed change (`changeDelay`) and the two recovery settings
+    ///         (`expectedRecovery`).
     function immutableBounds() external view returns (ImmutableBounds memory);
 
     /// @notice The pool's fee escrow. Immutable. It pays a pool role to the payee the settings
@@ -926,10 +937,11 @@ interface IPoolCore is IV3Errors {
     /// @notice Proposes a credit module. Owner only.
     /// @dev `module` must be a clone of an implementation the registry allows
     ///      (`IProtocolRegistry.isCreditModuleImplementationAllowed`, else `NotAllowlisted`) whose
-    ///      `poolCore()` is this contract. The module becomes activatable after a timelock of 3
-    ///      days plus the queue's `noticePeriod` at the time of this call: an LP has 3 days to see
-    ///      the proposal and give notice, and that notice matures before the module can draw. The
-    ///      number of modules is not capped; the timelock and `retireCreditModule` bound it.
+    ///      `poolCore()` is this contract. The module becomes activatable after a timelock of
+    ///      `changeDelay` (`immutableBounds`, at least 3 days) plus the queue's `noticePeriod` at
+    ///      the time of this call: an LP has `changeDelay` to see the proposal and give notice,
+    ///      and that notice matures before the module can draw. The number of modules is not
+    ///      capped; the timelock and `retireCreditModule` bound it.
     function proposeCreditModule(address module) external;
 
     /// @notice Activates a PENDING credit module once its timelock has elapsed. Owner only.

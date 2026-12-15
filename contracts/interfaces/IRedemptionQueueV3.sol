@@ -313,9 +313,9 @@ interface IRedemptionQueueV3 is IV3Errors {
     /// @dev A change never applies at once, in either direction: a longer notice period locks
     ///      investors in for longer, and a shorter one lets capital leave sooner than borrowers
     ///      were told (invariants NTC-24, NTC-25). It can be applied with `applyNoticePeriod`
-    ///      once 3 days plus the current `noticePeriod` have elapsed. A new proposal replaces the
-    ///      pending one and starts the delay again; proposing the current value drops the pending
-    ///      change.
+    ///      once the pool's `changeDelay` (`IPoolCore.immutableBounds`, at least 3 days) plus the
+    ///      current `noticePeriod` have elapsed. A new proposal replaces the pending one and
+    ///      starts the delay again; proposing the current value drops the pending change.
     function proposeNoticePeriod(uint64 newNoticePeriod) external;
 
     /// @notice Applies the pending notice period. Callable by anyone once its delay has elapsed
