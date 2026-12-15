@@ -1,0 +1,215 @@
+// SPDX-License-Identifier: BUSL-1.1
+pragma solidity ^0.8.20;
+
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {IERC4626} from "@openzeppelin/contracts/interfaces/IERC4626.sol";
+import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
+import {IPoolCore} from "../interfaces/IPoolCore.sol";
+import {IPoolSettings} from "../interfaces/IPoolSettings.sol";
+import {IProtocolRegistry, ProtocolLimits} from "../interfaces/IProtocolRegistry.sol";
+import {IFeeEscrow, Payees} from "../interfaces/IFeeEscrow.sol";
+import {IRedemptionQueueV3} from "../interfaces/IRedemptionQueueV3.sol";
+import {ITrancheVault} from "../interfaces/ITrancheVault.sol";
+import {ICreditModule} from "../interfaces/ICreditModule.sol";
+import {PoolRoles} from "../interfaces/IV3Errors.sol";
+import {Tranche} from "../interfaces/V3Types.sol";
+
+/// @title PoolCoreBase
+/// @notice Storage, call phases and the helpers every area of PoolCore shares. PoolCore is laid
+///         out as one file per area (capital and waterfall, settlement and claims, idle position,
+///         credit modules) on top of this contract, so the tickets that extend one area edit one file.
+/// @dev Call phases. PoolCore runs one state-changing call at a time (invariant ACL-20). Two of its
+///      calls let a known contract call back in, and only for one function each:
+///      - a settlement pass (`_settleMatured`) lets the queue call `settleRequest` and `settleSwitch`;
+///      - a fill of funding demands lets the module being filled call `drawCapital` (the demand
+///        book checks which module that is, `IDemandBook.onDraw`) and the demand book call
+///        `bookCover`.
+///      Every other entry while a call runs reverts `ReentrancyGuardReentrantCall`.
+abstract contract PoolCoreBase is IPoolCore {
+    using SafeERC20 for IERC20;
+
+    /// @notice A state-changing entrypoint was called while another PoolCore call runs, outside
+    ///         the one callback that call allows. Same name and selector as OpenZeppelin's guard.
+    error ReentrancyGuardReentrantCall();
+
+    // ------------------------------------------------------------------
+    // Call phases (transient)
+    // ------------------------------------------------------------------
+
+    uint8 internal constant PHASE_FREE = 0;
+    uint8 internal constant PHASE_BUSY = 1;
+    uint8 internal constant PHASE_SETTLING = 2;
+    uint8 internal constant PHASE_FILLING = 3;
+
+    uint8 internal transient _phase;
+
+    /// @dev Requests the settlement pass at the end of a deposit, a repayment or a recovery visits
+    ///      at most. A keeper settles the rest with `processRedemptions`.
+    uint256 internal constant AUTO_SETTLE_MAX_REQUESTS = 50;
+
+    uint256 internal constant BPS = 10_000;
+
+    // ------------------------------------------------------------------
+    // Wiring, fixed at initialization (invariant ACL-12)
+    // ------------------------------------------------------------------
+
+    address internal _asset;
+    address internal _juniorVault;
+    address internal _queue;
+    address internal _feeEscrow;
+    address internal _settings;
+    address internal _demandBook;
+    address internal _registry;
+    string internal _poolName;
+    uint256 internal _creationTimestamp;
+    ImmutableBounds internal _bounds;
+
+    /// @dev The idle vault: owner-editable (`setIdleVault`), never zero.
+    address internal _idleVault;
+
+    // ------------------------------------------------------------------
+    // Accounting
+    // ------------------------------------------------------------------
+
+    /// @dev Indexed by `uint256(Tranche)`.
+    uint256[2] internal _trancheCapital;
+    uint256[2] internal _unrecoveredLoss;
+
+    uint256 internal _drawnCapital;
+    mapping(address module => uint256) internal _drawnCapitalOf;
+
+    mapping(uint256 requestId => uint256) internal _pendingClaims;
+    uint256 internal _totalPendingClaims;
+
+    uint256 internal _idleAssetsBooked;
+
+    // ------------------------------------------------------------------
+    // Credit module registry
+    // ------------------------------------------------------------------
+
+    struct ModuleRecord {
+        CreditModuleStatus status;
+        uint64 activatableAt;
+    }
+
+    mapping(address module => ModuleRecord) internal _modules;
+    /// @dev Every registered module that is not RETIRED, in registration order.
+    address[] internal _moduleList;
+
+    // ------------------------------------------------------------------
+    // Phase helpers
+    // ------------------------------------------------------------------
+
+    /// @dev Enters a top-level state-changing call.
+    modifier lock() {
+        if (_phase != PHASE_FREE) revert ReentrancyGuardReentrantCall();
+        _phase = PHASE_BUSY;
+        _;
+        _phase = PHASE_FREE;
+    }
+
+    /// @dev Runs a settlement pass of the queue (`PoolSettlement`). With `tolerant`, a failure of the
+    ///      pass is swallowed and undone, so it cannot revert the calling deposit, repayment or
+    ///      recovery (invariant NTC-21).
+    function _settleMatured(uint256 maxRequests, bool tolerant)
+        internal
+        virtual
+        returns (uint256 assetsSettled, uint256 sharesBurned);
+
+    // ------------------------------------------------------------------
+    // Authorization helpers
+    // ------------------------------------------------------------------
+
+    function _owner() internal view returns (address) {
+        return IPoolSettings(_settings).owner();
+    }
+
+    function _onlyOwner() internal view {
+        if (msg.sender != _owner()) revert Unauthorized(msg.sender, PoolRoles.OWNER);
+    }
+
+    function _onlyOwnerOrDao() internal view {
+        if (msg.sender != _owner() && msg.sender != IProtocolRegistry(_registry).bullaDao()) {
+            revert Unauthorized(msg.sender, PoolRoles.OWNER);
+        }
+    }
+
+    /// @dev The vault of `tranche`; zero for SENIOR, since this PoolCore has no Senior tranche yet.
+    function _vaultOf(Tranche tranche) internal view returns (address) {
+        return tranche == Tranche.JUNIOR ? _juniorVault : address(0);
+    }
+
+    // ------------------------------------------------------------------
+    // Cash helpers
+    // ------------------------------------------------------------------
+
+    function _cash() internal view returns (uint256) {
+        return IERC20(_asset).balanceOf(address(this));
+    }
+
+    /// @dev Makes sure PoolCore holds at least `needed` assets in cash, pulling the shortfall from
+    ///      the idle vault. Lowers `_idleAssetsBooked` by what it pulls, so `surplus` (SOL-1) does
+    ///      not move. A caller has checked `availableLiquidity`, so the idle vault can pay it.
+    function _ensureCash(uint256 needed) internal {
+        uint256 cash = _cash();
+        if (cash >= needed) return;
+        uint256 shortfall = needed - cash;
+        IERC4626(_idleVault).withdraw(shortfall, address(this), address(this));
+        _idleAssetsBooked = _idleAssetsBooked > shortfall ? _idleAssetsBooked - shortfall : 0;
+        emit IdleRebalanced(0, shortfall, _idleAssetsBooked);
+    }
+
+    /// @dev Credits `fee` assets to the fee escrow: `shareBps` (the registry's, at most
+    ///      `MAX_PROTOCOL_FEE_SHARE_BPS`) of it, rounded down, to `Payees.PROTOCOL_FEE` and the rest to
+    ///      `Payees.ADMIN_FEE`, approving the escrow for exactly the fee (invariants SOL-16, SOL-17).
+    ///      Returns the protocol part.
+    function _creditFee(uint256 fee, uint16 shareBps) internal returns (uint256 protocolPart) {
+        if (fee == 0) return 0;
+        if (shareBps > ProtocolLimits.MAX_PROTOCOL_FEE_SHARE_BPS) shareBps = ProtocolLimits.MAX_PROTOCOL_FEE_SHARE_BPS;
+        protocolPart = fee * shareBps / BPS;
+        IFeeEscrow.RoleCredit[] memory credits = new IFeeEscrow.RoleCredit[](2);
+        credits[0] = IFeeEscrow.RoleCredit(Payees.PROTOCOL_FEE, protocolPart);
+        credits[1] = IFeeEscrow.RoleCredit(Payees.ADMIN_FEE, fee - protocolPart);
+        IERC20(_asset).forceApprove(_feeEscrow, fee);
+        IFeeEscrow(_feeEscrow).credit(credits);
+    }
+
+    /// @dev Credits a tranche entry or exit fee and emits `TrancheFeeCharged`.
+    function _creditTrancheFee(Tranche tranche, bool isExit, uint256 fee) internal {
+        if (fee == 0) return;
+        uint256 protocolPart = _creditFee(fee, IProtocolRegistry(_registry).protocolTrancheFeeShareBps());
+        emit TrancheFeeCharged(tranche, isExit, fee, protocolPart);
+    }
+
+    // ------------------------------------------------------------------
+    // Shared views
+    // ------------------------------------------------------------------
+
+    /// @inheritdoc IPoolCore
+    function availableLiquidity() public view returns (uint256) {
+        uint256 cash = _cash();
+        uint256 free = cash > _totalPendingClaims ? cash - _totalPendingClaims : 0;
+        return free + IERC4626(_idleVault).maxWithdraw(address(this));
+    }
+
+    /// @dev Current value, at the realized share price, of every redemption request that has
+    ///      matured and is not settled yet. Requests to switch need no cash and are left out.
+    function _maturedUnsettledValue() internal view returns (uint256 value) {
+        address vault = _juniorVault;
+        uint256 capital = _trancheCapital[uint256(Tranche.JUNIOR)];
+        if (capital == 0) return 0;
+        uint64 nowTs = uint64(block.timestamp);
+        uint256 shares = IRedemptionQueueV3(_queue).pendingSharesMaturingBy(Tranche.JUNIOR, nowTs)
+            - IRedemptionQueueV3(_queue).pendingSwitchSharesMaturingBy(nowTs);
+        if (shares == 0) return 0;
+        value = shares * capital / ITrancheVault(vault).totalSupply();
+    }
+
+    /// @dev Accrued, unrealized interest of every credit module that is not RETIRED.
+    function _totalAccruedProfits() internal view returns (uint256 total) {
+        uint256 n = _moduleList.length;
+        for (uint256 i; i < n; ++i) {
+            total += ICreditModule(_moduleList[i]).accruedProfits();
+        }
+    }
+}
