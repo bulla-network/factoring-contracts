@@ -62,8 +62,9 @@ abstract contract PoolSettlement is PoolCoreBase {
         if (capital != 0 && shares != 0) {
             uint256 supply = ITrancheVault(vault).totalSupply();
 
-            // As many shares as the liquidity covers: value(s) = s * capital / supply <= room.
-            uint256 room = availableLiquidity();
+            // As many shares as the liquidity covers (`_committableLiquidity`):
+            // value(s) = s * capital / supply <= room.
+            uint256 room = _committableLiquidity();
             if (tranche == Tranche.JUNIOR) {
                 uint256 minBps = IPoolSettings(_settings).minJuniorRatioBps();
                 if (minBps != 0) {
@@ -137,7 +138,7 @@ abstract contract PoolSettlement is PoolCoreBase {
         uint8 phase = _phase;
         _phase = PHASE_SETTLING;
         IRedemptionQueueV3 queue = IRedemptionQueueV3(_queue);
-        uint256 available = availableLiquidity();
+        uint256 available = _committableLiquidity();
         if (tolerant) {
             try queue.settleMatured(available, maxRequests) returns (uint256 a, uint256 s) {
                 (assetsSettled, sharesBurned) = (a, s);

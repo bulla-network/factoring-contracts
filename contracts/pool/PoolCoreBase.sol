@@ -192,6 +192,18 @@ abstract contract PoolCoreBase is IPoolCore {
         return free + IERC4626(_idleVault).maxWithdraw(address(this));
     }
 
+    /// @dev What a draw or a settlement can commit: `availableLiquidity()`, but never more than the
+    ///      tranche capital not yet drawn, `S + J - D`. The two are equal in a pool that received no
+    ///      direct transfer; the cap keeps cash sent to PoolCore outside a pool call (which raises
+    ///      `availableLiquidity`, SOL-4) from being drawn or paid out, so `D <= S + J` (SOL-10) and
+    ///      no loss can exceed tranche capital (SOL-2).
+    function _committableLiquidity() internal view returns (uint256) {
+        uint256 available = availableLiquidity();
+        uint256 capital = _trancheCapital[0] + _trancheCapital[1];
+        uint256 undrawn = capital > _drawnCapital ? capital - _drawnCapital : 0;
+        return available < undrawn ? available : undrawn;
+    }
+
     /// @dev Current value, at the realized share price, of every redemption request that has
     ///      matured and is not settled yet. Requests to switch need no cash and are left out.
     function _maturedUnsettledValue() internal view returns (uint256 value) {

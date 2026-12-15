@@ -54,7 +54,7 @@ abstract contract PoolCapital is PoolCoreBase {
 
     /// @inheritdoc IPoolCore
     function drawHeadroom() external view returns (uint256 liquidity, uint256 juniorCover) {
-        uint256 available = availableLiquidity();
+        uint256 available = _committableLiquidity();
         uint256 reserved = _maturedUnsettledValue();
         liquidity = available > reserved ? available - reserved : 0;
         uint256 minBps = IPoolSettings(_settings).minJuniorRatioBps();
@@ -81,7 +81,7 @@ abstract contract PoolCapital is PoolCoreBase {
 
         IDemandBook(_demandBook).onDraw(msg.sender, principal);
 
-        uint256 available = availableLiquidity();
+        uint256 available = _committableLiquidity();
         uint256 reserved = _maturedUnsettledValue();
         available = available > reserved ? available - reserved : 0;
         if (principal > available) {
