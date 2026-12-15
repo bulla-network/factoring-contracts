@@ -4,8 +4,17 @@ pragma solidity ^0.8.20;
 import "@openzeppelin/contracts/access/Ownable.sol";
 import "@openzeppelin/contracts/interfaces/IERC4626.sol";
 import "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
-import "./interfaces/IBullaFactoring.sol";
 import "./interfaces/IGhoToken.sol";
+
+/// @dev The two V2.2 pool views this facilitator reads, declared here so that it does not depend on
+///      the V2.2 pool interface, which the V3 carve removes from contracts/. Its port to V3 is DEV-3275.
+interface IV2_2PoolRedemptionQueue {
+    function getRedemptionQueue() external view returns (IV2_2RedemptionQueue);
+}
+
+interface IV2_2RedemptionQueue {
+    function isQueueEmpty() external view returns (bool);
+}
 
 /**
  * @title GhoBullaFacilitator
@@ -140,7 +149,7 @@ contract GhoBullaFacilitator is Ownable {
         yieldToTreasury = balance - burned;
         if (yieldToTreasury > 0) IERC20(address(gho)).safeTransfer(ghoTreasury, yieldToTreasury);
 
-        bool canHarvest = _msgSender() == owner() && IBullaFactoringV2_2(address(pool)).getRedemptionQueue().isQueueEmpty();
+        bool canHarvest = _msgSender() == owner() && IV2_2PoolRedemptionQueue(address(pool)).getRedemptionQueue().isQueueEmpty();
         if (canHarvest) {
             uint256 backing = pool.previewRedeem(pool.balanceOf(address(this)));
             if (backing > level) {

@@ -123,6 +123,10 @@ import {IUnderwriterModule} from "./IUnderwriterModule.sol";
 ///        `factorerUpfrontBps` from 1 to `upfrontBps`;
 ///      - the protocol fee and the premium taken at funding are less than the amount drawn
 ///        (the carried `FeesExceedFundedAmount`).
+///      These checks are made by the module and by nothing else: an underwriter module does
+///      not repeat them. `invoiceRefusal` answers the first of them for any invoice details,
+///      for whoever wants them ahead of a funding, and `previewUnderwriteById` makes all but
+///      the last.
 ///      Every other rule is the underwriter module's: who may be a factorer and who may
 ///      receive an advance (the V2.2 `factoringPermissions`, which this module neither stores
 ///      nor checks), a maximum advance rate, a maximum time to the due date, who the debtor
@@ -350,6 +354,26 @@ interface IInvoiceFactoringModule is ICreditModule, IV3Errors {
     /// @notice Filling the request would pay the receiver less than the factorer accepts.
     error ReceivedBelowMinimum(uint256 invoiceId, uint256 received, uint256 minReceived);
 
+    // Carried from V2.2 (`BullaFactoringV2_2`), unparameterized ("Errors" above).
+    error FunctionNotSupported();
+    error InvoiceAlreadyPaid();
+    error CallerNotOriginalCreditor();
+    error InvoiceCannotBePaid();
+    error InvoiceTokenMismatch();
+    error InvoiceAlreadyFunded();
+    error InvoiceNotActive();
+    error InvoiceSetPaidCallbackFailed();
+    error InvoiceCanceled();
+    error InvalidPercentage();
+    error InvoiceNotPaid();
+    error InvoiceNotImpaired();
+    error CallerNotInsurer();
+    error InvalidReceiverAddressIndex();
+    error InvoiceAlreadyImpaired();
+    error InvoiceImpairFailed();
+    error ImpairmentGrossGainBpsMustBePositive();
+    error FeesExceedFundedAmount();
+
     // ------------------------------------------------------------------
     // Types
     // ------------------------------------------------------------------
@@ -363,6 +387,56 @@ interface IInvoiceFactoringModule is ICreditModule, IV3Errors {
         IMPAIRED,
         PAID,
         UNFACTORED
+    }
+
+    /// @notice Fee rates of a funded invoice, fixed at funding. Carried from V2.2 unchanged.
+    /// @dev `targetYieldBps` is the rate model's quote, clamped ("Pricing"), and `spreadBps` and
+    ///      the original `upfrontBps` the underwriter module's terms; `upfrontBps` is then
+    ///      replaced by the factorer's advance, as V2.2. `protocolFeeBps` records the protocol
+    ///      fee rate applied at funding, which in V3 is an annual rate ("Protocol fee"): no
+    ///      formula reads it, the fee itself is stored in `protocolFeeAndInsurancePremium`.
+    struct FeeParams {
+        uint16 targetYieldBps;
+        uint16 spreadBps;
+        uint16 upfrontBps;
+        uint16 protocolFeeBps;
+        uint16 adminFeeBps;
+        uint16 impairmentGrossGainBps;
+        uint16 recoveryProfitRatioBps;
+    }
+
+    /// @notice The record of a funded invoice (`approvedInvoices`), written whole at funding.
+    ///         Carried from V2.2 unchanged: `FeeCalculations` and `ApprovalPacking` read it.
+    /// @dev `validUntil` is the funding time ("Underwriting"). `initialInvoiceValue` takes the
+    ///      underwriter module's `initialInvoiceValueOverride` into account.
+    struct InvoiceApproval {
+        bool approved;
+        address creditor;
+        uint256 validUntil;
+        uint256 invoiceDueDate;
+        uint256 impairmentDate;
+        uint256 fundedTimestamp;
+        uint256 fundedAmountGross;
+        uint256 fundedAmountNet;
+        uint256 initialInvoiceValue;
+        uint256 initialPaidAmount;
+        /// Packed: upper 128 bits = insurancePremium, lower 128 bits = protocolFee, both taken at
+        /// funding. Read with ApprovalPacking.protocolFee() and .insurancePremium().
+        uint256 protocolFeeAndInsurancePremium;
+        address receiverAddress;
+        FeeParams feeParams;
+        uint256 perSecondInterestRateRay;
+    }
+
+    /// @notice What was recorded when an invoice became IMPAIRED. Carried from V2.2 unchanged.
+    /// @param purchasePrice The insurer's payout (`impairmentGrossGain`).
+    /// @param paidAmountAtImpairment The invoice's paid amount at the impairment.
+    /// @param principalLoss The loss PoolCore booked in the closing `returnCapital`.
+    struct ImpairmentInfo {
+        bool isImpaired;
+        uint256 purchasePrice;
+        uint256 paidAmountAtImpairment;
+        uint256 principalLoss;
     }
 
     /// @notice One invoice to fund: the V2.2 `IBullaFactoringV2_2.FundInvoiceParams` plus
@@ -421,6 +495,16 @@ interface IInvoiceFactoringModule is ICreditModule, IV3Errors {
     // ------------------------------------------------------------------
     // Events
     // ------------------------------------------------------------------
+
+    // Carried from V2.2 unchanged.
+    event InvoiceFunded(uint256 indexed invoiceId, uint256 fundedAmount, address indexed originalCreditor, uint256 dueDate, uint16 upfrontBps, uint256 protocolFee, address fundsReceiver);
+    event InvoicePaid(uint256 indexed invoiceId, uint256 trueInterest, uint256 trueSpreadAmount, uint256 trueAdminFee, uint256 fundedAmountNet, uint256 kickbackAmount, address indexed originalCreditor);
+    event InvoiceUnfactored(uint256 indexed invoiceId, address originalCreditor, int256 totalRefundOrPaymentAmount, uint256 interestToCharge, uint256 spreadAmount, uint256 adminFee, bool unfactoredByOwner);
+    event AdminFeeBpsChanged(uint16 indexed oldFeeBps, uint16 indexed newFeeBps);
+    event InsuranceParamsChanged(uint16 insuranceFeeBps, uint16 impairmentGrossGainBps, uint16 recoveryProfitRatioBps);
+    event InvoiceImpaired(uint256 indexed invoiceId, uint256 outstandingBalance, uint256 impairmentGrossGain, uint256 feesCharged, uint256 principalLoss);
+    event InsuranceRecovered(uint256 indexed invoiceId, uint256 amount);
+    event ImpairedInvoiceReconciled(uint256 indexed invoiceId, uint256 amountRecovered, uint256 insuranceShare, uint256 investorShare);
 
     /// @notice An impairment left `amount` of accrued admin fee unpaid.
     event AdminFeeShortfallRecorded(uint256 indexed invoiceId, uint256 amount);
@@ -579,16 +663,20 @@ interface IInvoiceFactoringModule is ICreditModule, IV3Errors {
     ///         open funding request of this module.
     function invoiceOfDemand(uint256 demandId) external view returns (uint256 invoiceId);
 
-    /// @notice What the underwriter module would answer if `factorer` asked now to fund the
-    ///         existing invoice `invoiceId`. Changes nothing.
-    /// @dev Reads the invoice from the adapter, builds the request exactly as `fundInvoices`
-    ///      would for these arguments and returns what
-    ///      `IUnderwriterModule.previewUnderwrite(request, underwriterData)` returns.
-    ///      It answers for the underwriter module only: it does not make the module's own
-    ///      checks ("Underwriting" above), read the rate or look at the pool's capital, so
-    ///      `allowed` does not promise that `fundInvoices` succeeds. Reverts as the adapter
-    ///      does (`InvoiceNotFound`) when the invoice does not exist or was not initialized
-    ///      there. For an invoice not created yet, call the underwriter module's
+    /// @notice Whether the module's own checks and the underwriter module would let `factorer`
+    ///         fund the existing invoice `invoiceId` now, and on what terms. Changes nothing.
+    /// @dev Reads the invoice from the adapter and makes, in the order of `fundInvoices` and
+    ///      with the same code: the status check (`InvoiceAlreadyFunded`); the module's checks
+    ///      on the invoice (`invoiceRefusal`); the underwriter module's
+    ///      `IUnderwriterModule.previewUnderwrite(request, underwriterData)`, for the request
+    ///      `fundInvoices` would build for these arguments; and the check of the terms that
+    ///      come back against the advance asked for (`InvalidPercentage`). The first that
+    ///      refuses is the answer.
+    ///      It does not read the rate or look at the pool's capital, so `allowed` does not
+    ///      promise that `fundInvoices` succeeds: `FeesExceedFundedAmount` and PoolCore's
+    ///      checks on the draw can still refuse. Reverts as the adapter does
+    ///      (`InvoiceNotFound`) when the invoice does not exist or was not initialized there.
+    ///      For an invoice not created yet, call `invoiceRefusal` and the underwriter module's
     ///      `previewUnderwrite` with the details the invoice will have.
     /// @param invoiceId The invoice.
     /// @param factorer The account that would call `fundInvoices`.
@@ -596,9 +684,10 @@ interface IInvoiceFactoringModule is ICreditModule, IV3Errors {
     ///        `factorer`, as in `fundInvoices`.
     /// @param factorerUpfrontBps Advance asked for, in bps of the invoice's value.
     /// @param underwriterData What `FundInvoiceParams.underwriterData` would carry.
-    /// @return allowed Whether the underwriter module would let the invoice be funded.
+    /// @return allowed Whether neither the module's checks nor the underwriter module refuse.
     /// @return terms The terms, when `allowed`.
-    /// @return refusal When not `allowed`, the error data `underwrite` would revert with.
+    /// @return refusal When not `allowed`, the error data `fundInvoices` would revert with:
+    ///         the module's own error, or the one `underwrite` would revert with.
     function previewUnderwriteById(
         uint256 invoiceId,
         address factorer,
@@ -606,6 +695,66 @@ interface IInvoiceFactoringModule is ICreditModule, IV3Errors {
         uint16 factorerUpfrontBps,
         bytes calldata underwriterData
     ) external view returns (bool allowed, IUnderwriterModule.Terms memory terms, bytes memory refusal);
+
+    /// @notice Whether the module itself would refuse to fund an invoice with these details,
+    ///         whoever asks and whatever its underwriter module answers. Changes nothing.
+    /// @dev The module's own checks on the invoice ("Underwriting" above), in the order
+    ///      `fundInvoices` makes them: `InvoiceTokenMismatch` (the principal token is not the
+    ///      pool's asset, or the interest token is not the principal token), `InvoiceCanceled`,
+    ///      `InvoiceAlreadyPaid`, `InvoiceCannotBePaid` (the invoice owes nothing).
+    ///      `fundInvoices` and `previewUnderwriteById` make them with the same code, and they
+    ///      are written nowhere else: an underwriter module that wants them, to refuse an
+    ///      approval for an invoice the pool could not fund, calls this.
+    ///      It judges `invoice` as given and does not look it up, so it also answers for an
+    ///      invoice not created yet. It does not look at `invoiceStatus`, the terms, the rate or
+    ///      the pool's capital, and never reverts.
+    /// @param invoice The invoice's details, as `IInvoiceProviderAdapterV3.getInvoiceDetails`
+    ///        reports them or will report them.
+    /// @return refusal Empty when the module would not refuse the invoice. Otherwise the
+    ///         error data `fundInvoices` would revert with.
+    function invoiceRefusal(IInvoiceProviderAdapterV3.Invoice calldata invoice) external view returns (bytes memory refusal);
+
+    // ------------------------------------------------------------------
+    // Carried from V2.2 (rules: "Rules the carried members follow in V3" above)
+    // ------------------------------------------------------------------
+
+    /// @notice The BullaClaim paid callback, callable by anyone. Applies the payment of a funded
+    ///         invoice: on an ACTIVE invoice paid in full, credits the admin fee and spread to the
+    ///         fee escrow, books the kickback and closes the invoice with `IPoolCore.returnCapital`;
+    ///         on an IMPAIRED one, distributes the recovery ("Recovery order").
+    function reconcileSingleInvoice(uint256 invoiceId) external;
+
+    /// @notice Returns the invoice to the caller: its original creditor at any time, or the pool
+    ///         owner once the invoice is past its impairment date or cancelled. As V2.2, except where
+    ///         a refund goes when the pool owner unfactors ("Kickbacks").
+    function unfactorInvoice(uint256 invoiceId) external;
+
+    /// @notice Impairs an ACTIVE invoice and pulls the insurer's payout from the insurer. The
+    ///         insurer (`IPoolSettings.insurer()`) only (`CallerNotInsurer`).
+    function impairInvoice(uint256 invoiceId) external;
+
+    /// @notice Sets the admin fee rate applied to invoices funded from now on. Pool owner only.
+    function setAdminFeeBps(uint16 newAdminFeeBps) external;
+
+    /// @notice Sets the insurance premium rate, the insurer's payout rate and the recovery split
+    ///         applied to invoices funded from now on. Pool owner only. A zero
+    ///         `impairmentGrossGainBps` is allowed only while the pool has no insurer.
+    function setInsuranceParams(uint16 insuranceFeeBps, uint16 impairmentGrossGainBps, uint16 recoveryProfitRatioBps)
+        external;
+
+    function adminFeeBps() external view returns (uint16);
+    function insuranceFeeBps() external view returns (uint16);
+    function impairmentGrossGainBps() external view returns (uint16);
+    function recoveryProfitRatioBps() external view returns (uint16);
+
+    /// @notice What the module holds back on its active invoices for interest, admin fee and
+    ///         spread: the sum of `fundedAmountGross - fundedAmountNet - protocolFee -
+    ///         insurancePremium` over them (invariant INV-2).
+    function withheldFees() external view returns (uint256);
+
+    function getActiveInvoices() external view returns (uint256[] memory);
+    function getActiveInvoicesCount() external view returns (uint256);
+    function getActiveInvoiceAt(uint256 index) external view returns (uint256);
 
     // ------------------------------------------------------------------
     // Capital views

@@ -99,24 +99,23 @@ contract TestStoredApprovalsUnderwrite is UnderwriterTestBase {
         _underwrite(_bobRequest(1));
     }
 
-    /// @dev V2.2 testInvoiceCancelled (by the creditor and by the debtor).
-    function test_underwrite_canceledInvoice_reverts() public {
+    /// @dev V2.2 testInvoiceCancelled and testInvoicePaid: the checks are the invoice module's,
+    ///      made before it calls `underwrite` (INV-14, tested in TestCreditChecks). The
+    ///      underwriter module does not repeat them.
+    function test_underwrite_canceledOrPaidInvoice_leftToCreditModule() public {
         IInvoiceProviderAdapterV3.Invoice memory inv = _createInvoice(1);
         _approveAsUnderwriter(1);
         inv.isCanceled = true;
         _setInvoice(1, inv);
-        vm.expectRevert(_err("InvoiceCanceled()"));
-        _underwrite(_bobRequest(1));
-    }
+        (bool allowed,,) = module.previewUnderwrite(_bobRequest(1), "");
+        assertTrue(allowed);
+        _assertTerms(_underwrite(_bobRequest(1)), upfrontBps, spreadBps, INVOICE_AMOUNT);
 
-    /// @dev V2.2 testInvoicePaid.
-    function test_underwrite_paidInvoice_reverts() public {
-        IInvoiceProviderAdapterV3.Invoice memory inv = _createInvoice(1);
-        _approveAsUnderwriter(1);
+        inv = _createInvoice(2);
+        _approveAsUnderwriter(2);
         inv.isPaid = true;
-        _setInvoice(1, inv);
-        vm.expectRevert(_err("InvoiceAlreadyPaid()"));
-        _underwrite(_bobRequest(1));
+        _setInvoice(2, inv);
+        _assertTerms(_underwrite(_bobRequest(2)), upfrontBps, spreadBps, INVOICE_AMOUNT);
     }
 
     /// @dev V2.2 testCreditorChanged: the claim was transferred after approval.
@@ -149,14 +148,16 @@ contract TestStoredApprovalsUnderwrite is UnderwriterTestBase {
         _underwrite(_bobRequest(1));
     }
 
-    /// @dev V2.2 `_fundInvoice`: a zero advance, or one above the approved upfront.
-    function test_underwrite_advanceZeroOrAboveApproved_reverts() public {
+    /// @dev V2.2 `_fundInvoice`: a zero advance, or one above the approved upfront. The check of
+    ///      the advance against the terms is the invoice module's, made on what `underwrite`
+    ///      returns (INV-14, tested in TestCreditChecks).
+    function test_underwrite_advanceZeroOrAboveApproved_leftToCreditModule() public {
         _createInvoice(1);
         _approveAsUnderwriter(1);
-        vm.expectRevert(_err("InvalidPercentage()"));
-        _underwrite(_request(1, bob, bob, 0));
-        vm.expectRevert(_err("InvalidPercentage()"));
-        _underwrite(_request(1, bob, bob, upfrontBps + 1));
+        _assertTerms(_underwrite(_request(1, bob, bob, 0)), upfrontBps, spreadBps, INVOICE_AMOUNT);
+        _createInvoice(2);
+        _approveAsUnderwriter(2);
+        _assertTerms(_underwrite(_request(2, bob, bob, upfrontBps + 1)), upfrontBps, spreadBps, INVOICE_AMOUNT);
     }
 
     /// @dev V2.2 TestPermissionsAndAccessControl: a factorer outside factoringPermissions.
@@ -207,8 +208,8 @@ contract TestStoredApprovalsUnderwrite is UnderwriterTestBase {
     function test_underwrite_refusal_keepsApproval() public {
         _createInvoice(1);
         _approveAsUnderwriter(1);
-        vm.expectRevert(_err("InvalidPercentage()"));
-        _underwrite(_request(1, bob, bob, 0));
+        vm.expectRevert(abi.encodeWithSignature("UnauthorizedReceiverAddress(address)", charlie));
+        _underwrite(_request(1, bob, charlie, upfrontBps));
         assertTrue(module.approvals(1).approved);
         _underwrite(_bobRequest(1));
     }
@@ -289,7 +290,8 @@ contract TestStoredApprovalsUnderwrite is UnderwriterTestBase {
     }
 
     /// @dev `previewUnderwrite` agrees with `underwrite` over approved, expired, changed, unknown,
-    ///      cancelled, paid and unpermitted cases (INV-29).
+    ///      cancelled, paid and unpermitted cases (INV-29). Cancelled, paid and an advance out of
+    ///      range are not this module's to refuse (INV-14): both accept them.
     function testFuzz_preview_agreesWithUnderwrite(
         uint8 scenario,
         uint16 approvedUpfront,

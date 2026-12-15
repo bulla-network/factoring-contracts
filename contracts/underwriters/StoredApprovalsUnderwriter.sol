@@ -41,6 +41,12 @@ library UnderwriterRoles {
 ///      - the factorer and the receiver of the advance are checked against
 ///        `factoringPermissions` here, in `underwrite`, and no longer in the invoice module
 ///        (INV-14);
+///      - the checks on the invoice itself (its token, paid, cancelled, owes nothing) and on
+///        the advance asked for are the invoice module's and are not written here (INV-14).
+///        `approveInvoices` asks the module (`IInvoiceFactoringModule.invoiceRefusal`), so an
+///        invoice the pool could not fund is not approved, a cancelled one included, which
+///        V2.2 approved. `underwrite` leaves them to the module, which makes them before it
+///        calls and checks the terms after;
 ///      - the underwriter address, not the invoice module, asks for a write-off
 ///        (`writeOffInvoice`), which the invoice module accepts from its underwriter module.
 ///
@@ -92,23 +98,14 @@ contract StoredApprovalsUnderwriter is IUnderwriterModule, IV3Errors {
     // Errors (V2.2 names)
     // ------------------------------------------------------------------
 
-    /// @notice `upfrontBps` is 0 or above 10_000, or the advance asked for is 0 or above the
-    ///         approved `upfrontBps`.
+    /// @notice The `upfrontBps` to approve is 0 or above 10_000.
     error InvalidPercentage();
-    /// @notice The invoice is paid.
-    error InvoiceAlreadyPaid();
-    /// @notice The invoice owes nothing.
-    error InvoiceCannotBePaid();
     /// @notice The invoice is already held by the credit module.
     error InvoiceAlreadyFunded();
-    /// @notice The invoice's principal token is not the pool's asset.
-    error InvoiceTokenMismatch();
     /// @notice The invoice has no stored approval.
     error InvoiceNotApproved();
     /// @notice The approval's `validUntil` has passed.
     error ApprovalExpired();
-    /// @notice The invoice was rejected or rescinded.
-    error InvoiceCanceled();
     /// @notice The amount paid on the invoice changed since its approval.
     error InvoicePaidAmountChanged();
     /// @notice The invoice's creditor changed since its approval.
@@ -196,18 +193,18 @@ contract StoredApprovalsUnderwriter is IUnderwriterModule, IV3Errors {
 
     /// @notice Approves invoices for funding. Underwriter only
     ///         (`Unauthorized(caller, UnderwriterRoles.UNDERWRITER)`).
-    /// @dev V2.2 `approveInvoices` without the rate. For each invoice, in the V2.2 order: checks
-    ///      `upfrontBps` (`InvalidPercentage`), initializes the invoice at the credit module's
-    ///      adapter and reads it, refuses a paid invoice (`InvoiceAlreadyPaid`), one that owes
-    ///      nothing (`InvoiceCannotBePaid`), one the credit module already holds
-    ///      (`InvoiceAlreadyFunded`) and one not in the pool's asset (`InvoiceTokenMismatch`),
-    ///      then stores the approval, valid until `block.timestamp + approvalDuration`, over
-    ///      any earlier one, and emits `InvoiceApproved`.
+    /// @dev V2.2 `approveInvoices` without the rate. For each invoice: checks `upfrontBps`
+    ///      (`InvalidPercentage`), initializes the invoice at the credit module's adapter and
+    ///      reads it, refuses one the credit module would not fund, with the credit module's
+    ///      error (`IInvoiceFactoringModule.invoiceRefusal`: not in the pool's asset,
+    ///      cancelled, paid, or owing nothing), and one the credit module already holds
+    ///      (`InvoiceAlreadyFunded`), then stores the approval, valid until
+    ///      `block.timestamp + approvalDuration`, over any earlier one, and emits
+    ///      `InvoiceApproved`.
     function approveInvoices(ApproveInvoiceParams[] calldata params) external onlyUnderwriter {
         IInvoiceProviderAdapterV3 adapter = IInvoiceAdapterSource(creditModule).invoiceProviderAdapter();
-        address asset = IPoolCore(ICreditModule(creditModule).poolCore()).asset();
         for (uint256 i = 0; i < params.length; i++) {
-            _approveInvoice(params[i], adapter, asset);
+            _approveInvoice(params[i], adapter);
         }
     }
 
@@ -216,20 +213,16 @@ contract StoredApprovalsUnderwriter is IUnderwriterModule, IV3Errors {
         return _approvals[invoiceId];
     }
 
-    function _approveInvoice(ApproveInvoiceParams calldata params, IInvoiceProviderAdapterV3 adapter, address asset)
-        internal
-    {
+    function _approveInvoice(ApproveInvoiceParams calldata params, IInvoiceProviderAdapterV3 adapter) internal {
         if (params.upfrontBps <= 0 || params.upfrontBps > 10000) revert InvalidPercentage();
         uint256 _validUntil = block.timestamp + approvalDuration;
         adapter.initializeInvoice(params.invoiceId);
         IInvoiceProviderAdapterV3.Invoice memory invoiceSnapshot = adapter.getInvoiceDetails(params.invoiceId);
-        (uint256 invoiceAmount, uint256 paidAmount) = _v2Amounts(invoiceSnapshot);
-        if (invoiceSnapshot.isPaid) revert InvoiceAlreadyPaid();
-        if (invoiceAmount - paidAmount == 0) revert InvoiceCannotBePaid();
+        // The credit module's own checks on the invoice, asked there and not written here.
+        _revertIfRefused(IInvoiceFactoringModule(creditModule).invoiceRefusal(invoiceSnapshot));
         // if the invoice was already funded, the credit module holds it: do not override the approval
         if (invoiceSnapshot.creditor == creditModule) revert InvoiceAlreadyFunded();
-        // check claim token is equal to pool token
-        if (invoiceSnapshot.principalToken != asset) revert InvoiceTokenMismatch();
+        (uint256 invoiceAmount, uint256 paidAmount) = _v2Amounts(invoiceSnapshot);
 
         uint256 _initialInvoiceValue = params.initialInvoiceValueOverride != 0
             ? params.initialInvoiceValueOverride
@@ -253,19 +246,15 @@ contract StoredApprovalsUnderwriter is IUnderwriterModule, IV3Errors {
 
     /// @inheritdoc IUnderwriterModule
     /// @dev Returns the stored terms and deletes the approval. Refusals, in this order (the
-    ///      V2.2 order of `fundInvoices`): `UnauthorizedFactoring`, `InvoiceNotApproved`
-    ///      (also for invoice id 0), `InvalidPercentage`, `ApprovalExpired`, `InvoiceCanceled`,
-    ///      `InvoiceAlreadyPaid`, `InvoicePaidAmountChanged`, `InvoiceCreditorChanged`,
+    ///      V2.2 order of `fundInvoices`, less the checks that are the credit module's):
+    ///      `UnauthorizedFactoring`, `InvoiceNotApproved` (also for invoice id 0),
+    ///      `ApprovalExpired`, `InvoicePaidAmountChanged`, `InvoiceCreditorChanged`,
     ///      `UnauthorizedReceiverAddress`. `data` is not read.
     function underwrite(Request calldata request, bytes calldata) external returns (Terms memory terms) {
         if (msg.sender != creditModule) revert Unauthorized(msg.sender, PoolRoles.CREDIT_MODULE);
         bytes memory refusal;
         (terms, refusal) = _decide(request);
-        if (refusal.length != 0) {
-            assembly ("memory-safe") {
-                revert(add(refusal, 32), mload(refusal))
-            }
-        }
+        _revertIfRefused(refusal);
         delete _approvals[request.invoiceId];
     }
 
@@ -293,14 +282,9 @@ contract StoredApprovalsUnderwriter is IUnderwriterModule, IV3Errors {
         if (request.invoiceId == 0 || !approval.approved) {
             return (terms, abi.encodeWithSelector(InvoiceNotApproved.selector));
         }
-        if (request.factorerUpfrontBps > approval.upfrontBps || request.factorerUpfrontBps == 0) {
-            return (terms, abi.encodeWithSelector(InvalidPercentage.selector));
-        }
         if (block.timestamp > approval.validUntil) return (terms, abi.encodeWithSelector(ApprovalExpired.selector));
 
         IInvoiceProviderAdapterV3.Invoice calldata invoice = request.invoice;
-        if (invoice.isCanceled) return (terms, abi.encodeWithSelector(InvoiceCanceled.selector));
-        if (invoice.isPaid) return (terms, abi.encodeWithSelector(InvoiceAlreadyPaid.selector));
         if (approval.initialPaidAmount != invoice.paidPrincipal + invoice.paidInterest) {
             return (terms, abi.encodeWithSelector(InvoicePaidAmountChanged.selector));
         }
@@ -318,6 +302,15 @@ contract StoredApprovalsUnderwriter is IUnderwriterModule, IV3Errors {
             spreadBps: approval.spreadBps,
             initialInvoiceValueOverride: approval.initialInvoiceValue
         });
+    }
+
+    /// @dev Reverts with `refusal` as the error data when it is not empty.
+    function _revertIfRefused(bytes memory refusal) internal pure {
+        if (refusal.length != 0) {
+            assembly ("memory-safe") {
+                revert(add(refusal, 32), mload(refusal))
+            }
+        }
     }
 
     /// @dev The V2.2 `invoiceAmount` and `paidAmount` of a V3 invoice

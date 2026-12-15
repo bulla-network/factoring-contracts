@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 pragma solidity ^0.8.20;
 
-import "../interfaces/IBullaFactoring.sol";
+import {IInvoiceFactoringModule} from "../interfaces/IInvoiceFactoringModule.sol";
 
 /// @notice Helpers for packing/unpacking fields on InvoiceApproval that share a storage slot.
 /// @dev Keeps the InvoiceApproval tuple arity small enough to avoid via-ir stack-too-deep in the
@@ -18,11 +18,11 @@ library ApprovalPacking {
         return (insurancePremium_ << 128) | protocolFee_;
     }
 
-    function protocolFee(IBullaFactoringV2_2.InvoiceApproval memory approval) internal pure returns (uint256) {
+    function protocolFee(IInvoiceFactoringModule.InvoiceApproval memory approval) internal pure returns (uint256) {
         return approval.protocolFeeAndInsurancePremium & HALF_MASK;
     }
 
-    function insurancePremium(IBullaFactoringV2_2.InvoiceApproval memory approval) internal pure returns (uint256) {
+    function insurancePremium(IInvoiceFactoringModule.InvoiceApproval memory approval) internal pure returns (uint256) {
         return approval.protocolFeeAndInsurancePremium >> 128;
     }
 }

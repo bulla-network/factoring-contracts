@@ -79,7 +79,8 @@ contract TestStoredApprovalsInvariants is UnderwriterTestBase {
 
     /// @notice INV-29: the module serves one credit module, accepts `underwrite` only from it,
     ///         and its preview returns `allowed` with given terms exactly when `underwrite` would,
-    ///         judging the invoice as given (so also for an invoice that does not exist yet).
+    ///         judging the invoice as given (so also for an invoice that does not exist yet). Both
+    ///         cover its own rules only: the checks of INV-14 are the invoice module's.
     function test_INV_29_servesOneCreditModuleAndPreviewMatchesUnderwrite() public {
         assertEq(module.creditModule(), address(credit));
 
@@ -93,7 +94,7 @@ contract TestStoredApprovalsInvariants is UnderwriterTestBase {
 
         // refused: preview and call agree on the error data
         IUnderwriterModule.Request memory bad = _copy(req);
-        bad.factorerUpfrontBps = upfrontBps + 1;
+        bad.receiver = charlie;
         (bool allowed,, bytes memory refusal) = module.previewUnderwrite(bad, "");
         assertFalse(allowed);
         vm.expectRevert(refusal);

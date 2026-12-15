@@ -9,7 +9,7 @@
  *
  * What it does:
  *
- * 1. Compiles the three V2.2 contracts with `forge build --ast --extra-output storageLayout` into a temporary directory and walks
+ * 1. Compiles the three V2.2 contracts (the pool and the queue from the frozen copy in test/reference/v2_2/) with `forge build --ast --extra-output storageLayout` into a temporary directory and walks
  *    each contract's linearized inheritance chain in the compiler AST. Every state variable
  *    (including private, constant, immutable and inherited ones), every external/public function
  *    (including inherited ones and the constructor) and every event (interfaces included) is a symbol.
@@ -30,9 +30,11 @@ const ROOT = path.resolve(__dirname, '..', '..', '..');
 const MAP_JSON = path.join(ROOT, 'docs', 'v3', 'tools', 'ownership-map.json');
 const MAP_MD = path.join(ROOT, 'docs', 'v3', 'generated', 'ownership-map.md');
 
+// The V2.2 pool and queue are read from the frozen reference copy (test/reference/README.md):
+// contracts/ is carved into V3 and no longer holds them.
 const TARGETS: [string, string][] = [
-    ['contracts/BullaFactoring.sol', 'BullaFactoringV2_2'],
-    ['contracts/RedemptionQueue.sol', 'RedemptionQueue'],
+    ['test/reference/v2_2/BullaFactoring.sol', 'BullaFactoringV2_2'],
+    ['test/reference/v2_2/RedemptionQueue.sol', 'RedemptionQueue'],
     ['contracts/BullaFactoringFactoryV2_1.sol', 'BullaFactoringFactoryV2_1'],
 ];
 
