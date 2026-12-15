@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BUSL-1.1
-pragma solidity ^0.8.20;
+pragma solidity 0.8.30;
 
 /// @title Waterfall math of a V3 pool
 /// @notice The stateless arithmetic of the Senior / Junior waterfall: how a loss, a recovery and
