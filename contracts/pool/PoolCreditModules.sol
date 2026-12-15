@@ -128,23 +128,4 @@ abstract contract PoolCreditModules is PoolCoreBase {
                 || ICreditModule(module).poolCore() != address(this)
         ) revert NotAllowlisted(module);
     }
-
-    /// @dev The implementation an EIP-1167 minimal proxy delegates to, or zero when `account`'s
-    ///      code is not one.
-    function _cloneImplementation(address account) internal view returns (address implementation) {
-        if (account.code.length != 45) return address(0);
-        bytes memory code = account.code;
-        bytes32 head;
-        bytes32 tail;
-        assembly {
-            head := mload(add(code, 32))
-            tail := mload(add(code, 62))
-        }
-        // 363d3d373d3d3d363d73 <20-byte implementation> 5af43d82803e903d91602b57fd5bf3
-        if (
-            bytes10(head) != bytes10(0x363d3d373d3d3d363d73)
-                || bytes15(tail) != bytes15(0x5af43d82803e903d91602b57fd5bf3)
-        ) return address(0);
-        implementation = address(uint160(uint256(head) >> 16));
-    }
 }

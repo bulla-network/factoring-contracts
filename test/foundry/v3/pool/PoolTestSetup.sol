@@ -26,6 +26,7 @@ abstract contract PoolTestSetup is Test {
     PoolMockRegistry internal registry;
     PoolMockFeeEscrow internal escrow;
     PoolMockDepositPermissions internal permissions;
+    PoolMockIdleVault internal idleVaultImpl;
     PoolMockIdleVault internal idleVault;
     PoolMockRateModel internal rateModel;
     PoolMockQueue internal queue;
@@ -69,7 +70,6 @@ abstract contract PoolTestSetup is Test {
         usdc = new MockUSDC();
         registry = new PoolMockRegistry(dao, protocolFeeRecipient);
         permissions = new PoolMockDepositPermissions();
-        idleVault = new PoolMockIdleVault(usdc);
         rateModel = new PoolMockRateModel();
         queue = new PoolMockQueue();
 
@@ -78,18 +78,21 @@ abstract contract PoolTestSetup is Test {
         vaultImpl = new TrancheVault();
         bookImpl = new EmptyDemandBook();
         moduleImpl = new PoolMockCreditModule();
+        idleVaultImpl = new PoolMockIdleVault(usdc);
 
         core = PoolCore(Clones.clone(address(poolCoreImpl)));
         settings = PoolSettings(Clones.clone(address(settingsImpl)));
         vault = TrancheVault(Clones.clone(address(vaultImpl)));
         book = EmptyDemandBook(Clones.clone(address(bookImpl)));
         module = PoolMockCreditModule(Clones.clone(address(moduleImpl)));
+        idleVault = PoolMockIdleVault(Clones.clone(address(idleVaultImpl)));
         escrow = new PoolMockFeeEscrow(address(core), address(usdc));
 
         registry.allowCreditModuleImplementation(address(moduleImpl), true);
-        registry.allowIdleVault(address(idleVault), true);
+        registry.allowIdleVaultImplementation(address(idleVaultImpl), true);
 
         module.initialize(address(core), address(usdc));
+        idleVault.initialize(address(core));
         core.initialize(_coreParams());
         settings.initialize(
             PoolSettings.InitParams({
@@ -124,6 +127,7 @@ abstract contract PoolTestSetup is Test {
         vm.label(address(book), "EmptyDemandBook");
         vm.label(address(module), "CreditModule");
         vm.label(address(queue), "Queue");
+        vm.label(address(idleVault), "IdleVault");
     }
 
     function _coreParams() internal view returns (PoolCore.InitParams memory) {

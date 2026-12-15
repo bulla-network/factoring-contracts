@@ -9,6 +9,8 @@ import {IV3Errors, PoolRoles} from "contracts/interfaces/IV3Errors.sol";
 import {Payees} from "contracts/interfaces/IFeeEscrow.sol";
 import {Tranche} from "contracts/interfaces/V3Types.sol";
 import {PoolCoreBase} from "contracts/pool/PoolCoreBase.sol";
+import {PoolCore} from "contracts/pool/PoolCore.sol";
+import {MockUSDC} from "contracts/mocks/MockUSDC.sol";
 import {PoolTestSetup} from "./PoolTestSetup.sol";
 import {PoolMockIdleVault} from "./mocks/PoolMockIdleVault.sol";
 
@@ -173,18 +175,71 @@ contract PoolAccessTest is PoolTestSetup {
 
     // ---- ACL-12: initialized once; ACL-15: idle vault ----
 
-    function test_ACL15_idleVaultMustBeAllowedAndOfThePoolAsset() public {
-        PoolMockIdleVault other = new PoolMockIdleVault(usdc);
+    function _idleClone(PoolMockIdleVault impl, address forCore) internal returns (PoolMockIdleVault v) {
+        v = PoolMockIdleVault(Clones.clone(address(impl)));
+        v.initialize(forCore);
+    }
+
+    function test_ACL15_idleVaultIsACloneOfAllowedCodeBoundToThisPoolAndOfThePoolAsset() public {
         vm.startPrank(owner);
         vm.expectRevert(IV3Errors.ZeroAddress.selector);
         core.setIdleVault(address(0));
-        vm.expectRevert(abi.encodeWithSelector(IPoolCore.NotAllowlisted.selector, address(other)));
-        core.setIdleVault(address(other));
+
+        // Not a clone: the allowed implementation itself, and a contract deployed directly.
+        vm.expectRevert(abi.encodeWithSelector(IPoolCore.NotAllowlisted.selector, address(idleVaultImpl)));
+        core.setIdleVault(address(idleVaultImpl));
+        PoolMockIdleVault direct = new PoolMockIdleVault(usdc);
+        direct.initialize(address(core));
+        vm.expectRevert(abi.encodeWithSelector(IPoolCore.NotAllowlisted.selector, address(direct)));
+        core.setIdleVault(address(direct));
+
+        // A clone of code the DAO has not allowed.
+        PoolMockIdleVault otherImpl = new PoolMockIdleVault(usdc);
+        PoolMockIdleVault ofOtherCode = _idleClone(otherImpl, address(core));
+        vm.expectRevert(abi.encodeWithSelector(IPoolCore.NotAllowlisted.selector, address(ofOtherCode)));
+        core.setIdleVault(address(ofOtherCode));
+
+        // A clone of allowed code that serves another pool.
+        PoolMockIdleVault ofOtherPool = _idleClone(idleVaultImpl, makeAddr("otherPoolCore"));
+        vm.expectRevert(abi.encodeWithSelector(IPoolCore.NotAllowlisted.selector, address(ofOtherPool)));
+        core.setIdleVault(address(ofOtherPool));
+
+        // A clone of allowed code, for this pool, of another asset.
+        MockUSDC otherAsset = new MockUSDC();
+        PoolMockIdleVault otherAssetImpl = new PoolMockIdleVault(otherAsset);
         vm.stopPrank();
-        registry.allowIdleVault(address(other), true);
+        registry.allowIdleVaultImplementation(address(otherAssetImpl), true);
+        PoolMockIdleVault ofOtherAsset = _idleClone(otherAssetImpl, address(core));
         vm.prank(owner);
-        core.setIdleVault(address(other));
-        assertEq(core.getTopology().idleVault, address(other));
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                IPoolCore.IdleVaultAssetMismatch.selector, address(ofOtherAsset), address(usdc), address(otherAsset)
+            )
+        );
+        core.setIdleVault(address(ofOtherAsset));
+
+        // A clone of allowed code, for this pool, of the pool asset.
+        PoolMockIdleVault next = _idleClone(idleVaultImpl, address(core));
+        vm.prank(owner);
+        vm.expectEmit(address(core));
+        emit IPoolCore.IdleVaultChanged(address(idleVault), address(next));
+        core.setIdleVault(address(next));
+        assertEq(core.getTopology().idleVault, address(next));
+
+        // Code the DAO stops allowing cannot be named again, and the vault in place stays.
+        registry.allowIdleVaultImplementation(address(idleVaultImpl), false);
+        vm.prank(owner);
+        vm.expectRevert(abi.encodeWithSelector(IPoolCore.NotAllowlisted.selector, address(idleVault)));
+        core.setIdleVault(address(idleVault));
+        assertEq(core.getTopology().idleVault, address(next));
+    }
+
+    function test_ACL15_aPoolIsNotInitializedWithAnotherPoolsIdleVault() public {
+        PoolCore other = PoolCore(Clones.clone(address(poolCoreImpl)));
+        PoolCore.InitParams memory p = _coreParams();
+        // `idleVault` is bound to `core`, not to `other`.
+        vm.expectRevert(abi.encodeWithSelector(IPoolCore.NotAllowlisted.selector, address(idleVault)));
+        other.initialize(p);
     }
 
     // ---- ACL-23: a pool with no Senior vault stays single-tranche ----

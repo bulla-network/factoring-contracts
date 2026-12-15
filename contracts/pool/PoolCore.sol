@@ -26,8 +26,9 @@ contract PoolCore is Initializable, PoolIdle, PoolSettlement, PoolCreditModules 
     /// @param juniorVault Junior TrancheVault (initialized with this PoolCore).
     /// @param queue Redemption queue.
     /// @param rewardDistributor Must be zero: realized interest accumulates into tranche capital.
-    /// @param idleVault ERC-4626 idle vault the registry allows (an empty one for a pool with no
-    ///        idle strategy).
+    /// @param idleVault The pool's own idle vault: a clone of an implementation the registry
+    ///        allows, initialized with this PoolCore (a cash idle vault for a pool with no idle
+    ///        strategy).
     /// @param feeEscrow The pool's fee escrow.
     /// @param settings The pool's settings contract.
     /// @param demandBook The pool's demand book.

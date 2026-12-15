@@ -11,7 +11,7 @@ contract PoolMockRegistry is IProtocolRegistry {
     uint16 public protocolTrancheFeeShareBps;
     uint16 public protocolPerformanceFeeShareBps;
     mapping(address => bool) public isCreditModuleImplementationAllowed;
-    mapping(address => bool) public isIdleVaultAllowed;
+    mapping(address => bool) public isIdleVaultImplementationAllowed;
 
     constructor(address dao, address feeRecipient) {
         bullaDao = dao;
@@ -31,7 +31,7 @@ contract PoolMockRegistry is IProtocolRegistry {
         isCreditModuleImplementationAllowed[impl] = allowed;
     }
 
-    function allowIdleVault(address vault, bool allowed) external {
-        isIdleVaultAllowed[vault] = allowed;
+    function allowIdleVaultImplementation(address impl, bool allowed) external {
+        isIdleVaultImplementationAllowed[impl] = allowed;
     }
 }

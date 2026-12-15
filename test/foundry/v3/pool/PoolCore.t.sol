@@ -13,6 +13,7 @@ import {Tranche} from "contracts/interfaces/V3Types.sol";
 import {PoolCore} from "contracts/pool/PoolCore.sol";
 import {TrancheVault} from "contracts/pool/TrancheVault.sol";
 import {PoolTestSetup} from "./PoolTestSetup.sol";
+import {PoolMockIdleVault} from "./mocks/PoolMockIdleVault.sol";
 
 /// @notice Unit tests of the pool side of the walking skeleton against the mock credit module.
 contract PoolCoreTest is PoolTestSetup {
@@ -72,13 +73,17 @@ contract PoolCoreTest is PoolTestSetup {
     }
 
     function test_initialize_moduleMustBeAnAllowedCloneOfThisPool() public {
-        PoolCore.InitParams memory p = _coreParams();
-        p.creditModule = address(moduleImpl); // not a clone
         PoolCore c = PoolCore(Clones.clone(address(poolCoreImpl)));
+        PoolMockIdleVault idleOfC = PoolMockIdleVault(Clones.clone(address(idleVaultImpl)));
+        idleOfC.initialize(address(c));
+
+        PoolCore.InitParams memory p = _coreParams();
+        p.idleVault = address(idleOfC);
+        p.creditModule = address(moduleImpl); // not a clone
         vm.expectRevert(abi.encodeWithSelector(IPoolCore.NotAllowlisted.selector, address(moduleImpl)));
         c.initialize(p);
 
-        p = _coreParams(); // a clone, but of another PoolCore
+        p.creditModule = address(module); // a clone, but of another PoolCore
         vm.expectRevert(abi.encodeWithSelector(IPoolCore.NotAllowlisted.selector, address(module)));
         c.initialize(p);
     }
@@ -552,11 +557,14 @@ contract PoolCoreTest is PoolTestSetup {
     }
 
     // ------------------------------------------------------------------
-    // Idle position with the empty idle vault, demand book
+    // Idle position, demand book
     // ------------------------------------------------------------------
 
-    function test_idle_emptyVaultIsANoOp() public {
+    /// NTC-17: with nothing to park and nothing to pull, the keeper calls return zero.
+    function test_NTC17_idleCallsAreNoOpsWhenNothingMoves() public {
         _deposit(alice, 1_000e6);
+        vm.prank(owner);
+        settings.setCashBufferTarget(1_000e6);
         (uint256 assetsIn, uint256 assetsOut) = core.rebalanceIdle();
         assertEq(assetsIn, 0);
         assertEq(assetsOut, 0);

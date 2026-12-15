@@ -5,6 +5,7 @@ import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {IERC4626} from "@openzeppelin/contracts/interfaces/IERC4626.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import {IPoolCore} from "../interfaces/IPoolCore.sol";
+import {IIdleVault} from "../interfaces/IIdleVault.sol";
 import {IPoolSettings} from "../interfaces/IPoolSettings.sol";
 import {IProtocolRegistry} from "../interfaces/IProtocolRegistry.sol";
 import {Tranche} from "../interfaces/V3Types.sol";
@@ -95,10 +96,17 @@ abstract contract PoolIdle is PoolCapital {
         emit IdleVaultChanged(old, newIdleVault);
     }
 
-    /// @dev An idle vault must be non-zero, allowed by the registry and of the pool asset.
+    /// @dev An idle vault must be non-zero, an EIP-1167 clone of an implementation the registry
+    ///      allows, initialized for this PoolCore, and of the pool asset. `poolCore()` is read
+    ///      only on a clone of allowed code.
     function _checkIdleVault(address vault) internal view {
         if (vault == address(0)) revert ZeroAddress();
-        if (!IProtocolRegistry(_registry).isIdleVaultAllowed(vault)) revert NotAllowlisted(vault);
+        address implementation = _cloneImplementation(vault);
+        if (
+            implementation == address(0)
+                || !IProtocolRegistry(_registry).isIdleVaultImplementationAllowed(implementation)
+                || IIdleVault(vault).poolCore() != address(this)
+        ) revert NotAllowlisted(vault);
         address vaultAsset = IERC4626(vault).asset();
         if (vaultAsset != _asset) revert IdleVaultAssetMismatch(vault, _asset, vaultAsset);
     }
