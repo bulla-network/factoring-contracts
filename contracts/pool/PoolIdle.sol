@@ -28,8 +28,7 @@ abstract contract PoolIdle is PoolCapital {
     /// @inheritdoc IPoolCore
     function rebalanceIdle() external lock returns (uint256 assetsIn, uint256 assetsOut) {
         IERC4626 idle = IERC4626(_idleVault);
-        uint256 cash = _cash();
-        uint256 free = cash > _totalPendingClaims ? cash - _totalPendingClaims : 0;
+        uint256 free = _freeCash();
         uint256 target = IPoolSettings(_settings).cashBufferTarget();
         if (free > target) {
             assetsIn = free - target;
@@ -73,12 +72,12 @@ abstract contract PoolIdle is PoolCapital {
         if (value > booked) {
             feeBps = IPoolSettings(_settings).idlePerformanceFeeBps();
             feeCap = ((value - booked) * feeBps + BPS - 1) / BPS;
-            if (feeCap != 0 && _cash() < _totalPendingClaims + feeCap) {
+            uint256 free = _freeCash();
+            if (feeCap > free) {
                 // The book takes the value first: the pull may exceed what was booked before.
+                pulled = feeCap - free;
                 _idleAssetsBooked = value;
-                uint256 cashBefore = _cash();
-                _ensureCash(_totalPendingClaims + feeCap);
-                pulled = _cash() - cashBefore;
+                _pullIdle(pulled);
                 value = idle.convertToAssets(idle.balanceOf(address(this)));
             }
         }
@@ -92,7 +91,7 @@ abstract contract PoolIdle is PoolCapital {
             uint256 gain = worth - booked;
             grossYield = int256(gain);
             fee = (gain * feeBps + BPS - 1) / BPS;
-            // Cash covers `feeCap`. With a vault that rounds as ERC-4626 requires, the yield
+            // Free cash covers `feeCap`. With a vault that rounds as ERC-4626 requires, the yield
             // measured after the pull is not above the one measured before it.
             if (fee > feeCap) fee = feeCap;
             if (fee != 0) {

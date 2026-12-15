@@ -83,11 +83,11 @@ abstract contract PoolSettlement is PoolCoreBase {
                 uint256 fee = (value * exitFeeBps + BPS - 1) / BPS;
                 assets = value - fee;
 
+                // Cash must back every claim (invariant SOL-3) and pay the fee.
+                _ensureFreeCash(value);
+
                 _trancheCapital[i] = capital - value;
                 emit TrancheCapitalChanged(tranche, CapitalChangeReason.REDEMPTION_SETTLED, -int256(value), capital - value);
-
-                // Cash must back every claim (invariant SOL-3) and pay the fee.
-                _ensureCash(_totalPendingClaims + value);
                 _pendingClaims[requestId] += assets;
                 _totalPendingClaims += assets;
 

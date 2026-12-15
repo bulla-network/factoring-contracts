@@ -147,16 +147,36 @@ abstract contract PoolCoreBase is IPoolCore {
         return IERC20(_asset).balanceOf(address(this));
     }
 
-    /// @dev Makes sure PoolCore holds at least `needed` assets in cash, pulling the shortfall from
-    ///      the idle vault. Lowers `_idleAssetsBooked` by what it pulls, so `surplus` (SOL-1) does
-    ///      not move. A caller has checked `availableLiquidity`, so the idle vault can pay it.
-    function _ensureCash(uint256 needed) internal {
+    /// @dev Cash PoolCore can use: what it holds above the settled claims, but never more than the
+    ///      tranche capital that is neither drawn nor parked, `S + J - D - idle`. The second limit
+    ///      leaves out `surplus`, the asset sent to PoolCore outside a pool call: that cash stays
+    ///      on PoolCore and is never parked, lent or paid out (SOL-4), so the idle vault holds
+    ///      tranche capital only and a loss there cannot exceed it (SOL-10). The two limits are
+    ///      equal in a pool that received no such transfer. Read it while the capital figures
+    ///      agree with each other, before a call changes one of them.
+    function _freeCash() internal view returns (uint256) {
         uint256 cash = _cash();
-        if (cash >= needed) return;
-        uint256 shortfall = needed - cash;
-        IERC4626(_idleVault).withdraw(shortfall, address(this), address(this));
-        _idleAssetsBooked = _idleAssetsBooked > shortfall ? _idleAssetsBooked - shortfall : 0;
-        emit IdleRebalanced(0, shortfall, _idleAssetsBooked);
+        uint256 free = cash > _totalPendingClaims ? cash - _totalPendingClaims : 0;
+        uint256 capital = _trancheCapital[0] + _trancheCapital[1];
+        uint256 placed = _drawnCapital + _idleAssetsBooked;
+        uint256 unplaced = capital > placed ? capital - placed : 0;
+        return free < unplaced ? free : unplaced;
+    }
+
+    /// @dev Makes sure PoolCore has `amount` of free cash (`_freeCash`), pulling the shortfall
+    ///      from the idle vault. A caller has checked `availableLiquidity`, so the idle vault can
+    ///      pay it. Called before the caller changes a capital figure.
+    function _ensureFreeCash(uint256 amount) internal {
+        uint256 free = _freeCash();
+        if (free < amount) _pullIdle(amount - free);
+    }
+
+    /// @dev Withdraws `assets` from the idle vault and lowers `_idleAssetsBooked` by as much, so
+    ///      `surplus` (SOL-1) does not move.
+    function _pullIdle(uint256 assets) internal {
+        IERC4626(_idleVault).withdraw(assets, address(this), address(this));
+        _idleAssetsBooked = _idleAssetsBooked > assets ? _idleAssetsBooked - assets : 0;
+        emit IdleRebalanced(0, assets, _idleAssetsBooked);
     }
 
     /// @dev Credits `fee` assets to the fee escrow: `shareBps` (the registry's, at most
@@ -187,16 +207,12 @@ abstract contract PoolCoreBase is IPoolCore {
 
     /// @inheritdoc IPoolCore
     function availableLiquidity() public view returns (uint256) {
-        uint256 cash = _cash();
-        uint256 free = cash > _totalPendingClaims ? cash - _totalPendingClaims : 0;
-        return free + IERC4626(_idleVault).maxWithdraw(address(this));
+        return _freeCash() + IERC4626(_idleVault).maxWithdraw(address(this));
     }
 
     /// @dev What a draw or a settlement can commit: `availableLiquidity()`, but never more than the
-    ///      tranche capital not yet drawn, `S + J - D`. The two are equal in a pool that received no
-    ///      direct transfer; the cap keeps cash sent to PoolCore outside a pool call (which raises
-    ///      `availableLiquidity`, SOL-4) from being drawn or paid out, so `D <= S + J` (SOL-10) and
-    ///      no loss can exceed tranche capital (SOL-2).
+    ///      tranche capital not yet drawn, `S + J - D` (SOL-10). The two differ only while the idle
+    ///      vault would pay out more than its book value, which is yield not harvested yet.
     function _committableLiquidity() internal view returns (uint256) {
         uint256 available = availableLiquidity();
         uint256 capital = _trancheCapital[0] + _trancheCapital[1];

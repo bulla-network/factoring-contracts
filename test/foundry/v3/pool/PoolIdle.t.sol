@@ -679,41 +679,63 @@ contract PoolIdleTest is PoolTestSetup {
     // Cash sent directly to PoolCore, parked, then lost by the idle vault
     // ------------------------------------------------------------------
 
-    // FINDING: SOL-10 (`D <= S + J`, [S]) breaks. `rebalanceIdle` parks all cash above C and the
-    // buffer, including cash sent directly to PoolCore (which SOL-4 keeps out of every capital
-    // figure), and `harvestIdleYield` takes the whole idle loss from tranche capital (WTF-13).
-    // So a loss on the parked direct transfer lowers J below D. `_committableLiquidity` keeps a
-    // direct transfer from being drawn for this very reason (SOL-10), but the idle path does not.
-    // Numbers: 1_000e6 deposited and drawn (D = J = 1_000e6), 100e6 sent to PoolCore, parked,
-    // lost by the vault; after the harvest J = 900e6 < D = 1_000e6.
-    function test_SOL10_idleLossOnParkedDirectTransferKeepsDrawnCapitalCovered() public {
+    /// SOL-4, SOL-10: cash sent directly to PoolCore is never parked, so the idle vault holds
+    /// tranche capital only and a loss there cannot push `S + J` below `D`. (Before this rule
+    /// the 100e6 below were parked and their loss was taken from Junior: J = 900e6 < D = 1_000e6.)
+    function test_SOL4_SOL10_cashSentDirectlyIsNotParked() public {
         _deposit(alice, 1_000e6);
         module.draw(1_000e6);
         usdc.mint(address(core), 100e6); // a direct transfer
-        core.rebalanceIdle();
-        assertEq(core.idleAssetsBooked(), 100e6);
-        idleVault.lose(100e6);
-        core.harvestIdleYield();
-        assertEq(_surplus(), 100e6, "SOL-2 holds here");
+        (uint256 assetsIn, uint256 assetsOut) = core.rebalanceIdle();
+        assertEq(assetsIn + assetsOut, 0, "nothing to park: all tranche capital is drawn");
+        assertEq(core.idleAssetsBooked(), 0);
+        assertEq(core.availableLiquidity(), 0);
+        assertEq(_cash(), 100e6);
+        assertEq(_surplus(), 100e6, "SOL-2");
         assertLe(core.drawnCapital(), core.trancheCapital(Tranche.SENIOR) + _juniorCapital(), "SOL-10");
     }
 
-    // FINDING: SOL-2 ("no call to any contract of the pool changes `surplus`") breaks when the
-    // parked cash is a direct transfer and there is no tranche capital to take its loss from:
-    // WTF-13 takes an idle loss from J down to zero, then from S, and the rest is dropped from
-    // `idle` with no capital figure to offset it. Numbers: no deposit, 100e6 sent to PoolCore,
-    // parked, lost; `harvestIdleYield` moves `surplus` from 100e6 to 0. The invariant run found
-    // the same with 1 wei: a 1-wei park into a vault holding 1 wei of yield and no shares mints
-    // 0 shares, and the harvest books the wei as a loss nobody bears.
-    function test_SOL2_harvestOfALossWithNoTrancheCapitalLeavesSurplus() public {
+    /// SOL-4: with tranche capital and a direct transfer on PoolCore, only the tranche capital
+    /// is parked, and a loss of the idle vault is then covered by Junior in full.
+    function test_SOL4_SOL10_onlyTrancheCapitalIsParkedAndBearsTheIdleLoss() public {
+        _deposit(alice, 1_000e6);
+        module.draw(600e6);
         usdc.mint(address(core), 100e6); // a direct transfer
-        core.rebalanceIdle();
-        assertEq(core.idleAssetsBooked(), 100e6);
-        assertEq(_surplus(), 100e6);
-        idleVault.lose(100e6);
+        (uint256 assetsIn,) = core.rebalanceIdle();
+        assertEq(assetsIn, 400e6);
+        assertEq(_cash(), 100e6, "the direct transfer stays as cash");
+        idleVault.lose(400e6);
         core.harvestIdleYield();
+        assertEq(_juniorCapital(), 600e6);
+        assertEq(core.drawnCapital(), 600e6, "SOL-10: D <= S + J still");
+        assertEq(_surplus(), 100e6, "SOL-2");
+        assertEq(core.availableLiquidity(), 0);
+    }
+
+    /// SOL-4: a draw that needs more than the free cash pulls from the idle vault and leaves the
+    /// direct transfer on PoolCore, whatever the cash balance says.
+    function test_SOL4_drawLeavesCashSentDirectlyOnPoolCore() public {
+        _depositAndPark(1_000e6);
+        usdc.mint(address(core), 300e6); // a direct transfer; cash is 300e6, none of it free
+        assertEq(core.availableLiquidity(), 1_000e6);
+        module.draw(250e6);
+        assertEq(_cash(), 300e6, "the draw came from the idle vault");
+        assertEq(core.idleAssetsBooked(), 750e6);
+        assertEq(_surplus(), 300e6, "SOL-2");
+        assertLe(core.idleAssetsBooked(), _juniorCapital() - core.drawnCapital(), "SOL-4: idle <= S + J - D");
+    }
+
+    /// SOL-2, SOL-4: with no tranche capital a direct transfer is not parked, so no harvest can
+    /// book a loss that nobody bears.
+    function test_SOL2_SOL4_noTrancheCapitalNothingParked() public {
+        usdc.mint(address(core), 100e6); // a direct transfer
+        (uint256 assetsIn, uint256 assetsOut) = core.rebalanceIdle();
+        assertEq(assetsIn + assetsOut, 0);
+        assertEq(core.idleAssetsBooked(), 0);
+        assertEq(core.harvestIdleYield(), 0);
         assertEq(core.unrecoveredLoss(Tranche.JUNIOR), 0);
-        assertEq(_surplus(), 100e6, "SOL-2: the harvest moved surplus");
+        assertEq(core.availableLiquidity(), 0);
+        assertEq(_surplus(), 100e6, "SOL-2");
     }
 
     // ------------------------------------------------------------------

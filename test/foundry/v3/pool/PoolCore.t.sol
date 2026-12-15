@@ -211,7 +211,7 @@ contract PoolCoreTest is PoolTestSetup {
     function test_draw_cannotTakeCashSentDirectly() public {
         _deposit(alice, 1_000e6);
         usdc.mint(address(core), 500e6); // a direct transfer: not pool capital
-        assertEq(core.availableLiquidity(), 1_500e6); // SOL-4: it may raise availableLiquidity
+        assertEq(core.availableLiquidity(), 1_000e6); // SOL-4: it does not raise availableLiquidity
         assertEq(vault.totalAssets(), 1_000e6); // and moves no capital figure
         vm.expectRevert(abi.encodeWithSelector(IPoolCore.InsufficientLiquidity.selector, 1_000e6 + 1, 1_000e6, 0));
         module.draw(1_000e6 + 1);

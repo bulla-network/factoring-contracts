@@ -95,7 +95,7 @@ abstract contract PoolCapital is PoolCoreBase {
             revert SubordinationBreached(juniorCapital * BPS / drawnAfter, minBps);
         }
 
-        _ensureCash(_totalPendingClaims + principal);
+        _ensureFreeCash(principal);
         _drawnCapital = drawnAfter;
         _drawnCapitalOf[msg.sender] += principal;
         IERC20(_asset).safeTransfer(msg.sender, principal);

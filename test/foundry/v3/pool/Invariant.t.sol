@@ -238,11 +238,10 @@ contract PoolInvariantTest is PoolTestSetup {
         targetSelector(FuzzSelector({addr: address(handler), selectors: selectors}));
     }
 
-    /// @dev Handler actions this run leaves out.
+    /// @dev Handler actions this run leaves out: none. Direct transfers to PoolCore run together
+    ///      with yields and losses of the idle vault.
     function _excludedActions() internal pure virtual returns (bytes4[] memory excluded) {
-        excluded = new bytes4[](2);
-        excluded[0] = PoolInvariantHandler.idleYield.selector;
-        excluded[1] = PoolInvariantHandler.idleLoss.selector;
+        excluded = new bytes4[](0);
     }
 
     /// @dev SOL-1. `cash + idle + D >= S + J + C`.
@@ -289,24 +288,28 @@ contract PoolInvariantTest is PoolTestSetup {
         assertEq(usdc.allowance(address(core), address(escrow)), 0);
     }
 
-    /// @dev SOL-14 for this PoolCore: `availableLiquidity() == cash - C + idleVault.maxWithdraw(PoolCore)`.
+    /// @dev SOL-4: what was sent to PoolCore directly stays there as cash, and the idle vault
+    ///      holds tranche capital only.
+    function invariant_SOL4_directTransfersStayAsCash() public view {
+        assertGe(usdc.balanceOf(address(core)), core.totalPendingClaims() + handler.donated(), "cash >= C + surplus");
+        assertLe(
+            core.idleAssetsBooked() + core.drawnCapital(),
+            core.trancheCapital(Tranche.SENIOR) + core.trancheCapital(Tranche.JUNIOR),
+            "idle <= S + J - D"
+        );
+    }
+
+    /// @dev SOL-14 for this PoolCore: `availableLiquidity()` is the cash above the settled claims
+    ///      and the direct transfers, plus `idleVault.maxWithdraw(PoolCore)`.
     function invariant_SOL14_availableLiquidity() public view {
         assertEq(
             core.availableLiquidity(),
-            usdc.balanceOf(address(core)) - core.totalPendingClaims() + idleVault.maxWithdraw(address(core))
+            usdc.balanceOf(address(core)) - core.totalPendingClaims() - handler.donated()
+                + idleVault.maxWithdraw(address(core))
         );
     }
 
     function afterInvariant() external view {
         assertGt(handler.calls(), 0);
-    }
-}
-
-/// @notice The same invariants with a yield and a loss of the idle vault, and no cash sent
-///         directly to PoolCore.
-contract PoolIdleInvariantTest is PoolInvariantTest {
-    function _excludedActions() internal pure override returns (bytes4[] memory excluded) {
-        excluded = new bytes4[](1);
-        excluded[0] = PoolInvariantHandler.donate.selector;
     }
 }
