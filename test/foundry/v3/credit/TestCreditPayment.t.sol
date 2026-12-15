@@ -13,7 +13,7 @@ contract TestCreditPayment is CreditModuleBase {
         IInvoiceFactoringModule.InvoiceApproval memory a = _approval(id);
         uint256 escrowAdminBefore = escrow.poolRoleBalance(Payees.ADMIN_FEE);
         vm.warp(block.timestamp + 30 days);
-        (uint256 kickback, uint256 interest, uint256 spread, uint256 adminFee) = module.calculateKickbackAmount(id);
+        (uint256 kickback, uint256 interest, uint256 spread, uint256 adminFee) = lens.calculateKickbackAmount(address(module), id);
         assertGt(kickback, 0, "paid early: a kickback is owed");
         uint256 poolBefore = asset.balanceOf(address(pool));
 
@@ -38,7 +38,7 @@ contract TestCreditPayment is CreditModuleBase {
     function test_paidCallback_late_feesCappedNoLoss() public {
         uint256 id = _createApproveFund(100_000e6, 30, 8_000);
         vm.warp(block.timestamp + 2_000 days);
-        (uint256 kickback, uint256 interest, uint256 spread, uint256 adminFee) = module.calculateKickbackAmount(id);
+        (uint256 kickback, uint256 interest, uint256 spread, uint256 adminFee) = lens.calculateKickbackAmount(address(module), id);
         IInvoiceFactoringModule.InvoiceApproval memory a = _approval(id);
         // V2.2 caps: fees plus kickback use up exactly the payment less the fees taken at funding.
         assertEq(
@@ -187,7 +187,7 @@ contract TestCreditPayment is CreditModuleBase {
         uint256 a = _createApproveFund(10_000e6, 30, 8_000);
         _createApproveFund(10_000e6, 90, 8_000);
         vm.warp(block.timestamp + 30 days + GRACE + 1);
-        (uint256[] memory impaired, bool hasMore) = module.viewPoolStatus(0, 10);
+        (uint256[] memory impaired, bool hasMore) = lens.viewPoolStatus(address(module), 0, 10);
         assertEq(impaired.length, 1);
         assertEq(impaired[0], a);
         assertFalse(hasMore);

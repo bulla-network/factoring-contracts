@@ -5,6 +5,7 @@ import {Test} from "forge-std/Test.sol";
 import {Clones} from "@openzeppelin/contracts/proxy/Clones.sol";
 import {MockUSDC} from "contracts/mocks/MockUSDC.sol";
 import {InvoiceFactoringModule} from "contracts/InvoiceFactoringModule.sol";
+import {InvoiceLens} from "contracts/lens/InvoiceLens.sol";
 import {IInvoiceFactoringModule} from "contracts/interfaces/IInvoiceFactoringModule.sol";
 import {IInvoiceProviderAdapterV3} from "contracts/interfaces/IInvoiceProviderAdapterV3.sol";
 import {Payees} from "contracts/interfaces/IFeeEscrow.sol";
@@ -43,6 +44,7 @@ abstract contract CreditModuleBase is Test {
     CreditMockUnderwriter internal underwriter;
     InvoiceFactoringModule internal implementation;
     InvoiceFactoringModule internal module;
+    InvoiceLens internal lens;
 
     address internal owner = makeAddr("owner");
     address internal insurer = makeAddr("insurer");
@@ -68,6 +70,7 @@ abstract contract CreditModuleBase is Test {
         underwriter = new CreditMockUnderwriter(address(module));
         _initialize(module, address(underwriter));
         pool.setModule(address(module));
+        lens = new InvoiceLens();
 
         asset.mint(address(pool), POOL_CASH);
         asset.mint(debtor, POOL_CASH);

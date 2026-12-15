@@ -14,7 +14,7 @@ contract TestCreditUnfactorImpair is CreditModuleBase {
         uint256 id = _createApproveFund(10_000e6, 30, 8_000);
         IInvoiceFactoringModule.InvoiceApproval memory a = _approval(id);
         vm.warp(block.timestamp + 10 days);
-        int256 owed = module.previewUnfactor(id);
+        int256 owed = lens.previewUnfactor(address(module), id);
         assertGt(owed, 0);
         uint256 before = asset.balanceOf(factorer);
         uint256 adminBefore = escrow.poolRoleBalance(Payees.ADMIN_FEE);
@@ -38,7 +38,7 @@ contract TestCreditUnfactorImpair is CreditModuleBase {
         vm.prank(debtor);
         provider.pay(id, 9_000e6);
         vm.warp(block.timestamp + 5 days);
-        int256 owed = module.previewUnfactor(id);
+        int256 owed = lens.previewUnfactor(address(module), id);
         assertLt(owed, 0);
         uint256 before = asset.balanceOf(factorer);
         vm.prank(factorer);
@@ -55,7 +55,7 @@ contract TestCreditUnfactorImpair is CreditModuleBase {
         provider.pay(id, 9_000e6);
         provider.setCanceled(id);
         vm.warp(block.timestamp + 5 days);
-        int256 owed = module.previewUnfactor(id);
+        int256 owed = lens.previewUnfactor(address(module), id);
         assertLt(owed, 0);
         uint256 creditorBefore = asset.balanceOf(factorer);
 
@@ -103,7 +103,7 @@ contract TestCreditUnfactorImpair is CreditModuleBase {
         provider.pay(id, 1_000e6);
         vm.warp(block.timestamp + 30 days + GRACE + 1);
         (uint256 outstanding, uint256 payout, uint256 adminOwed, uint256 outOfPocket,, uint256 spreadOwed) =
-            module.previewImpair(id);
+            lens.previewImpair(address(module), id);
         assertEq(outstanding, amount - 1_000e6);
         assertEq(payout, Math.mulDiv(outstanding, GROSS_GAIN_BPS, 10_000));
         assertEq(outOfPocket, payout, "the whole payout comes from the insurer's wallet");
@@ -193,7 +193,7 @@ contract TestCreditUnfactorImpair is CreditModuleBase {
         uint256 amount = 10_000e6;
         uint256 id = _createApproveFund(amount, 30, 5_000);
         vm.warp(block.timestamp + 400 days);
-        (, uint256 payout, uint256 adminOwed,,,) = module.previewImpair(id);
+        (, uint256 payout, uint256 adminOwed,,,) = lens.previewImpair(address(module), id);
         uint256 credit = payout + module.withheldFees();
         assertGt(adminOwed, credit, "set-up: the admin fee is not covered");
 

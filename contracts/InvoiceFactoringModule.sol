@@ -19,6 +19,7 @@ import {PoolRoles} from "./interfaces/IV3Errors.sol";
 import '@openzeppelin/contracts/token/ERC721/IERC721.sol';
 import "./libraries/FeeCalculations.sol";
 import "./libraries/ApprovalPacking.sol";
+import {InvoiceMath} from "./libraries/InvoiceMath.sol";
 import {EnumerableSet} from "@openzeppelin/contracts/utils/structs/EnumerableSet.sol";
 
 /// @title Invoice Factoring Module
@@ -179,18 +180,6 @@ contract InvoiceFactoringModule is IInvoiceFactoringModule, Initializable, Reent
         }
     }
 
-    /// @notice Calculates the kickback amount for a given funded amount allowing early payment
-    /// @param invoiceId The ID of the invoice for which to calculate the kickback amount
-    /// @return kickbackAmount The calculated kickback amount
-    /// @return trueInterest The true interest amount
-    /// @return trueSpreadAmount The true spread amount
-    /// @return trueAdminFee The true admin fee amount
-    function calculateKickbackAmount(uint256 invoiceId) external view returns (uint256 kickbackAmount, uint256 trueInterest, uint256 trueSpreadAmount, uint256 trueAdminFee) {
-        IInvoiceProviderAdapterV2.Invoice memory invoice = _getInvoiceDetails(invoiceId);
-        IInvoiceFactoringModule.InvoiceApproval memory approval = approvedInvoices[invoiceId];
-        return FeeCalculations.calculateKickbackAmount(approval, invoice);
-    }
-
     /// @notice Calculates the accrued profits of active invoices
     /// @dev This function uses accrued profits at last checkpoint + pending seconds since checkpoint * total per-second interest rate (all in RAY)
     /// @return The accrued profits in token decimals (converted from RAY)
@@ -292,7 +281,7 @@ contract InvoiceFactoringModule is IInvoiceFactoringModule, Initializable, Reent
         IInvoiceProviderAdapterV3.Invoice memory invoiceV3 = invoiceProviderAdapter.getInvoiceDetails(params.invoiceId);
         // The module's own checks on the invoice, made here and nowhere else (INV-14).
         _revertIfRefused(_invoiceRefusal(invoiceV3));
-        IInvoiceProviderAdapterV2.Invoice memory invoicesDetails = _toV2Invoice(invoiceV3);
+        IInvoiceProviderAdapterV2.Invoice memory invoicesDetails = InvoiceMath.toV2Invoice(invoiceV3);
 
         // The underwriter module decides whether the invoice is funded and on what terms (INV-28).
         IUnderwriterModule.Terms memory terms = IUnderwriterModule(underwriterModule).underwrite(
@@ -431,51 +420,6 @@ contract InvoiceFactoringModule is IInvoiceFactoringModule, Initializable, Reent
         return _activeInvoices.at(index);
     }
 
-    /// @notice View pool status with pagination to handle large numbers of active invoices
-    /// @dev To be called by Gelato or similar automation services. Limit is capped at 25000 invoices to prevent gas issues.
-    /// @param offset The starting index in the activeInvoices array
-    /// @param limit The maximum number of invoices to check (capped at 25000)
-    /// @return impairedInvoiceIds Array of invoice IDs that are impaired in this page
-    /// @return hasMore Whether there are more active invoices beyond this page
-    /// @dev Paginated callers should also read `activeInvoicesVersion` (pinned to the same
-    ///      block) before and after iteration; a change indicates `_activeInvoices` was
-    ///      mutated between pages (EnumerableSet swaps positions on remove) and iteration
-    ///      must be restarted from offset 0.
-    function viewPoolStatus(uint256 offset, uint256 limit) external view returns (uint256[] memory impairedInvoiceIds, bool hasMore) {
-        uint256 activeCount = _activeInvoices.length();
-
-        // Cap the limit at 25000 to prevent gas issues
-        if (limit > 25000) {
-            limit = 25000;
-        }
-
-        // Calculate the end index for this page
-        uint256 endIndex = Math.min(offset + limit, activeCount);
-
-        // Check if there are more invoices beyond this page
-        hasMore = endIndex < activeCount;
-
-        // Allocate array for worst case (all invoices in range are impaired)
-        uint256 rangeSize = endIndex > offset ? endIndex - offset : 0;
-        impairedInvoiceIds = new uint256[](rangeSize);
-
-        uint256 impairedCount = 0;
-
-        // Check active invoices in the specified range
-        for (uint256 i = offset; i < endIndex; i++) {
-            uint256 invoiceId = _activeInvoices.at(i);
-
-            if (_isInvoiceImpaired(invoiceId)) {
-                impairedInvoiceIds[impairedCount++] = invoiceId;
-            }
-        }
-
-        // Overwrite the length of the array
-        assembly {
-            mstore(impairedInvoiceIds, impairedCount)
-        }
-    }
-
     /// @notice Credits the admin fee and the spread of an invoice to the fee escrow
     /// @dev V2.2 added them to `adminFeeBalance` and the interest to `paidInvoicesGain`; in V3 the
     ///      interest goes to PoolCore with the closing `returnCapital`.
@@ -547,38 +491,6 @@ contract InvoiceFactoringModule is IInvoiceFactoringModule, Initializable, Reent
     }
 
 
-    /// @notice Internal helper to calculate unfactor amounts
-    /// @param invoiceId The ID of the invoice
-    /// @return totalRefundOrPaymentAmount The total amount to be refunded (negative) or paid (positive)
-    /// @return trueInterest The interest accrued
-    /// @return trueSpreadAmount The spread amount accrued
-    /// @return trueAdminFee The admin fee accrued
-    function _calculateUnfactorAmounts(uint256 invoiceId) internal view returns (
-        int256 totalRefundOrPaymentAmount,
-        uint256 trueInterest,
-        uint256 trueSpreadAmount,
-        uint256 trueAdminFee
-    ) {
-        IInvoiceProviderAdapterV2.Invoice memory invoice = _getInvoiceDetails(invoiceId);
-
-        if (invoice.isPaid) revert InvoiceAlreadyPaid();
-
-        IInvoiceFactoringModule.InvoiceApproval memory approval = approvedInvoices[invoiceId];
-        uint256 paymentSinceFunding = invoice.paidAmount - approval.initialPaidAmount;
-
-        // Calculate fees and amounts
-        uint256 secondsSinceFunded = (block.timestamp > approval.fundedTimestamp) ? (block.timestamp - approval.fundedTimestamp) : 0;
-        (trueInterest, trueSpreadAmount, trueAdminFee, ) = FeeCalculations.calculateFees(approval, secondsSinceFunded, invoice);
-        totalRefundOrPaymentAmount = int256(approval.fundedAmountNet + trueInterest + trueSpreadAmount + trueAdminFee + ApprovalPacking.protocolFee(approval) + ApprovalPacking.insurancePremium(approval)) - int256(paymentSinceFunding);
-    }
-
-    /// @notice Preview the refund or payment amount for unfactoring an invoice
-    /// @param invoiceId The ID of the invoice to preview
-    /// @return totalRefundOrPaymentAmount The total amount to be refunded (negative) or paid (positive)
-    function previewUnfactor(uint256 invoiceId) external view returns (int256 totalRefundOrPaymentAmount) {
-        (totalRefundOrPaymentAmount, , , ) = _calculateUnfactorAmounts(invoiceId);
-    }
-
     /// @inheritdoc IInvoiceFactoringModule
     /// @dev Can be called by the original creditor anytime or by pool owner after impairment or if canceled
     function unfactorInvoice(uint256 invoiceId) external nonReentrant {
@@ -587,7 +499,7 @@ contract InvoiceFactoringModule is IInvoiceFactoringModule, Initializable, Reent
             uint256 trueInterest,
             uint256 trueSpreadAmount,
             uint256 trueAdminFee
-        ) = _calculateUnfactorAmounts(invoiceId);
+        ) = InvoiceMath.unfactorAmounts(approvedInvoices[invoiceId], _getInvoiceDetails(invoiceId));
 
         address originalCreditor = originalCreditors[invoiceId];
         bool isPoolOwnerUnfactoring = msg.sender == settings.owner();
@@ -595,7 +507,7 @@ contract InvoiceFactoringModule is IInvoiceFactoringModule, Initializable, Reent
         if (isPoolOwnerUnfactoring) {
             // Pool owner can unfactor impaired or canceled invoices
             IInvoiceProviderAdapterV2.Invoice memory invoice = _getInvoiceDetails(invoiceId);
-            if (!_isInvoiceImpaired(invoiceId) && !invoice.isCanceled) revert InvoiceNotImpaired();
+            if (!InvoiceMath.isPastImpairmentDate(approvedInvoices[invoiceId].impairmentDate) && !invoice.isCanceled) revert InvoiceNotImpaired();
         } else {
             // Original creditor can unfactor anytime
             if (originalCreditor != msg.sender) revert CallerNotOriginalCreditor();
@@ -702,32 +614,12 @@ contract InvoiceFactoringModule is IInvoiceFactoringModule, Initializable, Reent
         emit InsuranceParamsChanged(_insuranceFeeBps, _impairmentGrossGainBps, _recoveryProfitRatioBps);
     }
 
-    /// @dev `outOfPocketCost` is the whole `impairmentGrossGain`: V3 pulls the whole payout from
-    ///      the insurer's wallet.
-    function previewImpair(uint256 invoiceId) public view returns (
-        uint256 outstandingBalance,
-        uint256 impairmentGrossGain,
-        uint256 adminFeeOwed,
-        uint256 outOfPocketCost,
-        uint256 currentPaidAmount,
-        uint256 spreadOwed
-    ) {
-        IInvoiceProviderAdapterV2.Invoice memory invoice = _getInvoiceDetails(invoiceId);
-        IInvoiceFactoringModule.InvoiceApproval memory approval = approvedInvoices[invoiceId];
-        currentPaidAmount = invoice.paidAmount;
-        outstandingBalance = invoice.invoiceAmount - invoice.paidAmount;
-        impairmentGrossGain = Math.mulDiv(outstandingBalance, approval.feeParams.impairmentGrossGainBps, 10000);
-        uint256 secondsSinceFunded = (block.timestamp > approval.fundedTimestamp) ? (block.timestamp - approval.fundedTimestamp) : 0;
-        (, spreadOwed, adminFeeOwed, ) = FeeCalculations.calculateFees(approval, secondsSinceFunded, invoice);
-        outOfPocketCost = impairmentGrossGain;
-    }
-
     /// @inheritdoc IInvoiceFactoringModule
     function impairInvoice(uint256 invoiceId) external nonReentrant {
         address insurer = settings.insurer();
         if (insurer == address(0) || msg.sender != insurer) revert CallerNotInsurer();
         if (impairmentInfo[invoiceId].isImpaired) revert InvoiceAlreadyImpaired();
-        (uint256 outstandingBalance, uint256 _impairmentGrossGain, uint256 adminFeeOwed, , uint256 currentPaidAmount, uint256 spreadOwed) = previewImpair(invoiceId);
+        (uint256 outstandingBalance, uint256 _impairmentGrossGain, uint256 adminFeeOwed, , uint256 currentPaidAmount, uint256 spreadOwed) = InvoiceMath.impairAmounts(approvedInvoices[invoiceId], _getInvoiceDetails(invoiceId));
         removeActivePaidInvoice(invoiceId);
         invoiceStatus[invoiceId] = InvoiceStatus.IMPAIRED;
         (address target, bytes4 selector) = invoiceProviderAdapter.getImpairTarget(invoiceId);
@@ -781,41 +673,12 @@ contract InvoiceFactoringModule is IInvoiceFactoringModule, Initializable, Reent
         _creditFeeEscrow(Payees.ADMIN_FEE, feesCharged, bytes32(0), 0);
     }
 
-    /// @notice Helper function to check if an invoice is impaired based on approved invoice data
-    /// @param invoiceId The ID of the invoice to check
-    /// @return true if the invoice is past its impairment date, false otherwise
-    function _isInvoiceImpaired(uint256 invoiceId) private view returns (bool) {
-        uint256 impairmentDate = approvedInvoices[invoiceId].impairmentDate;
-        return impairmentDate != 0 && block.timestamp > impairmentDate;
-    }
-
     // ------------------------------------------------------------------
     // V3: capital, fees, kickbacks and recoveries
     // ------------------------------------------------------------------
 
-    /// @notice The V2.2 invoice snapshot, from the V3 adapter: the module computes with the sums
-    ///         of principal and interest, as `IInvoiceProviderAdapterV3` describes. Funding requires
-    ///         interest in the principal token, so the sums are in one token.
-    function _toV2Invoice(IInvoiceProviderAdapterV3.Invoice memory invoice)
-        private
-        pure
-        returns (IInvoiceProviderAdapterV2.Invoice memory)
-    {
-        return IInvoiceProviderAdapterV2.Invoice({
-            invoiceAmount: invoice.principalAmount + invoice.accruedInterest + invoice.paidInterest,
-            dueDate: invoice.dueDate,
-            paidAmount: invoice.paidPrincipal + invoice.paidInterest,
-            impairmentGracePeriod: invoice.impairmentGracePeriod,
-            creditor: invoice.creditor,
-            isCanceled: invoice.isCanceled,
-            isPaid: invoice.isPaid,
-            debtor: invoice.debtor,
-            tokenAddress: invoice.principalToken
-        });
-    }
-
     function _getInvoiceDetails(uint256 invoiceId) private view returns (IInvoiceProviderAdapterV2.Invoice memory) {
-        return _toV2Invoice(invoiceProviderAdapter.getInvoiceDetails(invoiceId));
+        return InvoiceMath.toV2Invoice(invoiceProviderAdapter.getInvoiceDetails(invoiceId));
     }
 
     /// @notice What the module holds back on an invoice: fundedAmountGross - fundedAmountNet, less
