@@ -290,11 +290,9 @@ contract InvoiceFactoringModule is IInvoiceFactoringModule, Initializable, Reent
 
         invoiceProviderAdapter.initializeInvoice(params.invoiceId);
         IInvoiceProviderAdapterV3.Invoice memory invoiceV3 = invoiceProviderAdapter.getInvoiceDetails(params.invoiceId);
+        // The module's own checks on the invoice, made here and nowhere else (INV-14).
+        _revertIfRefused(_invoiceRefusal(invoiceV3));
         IInvoiceProviderAdapterV2.Invoice memory invoicesDetails = _toV2Invoice(invoiceV3);
-        if (invoiceV3.principalToken != address(assetAddress) || invoiceV3.interestToken != invoiceV3.principalToken) revert InvoiceTokenMismatch();
-        if (invoicesDetails.isCanceled) revert InvoiceCanceled();
-        if (invoicesDetails.isPaid) revert InvoiceAlreadyPaid();
-        if (invoicesDetails.invoiceAmount - invoicesDetails.paidAmount == 0) revert InvoiceCannotBePaid();
 
         // The underwriter module decides whether the invoice is funded and on what terms (INV-28).
         IUnderwriterModule.Terms memory terms = IUnderwriterModule(underwriterModule).underwrite(
@@ -307,8 +305,7 @@ contract InvoiceFactoringModule is IInvoiceFactoringModule, Initializable, Reent
             }),
             params.underwriterData
         );
-        if (terms.upfrontBps == 0 || terms.upfrontBps > 10000) revert InvalidPercentage();
-        if (params.factorerUpfrontBps > terms.upfrontBps || params.factorerUpfrontBps == 0) revert InvalidPercentage();
+        _revertIfRefused(_termsRefusal(params.factorerUpfrontBps, terms));
 
         IInvoiceFactoringModule.InvoiceApproval memory approval = _approvalAtFunding(terms, invoicesDetails, params.factorerUpfrontBps);
 
@@ -950,16 +947,96 @@ contract InvoiceFactoringModule is IInvoiceFactoringModule, Initializable, Reent
         uint16 factorerUpfrontBps,
         bytes calldata underwriterData
     ) external view returns (bool allowed, IUnderwriterModule.Terms memory terms, bytes memory refusal) {
-        return IUnderwriterModule(underwriterModule).previewUnderwrite(
+        IInvoiceProviderAdapterV3.Invoice memory invoice = invoiceProviderAdapter.getInvoiceDetails(invoiceId);
+        bytes4 refused = invoiceStatus[invoiceId] != InvoiceStatus.NONE ? InvoiceAlreadyFunded.selector : _invoiceRefusal(invoice);
+        if (refused != bytes4(0)) return (false, terms, _refusalData(refused));
+
+        (allowed, terms, refusal) = IUnderwriterModule(underwriterModule).previewUnderwrite(
             IUnderwriterModule.Request({
                 invoiceId: invoiceId,
                 factorer: factorer,
                 receiver: receiver == address(0) ? factorer : receiver,
                 factorerUpfrontBps: factorerUpfrontBps,
-                invoice: invoiceProviderAdapter.getInvoiceDetails(invoiceId)
+                invoice: invoice
             }),
             underwriterData
         );
+        if (allowed) {
+            refusal = _refusalData(_termsRefusal(factorerUpfrontBps, terms));
+            allowed = refusal.length == 0;
+        }
+    }
+
+    /// @inheritdoc IInvoiceFactoringModule
+    function invoiceRefusal(IInvoiceProviderAdapterV3.Invoice calldata invoice) external view returns (bytes memory) {
+        return _refusalData(
+            _invoiceRefusal(
+                invoice.principalToken,
+                invoice.interestToken,
+                invoice.isCanceled,
+                invoice.isPaid,
+                invoice.principalAmount,
+                invoice.accruedInterest,
+                invoice.paidPrincipal
+            )
+        );
+    }
+
+    /// @notice The module's own checks on an invoice (INV-14): the selector of the error of the
+    ///         first that fails, or zero. The one definition, used by `fundInvoices`,
+    ///         `previewUnderwriteById` and `invoiceRefusal`.
+    function _invoiceRefusal(
+        address principalToken,
+        address interestToken,
+        bool isCanceled,
+        bool isPaid,
+        uint256 principalAmount,
+        uint256 accruedInterest,
+        uint256 paidPrincipal
+    ) private view returns (bytes4) {
+        if (principalToken != address(assetAddress) || interestToken != principalToken) return InvoiceTokenMismatch.selector;
+        if (isCanceled) return InvoiceCanceled.selector;
+        if (isPaid) return InvoiceAlreadyPaid.selector;
+        // Owes nothing: principalAmount + accruedInterest <= paidPrincipal, written so that no
+        // invoice details overflow.
+        if (accruedInterest <= paidPrincipal && principalAmount <= paidPrincipal - accruedInterest) return InvoiceCannotBePaid.selector;
+        return bytes4(0);
+    }
+
+    function _invoiceRefusal(IInvoiceProviderAdapterV3.Invoice memory invoice) private view returns (bytes4) {
+        return _invoiceRefusal(
+            invoice.principalToken,
+            invoice.interestToken,
+            invoice.isCanceled,
+            invoice.isPaid,
+            invoice.principalAmount,
+            invoice.accruedInterest,
+            invoice.paidPrincipal
+        );
+    }
+
+    /// @notice The module's check of the terms an underwriter module returned against the advance
+    ///         asked for (INV-14): `0 < factorerUpfrontBps <= upfrontBps <= 10_000`.
+    function _termsRefusal(uint16 factorerUpfrontBps, IUnderwriterModule.Terms memory terms) private pure returns (bytes4) {
+        if (terms.upfrontBps == 0 || terms.upfrontBps > 10000 || factorerUpfrontBps > terms.upfrontBps || factorerUpfrontBps == 0) {
+            return InvalidPercentage.selector;
+        }
+        return bytes4(0);
+    }
+
+    /// @dev Reverts with the error `selector`, which takes no argument, when it is not zero.
+    function _revertIfRefused(bytes4 selector) private pure {
+        if (selector != bytes4(0)) {
+            assembly ("memory-safe") {
+                mstore(0, selector)
+                revert(0, 4)
+            }
+        }
+    }
+
+    /// @dev The error data of a refusal: the selector, or nothing when it is zero.
+    function _refusalData(bytes4 selector) private pure returns (bytes memory) {
+        return selector == bytes4(0) ? bytes("") : abi.encodePacked(selector);
     }
 
     // ------------------------------------------------------------------

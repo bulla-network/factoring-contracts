@@ -29,6 +29,11 @@ import {IInvoiceProviderAdapterV3} from "./IInvoiceProviderAdapterV3.sol";
 ///        behaviour, and the one the V2-equivalence configuration uses.
 ///
 ///      What the credit module guarantees it:
+///      - the credit module makes its own checks on the invoice before the call (it is in the
+///        pool's asset, not cancelled, not paid and still owes something:
+///        `IInvoiceFactoringModule.invoiceRefusal`) and checks the terms returned after it
+///        (`0 < factorerUpfrontBps <= upfrontBps <= 10_000`). An underwriter module repeats
+///        neither: its answer, and its preview, cover its own rules only;
 ///      - `underwrite` is called once for every invoice funded, in the funding transaction,
 ///        with the invoice exactly as the adapter reports it in that call, and before the
 ///        module draws capital or pays anyone;

@@ -97,6 +97,18 @@ contract UnderwriterMockCreditModule {
         revertWriteOff = value;
     }
 
+    /// @notice What `invoiceRefusal` answers: the test sets it. The checks themselves are the
+    ///         invoice module's and are tested there.
+    bytes public refusal;
+
+    function setInvoiceRefusal(bytes calldata refusal_) external {
+        refusal = refusal_;
+    }
+
+    function invoiceRefusal(IInvoiceProviderAdapterV3.Invoice calldata) external view returns (bytes memory) {
+        return refusal;
+    }
+
     /// @notice What `fundInvoices` does with the underwriter module: one `underwrite` call.
     function underwrite(IUnderwriterModule.Request calldata request, bytes calldata data)
         external

@@ -66,33 +66,30 @@ contract TestStoredApprovalsApprove is UnderwriterTestBase {
         _approveInvoice(42, spreadBps, upfrontBps, 0);
     }
 
-    /// @dev V2.2 approval of a paid invoice (TestInvoiceFundingAndPayment, TestMarkClaimAsPaid).
-    function test_approve_paidInvoice_reverts() public {
+    /// @dev V2.2 approval of a paid invoice, of one that owes nothing and of one in another token
+    ///      (TestInvoiceFundingAndPayment, TestMarkClaimAsPaid, testBullaInvoiceRevertOnTokenMismatch):
+    ///      the checks are the invoice module's (INV-14, tested in TestCreditChecks). The
+    ///      underwriter module asks it about the invoice as the adapter reports it, and refuses
+    ///      with its error.
+    function test_approve_refusedByCreditModule_revertsWithItsError() public {
         IInvoiceProviderAdapterV3.Invoice memory inv = _createInvoice(1);
-        inv.isPaid = true;
-        inv.paidPrincipal = INVOICE_AMOUNT;
-        _setInvoice(1, inv);
+        bytes memory refusal = _err("InvoiceCanceled()");
+        credit.setInvoiceRefusal(refusal);
+        vm.expectCall(address(credit), abi.encodeCall(credit.invoiceRefusal, (inv)));
         vm.prank(underwriter);
-        vm.expectRevert(_err("InvoiceAlreadyPaid()"));
+        vm.expectRevert(refusal);
         _approveInvoice(1, spreadBps, upfrontBps, 0);
+        assertFalse(module.approvals(1).approved);
     }
 
-    /// @dev Marked paid with nothing paid (TestMarkClaimAsPaid): still refused.
-    function test_approve_markedPaidWithNothingPaid_reverts() public {
+    /// @dev The credit module's refusal comes before "already funded".
+    function test_approve_checkOrder_creditModuleBeforeAlreadyFunded() public {
         IInvoiceProviderAdapterV3.Invoice memory inv = _createInvoice(1);
-        inv.isPaid = true;
+        inv.creditor = address(credit);
         _setInvoice(1, inv);
+        credit.setInvoiceRefusal(_err("InvoiceAlreadyPaid()"));
         vm.prank(underwriter);
         vm.expectRevert(_err("InvoiceAlreadyPaid()"));
-        _approveInvoice(1, spreadBps, upfrontBps, 0);
-    }
-
-    function test_approve_nothingOwed_reverts() public {
-        IInvoiceProviderAdapterV3.Invoice memory inv = _createInvoice(1);
-        inv.paidPrincipal = INVOICE_AMOUNT;
-        _setInvoice(1, inv);
-        vm.prank(underwriter);
-        vm.expectRevert(_err("InvoiceCannotBePaid()"));
         _approveInvoice(1, spreadBps, upfrontBps, 0);
     }
 
@@ -104,16 +101,6 @@ contract TestStoredApprovalsApprove is UnderwriterTestBase {
         _setInvoice(1, inv);
         vm.prank(underwriter);
         vm.expectRevert(_err("InvoiceAlreadyFunded()"));
-        _approveInvoice(1, spreadBps, upfrontBps, 0);
-    }
-
-    /// @dev V2.2 testBullaInvoiceRevertOnTokenMismatch.
-    function test_approve_tokenMismatch_reverts() public {
-        IInvoiceProviderAdapterV3.Invoice memory inv = _createInvoice(1);
-        inv.principalToken = makeAddr("otherToken");
-        _setInvoice(1, inv);
-        vm.prank(underwriter);
-        vm.expectRevert(_err("InvoiceTokenMismatch()"));
         _approveInvoice(1, spreadBps, upfrontBps, 0);
     }
 

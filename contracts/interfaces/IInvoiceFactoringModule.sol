@@ -123,6 +123,10 @@ import {IUnderwriterModule} from "./IUnderwriterModule.sol";
 ///        `factorerUpfrontBps` from 1 to `upfrontBps`;
 ///      - the protocol fee and the premium taken at funding are less than the amount drawn
 ///        (the carried `FeesExceedFundedAmount`).
+///      These checks are made by the module and by nothing else: an underwriter module does
+///      not repeat them. `invoiceRefusal` answers the first of them for any invoice details,
+///      for whoever wants them ahead of a funding, and `previewUnderwriteById` makes all but
+///      the last.
 ///      Every other rule is the underwriter module's: who may be a factorer and who may
 ///      receive an advance (the V2.2 `factoringPermissions`, which this module neither stores
 ///      nor checks), a maximum advance rate, a maximum time to the due date, who the debtor
@@ -659,16 +663,20 @@ interface IInvoiceFactoringModule is ICreditModule, IV3Errors {
     ///         open funding request of this module.
     function invoiceOfDemand(uint256 demandId) external view returns (uint256 invoiceId);
 
-    /// @notice What the underwriter module would answer if `factorer` asked now to fund the
-    ///         existing invoice `invoiceId`. Changes nothing.
-    /// @dev Reads the invoice from the adapter, builds the request exactly as `fundInvoices`
-    ///      would for these arguments and returns what
-    ///      `IUnderwriterModule.previewUnderwrite(request, underwriterData)` returns.
-    ///      It answers for the underwriter module only: it does not make the module's own
-    ///      checks ("Underwriting" above), read the rate or look at the pool's capital, so
-    ///      `allowed` does not promise that `fundInvoices` succeeds. Reverts as the adapter
-    ///      does (`InvoiceNotFound`) when the invoice does not exist or was not initialized
-    ///      there. For an invoice not created yet, call the underwriter module's
+    /// @notice Whether the module's own checks and the underwriter module would let `factorer`
+    ///         fund the existing invoice `invoiceId` now, and on what terms. Changes nothing.
+    /// @dev Reads the invoice from the adapter and makes, in the order of `fundInvoices` and
+    ///      with the same code: the status check (`InvoiceAlreadyFunded`); the module's checks
+    ///      on the invoice (`invoiceRefusal`); the underwriter module's
+    ///      `IUnderwriterModule.previewUnderwrite(request, underwriterData)`, for the request
+    ///      `fundInvoices` would build for these arguments; and the check of the terms that
+    ///      come back against the advance asked for (`InvalidPercentage`). The first that
+    ///      refuses is the answer.
+    ///      It does not read the rate or look at the pool's capital, so `allowed` does not
+    ///      promise that `fundInvoices` succeeds: `FeesExceedFundedAmount` and PoolCore's
+    ///      checks on the draw can still refuse. Reverts as the adapter does
+    ///      (`InvoiceNotFound`) when the invoice does not exist or was not initialized there.
+    ///      For an invoice not created yet, call `invoiceRefusal` and the underwriter module's
     ///      `previewUnderwrite` with the details the invoice will have.
     /// @param invoiceId The invoice.
     /// @param factorer The account that would call `fundInvoices`.
@@ -676,9 +684,10 @@ interface IInvoiceFactoringModule is ICreditModule, IV3Errors {
     ///        `factorer`, as in `fundInvoices`.
     /// @param factorerUpfrontBps Advance asked for, in bps of the invoice's value.
     /// @param underwriterData What `FundInvoiceParams.underwriterData` would carry.
-    /// @return allowed Whether the underwriter module would let the invoice be funded.
+    /// @return allowed Whether neither the module's checks nor the underwriter module refuse.
     /// @return terms The terms, when `allowed`.
-    /// @return refusal When not `allowed`, the error data `underwrite` would revert with.
+    /// @return refusal When not `allowed`, the error data `fundInvoices` would revert with:
+    ///         the module's own error, or the one `underwrite` would revert with.
     function previewUnderwriteById(
         uint256 invoiceId,
         address factorer,
@@ -686,6 +695,24 @@ interface IInvoiceFactoringModule is ICreditModule, IV3Errors {
         uint16 factorerUpfrontBps,
         bytes calldata underwriterData
     ) external view returns (bool allowed, IUnderwriterModule.Terms memory terms, bytes memory refusal);
+
+    /// @notice Whether the module itself would refuse to fund an invoice with these details,
+    ///         whoever asks and whatever its underwriter module answers. Changes nothing.
+    /// @dev The module's own checks on the invoice ("Underwriting" above), in the order
+    ///      `fundInvoices` makes them: `InvoiceTokenMismatch` (the principal token is not the
+    ///      pool's asset, or the interest token is not the principal token), `InvoiceCanceled`,
+    ///      `InvoiceAlreadyPaid`, `InvoiceCannotBePaid` (the invoice owes nothing).
+    ///      `fundInvoices` and `previewUnderwriteById` make them with the same code, and they
+    ///      are written nowhere else: an underwriter module that wants them, to refuse an
+    ///      approval for an invoice the pool could not fund, calls this.
+    ///      It judges `invoice` as given and does not look it up, so it also answers for an
+    ///      invoice not created yet. It does not look at `invoiceStatus`, the terms, the rate or
+    ///      the pool's capital, and never reverts.
+    /// @param invoice The invoice's details, as `IInvoiceProviderAdapterV3.getInvoiceDetails`
+    ///        reports them or will report them.
+    /// @return refusal Empty when the module would not refuse the invoice. Otherwise the
+    ///         error data `fundInvoices` would revert with.
+    function invoiceRefusal(IInvoiceProviderAdapterV3.Invoice calldata invoice) external view returns (bytes memory refusal);
 
     // ------------------------------------------------------------------
     // Carried from V2.2 (rules: "Rules the carried members follow in V3" above)
