@@ -5,32 +5,52 @@ import {Test} from "forge-std/Test.sol";
 import {MockUSDC} from "contracts/mocks/MockUSDC.sol";
 import {Tranche} from "contracts/interfaces/V3Types.sol";
 import {PoolCore} from "contracts/pool/PoolCore.sol";
+import {PoolSettings} from "contracts/pool/PoolSettings.sol";
 import {TrancheVault} from "contracts/pool/TrancheVault.sol";
 import {PoolTestSetup} from "./PoolTestSetup.sol";
 import {PoolMockCreditModule} from "./mocks/PoolMockCreditModule.sol";
 import {PoolMockQueue} from "./mocks/PoolMockQueue.sol";
+import {PoolMockIdleVault} from "./mocks/PoolMockIdleVault.sol";
 
 /// @notice Drives a single-tranche pool through deposits, requests, claims, share transfers,
-///         draws, repayments with interest or a loss, recoveries, keeper passes and direct
-///         token transfers to PoolCore.
+///         draws, repayments with interest or a loss, recoveries, keeper passes, direct
+///         token transfers to PoolCore, and the idle position: rebalances with a moving buffer,
+///         harvests, and a yield or a loss of the idle vault.
 contract PoolInvariantHandler is Test {
     MockUSDC internal usdc;
     PoolCore internal core;
     TrancheVault internal vault;
     PoolMockCreditModule internal module;
     PoolMockQueue internal queue;
+    PoolSettings internal settings;
+    PoolMockIdleVault internal idleVault;
 
     address[] internal actors;
     /// @dev Assets sent to PoolCore outside any pool call: the only thing that may move `surplus`.
+    ///      A yield or a loss of the idle vault does not count: `idle` is its book value (SOL-2),
+    ///      and a harvest moves it and tranche capital (net of the fee, which leaves the cash) by
+    ///      the same amount.
     uint256 public donated;
     uint256 public calls;
 
-    constructor(MockUSDC usdc_, PoolCore core_, TrancheVault vault_, PoolMockCreditModule module_, PoolMockQueue queue_) {
-        usdc = usdc_;
-        core = core_;
-        vault = vault_;
-        module = module_;
-        queue = queue_;
+    struct Wiring {
+        MockUSDC usdc;
+        PoolCore core;
+        TrancheVault vault;
+        PoolMockCreditModule module;
+        PoolMockQueue queue;
+        PoolSettings settings;
+        PoolMockIdleVault idleVault;
+    }
+
+    constructor(Wiring memory w) {
+        usdc = w.usdc;
+        core = w.core;
+        vault = w.vault;
+        module = w.module;
+        queue = w.queue;
+        settings = w.settings;
+        idleVault = w.idleVault;
         actors.push(makeAddr("investor1"));
         actors.push(makeAddr("investor2"));
         actors.push(makeAddr("investor3"));
@@ -132,17 +152,97 @@ contract PoolInvariantHandler is Test {
         usdc.mint(address(core), amount);
         donated += amount;
     }
+
+    function rebalance() external {
+        calls++;
+        core.rebalanceIdle();
+    }
+
+    function harvest() external {
+        calls++;
+        core.harvestIdleYield();
+    }
+
+    /// @dev A yield of the idle vault: the asset arrives in the vault outside any pool call.
+    function idleYield(uint256 amount) external {
+        calls++;
+        amount = bound(amount, 1, 10_000e6);
+        usdc.mint(address(idleVault), amount);
+    }
+
+    /// @dev A loss of the idle vault, at most what it holds.
+    function idleLoss(uint256 amount) external {
+        calls++;
+        uint256 bal = usdc.balanceOf(address(idleVault));
+        if (bal == 0) return;
+        idleVault.lose(bound(amount, 1, bal));
+    }
+
+    function setBuffer(uint256 target) external {
+        calls++;
+        target = bound(target, 0, 2_000_000e6);
+        vm.prank(settings.owner());
+        settings.setCashBufferTarget(target);
+    }
 }
 
 /// @notice SOL-1 and SOL-2 of docs/v3/invariants.md on a single-tranche pool with the mock module,
-///         plus the custody lines that keep them honest (SOL-3, SOL-5, NTC-1, WTF-10).
+///         plus the custody lines that keep them honest (SOL-3, SOL-5, NTC-1, WTF-10, SOL-14,
+///         SOL-16). This run parks, pulls and harvests, and sends cash directly to PoolCore, but
+///         the idle vault has no yield and no loss of its own; `PoolIdleInvariantTest` runs the
+///         reverse. A loss of the idle vault on cash sent directly to PoolCore and then parked
+///         breaks SOL-2 and SOL-10: see the FINDING tests in `PoolIdle.t.sol`.
 contract PoolInvariantTest is PoolTestSetup {
     PoolInvariantHandler internal handler;
 
     function setUp() public override {
         super.setUp();
-        handler = new PoolInvariantHandler(usdc, core, vault, module, queue);
+        vm.prank(owner);
+        settings.setIdlePerformanceFeeBps(500); // a non-zero performance fee
+        registry.setShares(2_500, 3_000);
+        handler = new PoolInvariantHandler(
+            PoolInvariantHandler.Wiring(usdc, core, vault, module, queue, settings, idleVault)
+        );
         targetContract(address(handler));
+
+        bytes4[15] memory all = [
+            PoolInvariantHandler.deposit.selector,
+            PoolInvariantHandler.requestRedeem.selector,
+            PoolInvariantHandler.cancel.selector,
+            PoolInvariantHandler.claim.selector,
+            PoolInvariantHandler.transfer.selector,
+            PoolInvariantHandler.draw.selector,
+            PoolInvariantHandler.repay.selector,
+            PoolInvariantHandler.recover.selector,
+            PoolInvariantHandler.process.selector,
+            PoolInvariantHandler.donate.selector,
+            PoolInvariantHandler.rebalance.selector,
+            PoolInvariantHandler.harvest.selector,
+            PoolInvariantHandler.idleYield.selector,
+            PoolInvariantHandler.idleLoss.selector,
+            PoolInvariantHandler.setBuffer.selector
+        ];
+        bytes4[] memory excluded = _excludedActions();
+        bytes4[] memory selectors = new bytes4[](all.length);
+        uint256 n;
+        for (uint256 i; i < all.length; ++i) {
+            bool skip;
+            for (uint256 k; k < excluded.length; ++k) {
+                if (all[i] == excluded[k]) skip = true;
+            }
+            if (!skip) selectors[n++] = all[i];
+        }
+        assembly {
+            mstore(selectors, n)
+        }
+        targetSelector(FuzzSelector({addr: address(handler), selectors: selectors}));
+    }
+
+    /// @dev Handler actions this run leaves out.
+    function _excludedActions() internal pure virtual returns (bytes4[] memory excluded) {
+        excluded = new bytes4[](2);
+        excluded[0] = PoolInvariantHandler.idleYield.selector;
+        excluded[1] = PoolInvariantHandler.idleLoss.selector;
     }
 
     /// @dev SOL-1. `cash + idle + D >= S + J + C`.
@@ -182,7 +282,31 @@ contract PoolInvariantTest is PoolTestSetup {
         assertLe(core.drawnCapital(), core.trancheCapital(Tranche.JUNIOR));
     }
 
+    /// @dev SOL-9 / SOL-16: the vault holds no allowance of PoolCore's between calls, and neither
+    ///      does the fee escrow.
+    function invariant_SOL16_noAllowanceBetweenCalls() public view {
+        assertEq(usdc.allowance(address(core), address(idleVault)), 0);
+        assertEq(usdc.allowance(address(core), address(escrow)), 0);
+    }
+
+    /// @dev SOL-14 for this PoolCore: `availableLiquidity() == cash - C + idleVault.maxWithdraw(PoolCore)`.
+    function invariant_SOL14_availableLiquidity() public view {
+        assertEq(
+            core.availableLiquidity(),
+            usdc.balanceOf(address(core)) - core.totalPendingClaims() + idleVault.maxWithdraw(address(core))
+        );
+    }
+
     function afterInvariant() external view {
         assertGt(handler.calls(), 0);
+    }
+}
+
+/// @notice The same invariants with a yield and a loss of the idle vault, and no cash sent
+///         directly to PoolCore.
+contract PoolIdleInvariantTest is PoolInvariantTest {
+    function _excludedActions() internal pure override returns (bytes4[] memory excluded) {
+        excluded = new bytes4[](1);
+        excluded[0] = PoolInvariantHandler.donate.selector;
     }
 }
