@@ -12,10 +12,19 @@ pragma solidity 0.8.30;
 ///         WTF-16 to WTF-21, INV-7.
 ///
 /// @dev Input bounds. Every function is total on these bounds: it never reverts and never
-///      overflows (WTF-16), which `test/foundry/v3/math/` fuzzes at the bounds. `test/halmos/`
-///      proves symbolically the properties that hold whatever the divisions return
-///      (conservation, the loss and recovery orders, the redirection, the bookkeeping of the
-///      expected recovery); the properties that rest on the value of a division are fuzzed.
+///      overflows (WTF-16). How each property is checked:
+///      - `test/halmos/` proves on the compiled bytecode the properties that hold whatever
+///        the divisions return: conservation, the loss and recovery orders, the redirection,
+///        the bookkeeping of the expected recovery.
+///      - `test/lemmas/` proves with z3, over the integers and with no bound on the inputs,
+///        the properties that rest on the value of a division: the rounding of the interest
+///        split and of the two prices, a deposit redeemed at once, the switch, the Junior
+///        minimum, the fade's halving and monotonicity, the INV-3 bound and the absence of
+///        overflow within the bounds below. It works on the formulas of this file written as
+///        integer formulas (`test/lemmas/model.smt2`), not on the bytecode.
+///      - `test/foundry/v3/math/` fuzzes all of them on the Solidity, at the bounds. Two
+///        properties are fuzzed only: fading in two steps loses at most one unit, and
+///        `FeeCalculations.calculateTargetFees` equals its V2.2 copy.
 ///      - amounts (capital, losses, interest, shares, supplies, expected recovery) `< 2**128`, and
 ///        so is a deposit value: the capital, accrued interest and expected recovery of the pool
 ///        together stay below `2**128` (3.4e20 tokens of 18 decimals);
@@ -55,8 +64,9 @@ pragma solidity 0.8.30;
 ///      interest `principal * targetYieldBps * e / (SECONDS_PER_YEAR * 10_000)` the module is
 ///      lower by at most one wei in total while `sum_i e_i < 1e27`, because each per-second
 ///      rate is rounded down by less than one RAY unit. `test/halmos/AccruedProfitsCheck.t.sol`
-///      proves the checkpoint exact for two invoices; `test/foundry/v3/math/` fuzzes the bound
-///      for eight.
+///      proves the checkpoint exact for two invoices; `test/lemmas/accrued-profits.smt2`
+///      proves the step of the induction on `n` that gives the bound for any number of
+///      invoices; `test/foundry/v3/math/` fuzzes the bound for eight.
 library WaterfallMath {
     /// @notice Denominator of every bps figure.
     uint256 internal constant BPS = 10_000;
@@ -321,8 +331,9 @@ library WaterfallMath {
     ///         with nothing booked between: `figure * (2H - r(at)) / ((2H - r(fixedAt)) *
     ///         2^(n(at) - n(fixedAt)))`, rounded down, on the pool's clock that starts at
     ///         `creation` (`IPoolCore.expectedRecovery`, WTF-21).
-    /// @dev Exactly `floor(figure / 2)` after any `H` seconds; non-increasing in `at`; linear
-    ///      between two period marks. Fading in two steps (fixing the rounded figure at a time
+    /// @dev Exactly `floor(figure / 2)` after any `H` seconds on the pool's clock, that is for
+    ///      `fixedAt >= creation` (PoolCore never fixes a figure before the pool exists);
+    ///      non-increasing in `at`; never above `figure`; linear between two period marks. Fading in two steps (fixing the rounded figure at a time
     ///      between) gives at most one unit less than one step, and never more: so PoolCore
     ///      fixes the figure only when a loss is booked or an amount restored, never on a
     ///      read, and the figure then depends only on the losses, the restorations and their

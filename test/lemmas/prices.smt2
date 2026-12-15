@@ -1,0 +1,53 @@
+; WTF-19, INV-7: the two prices. A deposit of `value` into a tranche with `supply` shares,
+; capital `capital` and deposit value `dv = capital + accrued + expectedRecovery >= capital`.
+(declare-const value Int) (declare-const supply Int) (declare-const capital Int) (declare-const dv Int)
+(declare-const n Int)
+(assert (and (>= value 0) (> supply 0) (>= capital 0) (>= dv capital) (> dv 0) (>= n 0)))
+(echo "expect sat: the hypotheses can hold") (check-sat)
+
+(define-fun shares () Int (sharesForValue value supply dv))
+(define-fun exit () Int (realizedValue shares (+ supply shares) (+ capital value)))
+
+(echo "expect unsat: the shares minted are not negative")
+(push) (assert (not (>= shares 0))) (check-sat) (pop) (assert (>= shares 0))
+(echo "expect unsat: minting rounds down: shares * dv <= value * supply")
+(push) (assert (not (<= (* shares dv) (* value supply)))) (check-sat) (pop)
+(assert (<= (* shares dv) (* value supply)))
+(echo "expect unsat: minting loses less than one share: (shares + 1) * dv > value * supply")
+(push) (assert (not (> (* (+ shares 1) dv) (* value supply)))) (check-sat) (pop)
+(assert (> (* (+ shares 1) dv) (* value supply)))
+
+(echo "expect unsat: the deposit price does not fall: (dv + value) * supply >= dv * (supply + shares)")
+(push) (assert (not (>= (* (+ dv value) supply) (* dv (+ supply shares))))) (check-sat) (pop)
+(echo "expect unsat: step, shares * capital <= shares * dv")
+(push) (assert (not (<= (* shares capital) (* shares dv)))) (check-sat) (pop)
+(assert (<= (* shares capital) (* shares dv)))
+(echo "expect unsat: the realized price does not fall: (capital + value) * supply >= capital * (supply + shares)")
+(push) (assert (not (>= (* (+ capital value) supply) (* capital (+ supply shares))))) (check-sat) (pop)
+
+(echo "expect unsat: previewMint of the shares minted costs at most the value")
+(push) (assert (not (<= (valueForShares shares supply dv) value))) (check-sat) (pop)
+(echo "expect unsat: previewMint of one share more costs more than the value")
+(push) (assert (not (> (valueForShares (+ shares 1) supply dv) value))) (check-sat) (pop)
+
+(echo "expect unsat: previewMint rounds up: cost * supply >= n * dv")
+(push) (assert (not (>= (* (valueForShares n supply dv) supply) (* n dv)))) (check-sat) (pop)
+(echo "expect unsat: previewMint costs less than one unit too much: cost * supply < n * dv + supply")
+(push) (assert (not (< (* (valueForShares n supply dv) supply) (+ (* n dv) supply)))) (check-sat) (pop)
+(echo "expect unsat: paying the previewMint price mints at least the shares asked for")
+(push) (assert (not (>= (sharesForValue (valueForShares n supply dv) supply dv) n))) (check-sat) (pop)
+
+(echo "expect unsat: an exit rounds down: v * supply <= n * capital")
+(push) (assert (not (<= (* (realizedValue n supply capital) supply) (* n capital)))) (check-sat) (pop)
+(echo "expect unsat: an exit of at most the supply pays at most the capital")
+(push) (assert (not (=> (<= n supply) (<= (realizedValue n supply capital) capital)))) (check-sat) (pop)
+
+(echo "expect unsat: step, exit * (supply + shares) <= shares * (capital + value)")
+(push) (assert (not (<= (* exit (+ supply shares)) (* shares (+ capital value))))) (check-sat) (pop)
+(assert (<= (* exit (+ supply shares)) (* shares (+ capital value))))
+(echo "expect unsat: step, shares * (capital + value) <= value * (supply + shares)")
+(push) (assert (not (<= (* shares (+ capital value)) (* value (+ supply shares))))) (check-sat) (pop)
+(assert (<= (* shares (+ capital value)) (* value (+ supply shares))))
+(echo "expect unsat: a deposit redeemed at once returns at most what was put in")
+(push) (assert (not (<= exit value))) (check-sat) (pop)
+(echo "expect sat: the hypotheses and the steps are consistent") (check-sat)

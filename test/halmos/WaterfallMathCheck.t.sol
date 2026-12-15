@@ -8,16 +8,18 @@ import {WaterfallMath} from "contracts/libraries/WaterfallMath.sol";
 /// @notice `make halmos` runs every `check_` function; `forge test` ignores them. Every amount is a `uint128`
 ///         argument, so Halmos explores all of them; a bound beyond the type is stated on the function.
 ///
-///         What these proofs cover, and what they leave to the fuzz tests. The solvers Halmos can use here (yices, z3)
-///         do not decide a 256-bit division by a symbolic divisor, or by a constant such as 10_000, in the time and
-///         memory a CI job has. Halmos first treats a division as an unknown function, and proves a property at once
-///         when it holds whatever the division returns; otherwise it needs the real division and does not finish. So
-///         the checks below are the properties that hold for any result of the library's divisions: conservation, the
-///         loss and recovery orders, the redirection of Junior's interest and the bookkeeping of the expected
-///         recovery. A path that reverts is not a counterexample: a call that reverts distributes nothing. The
-///         properties that rest on the value of a division (the fade's halving, monotonicity and two-step bound,
-///         Senior's part at most pro rata, the rounding of the prices, the Junior minimum, no overflow) are fuzzed in
-///         test/foundry/v3/math/TestWaterfallMath.t.sol.
+///         What these proofs cover, and what they leave to test/lemmas/. The solvers Halmos can use (yices, z3,
+///         bitwuzla) work on 256-bit words and do not decide a 256-bit division, by a symbolic divisor or by a
+///         constant such as 10_000, in any useful time: measured on DEV-3249, `(a * b / c) * c <= a * b` does not
+///         finish in two minutes even with 16-bit inputs, because the operations stay 256 bits wide. Halmos first
+///         treats a division as an unknown function, and proves a property at once when it holds whatever the
+///         division returns; otherwise it needs the real division and does not finish. So the checks below are the
+///         properties that hold for any result of the library's divisions: conservation, the loss and recovery
+///         orders, the redirection of Junior's interest and the bookkeeping of the expected recovery. A path that
+///         reverts is not a counterexample: a call that reverts distributes nothing. The properties that rest on
+///         the value of a division (the fade's halving and monotonicity, Senior's part at most pro rata, the
+///         rounding of the prices, the Junior minimum, no overflow) are proved over the integers in test/lemmas/
+///         (`make lemmas`) and fuzzed on the Solidity in test/foundry/v3/math/TestWaterfallMath.t.sol.
 contract WaterfallMathCheck is Test {
     // ------------------------------------------------------------------
     // Conservation (WTF-1, WTF-2, WTF-4) and the loss order (WTF-3)

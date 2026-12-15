@@ -1,4 +1,4 @@
-.PHONY: test test_v3 test_v3_check test_invariant test_eqv check_v2_reference test_fork validate_pools halmos
+.PHONY: test test_v3 test_v3_check test_invariant test_eqv check_v2_reference test_fork validate_pools halmos lemmas
 
 # include .env file and export its env vars
 # (-include to ignore error if it does not exist)
@@ -39,6 +39,8 @@ check_v2_reference :; node_modules/.bin/ts-node test/foundry/tools/check-v2-refe
 # Halmos symbolic proofs of test/halmos/ on --via-ir bytecode (foundry profile `halmos`)
 halmos : export FOUNDRY_PROFILE = halmos
 halmos :; halmos --forge-build-out artifacts/halmos --loop 8 $(ARGS)
+# Arithmetic lemmas of test/lemmas/, proved by z3 over the integers (the properties that rest on a division)
+lemmas :; node_modules/.bin/ts-node test/lemmas/check.ts $(ARGS)
 test_invariant :; forge test -vvv --via-ir --match-path "**/Invariant.t.sol" --optimizer-runs 10 $(ARGS)
 test-s   :; forge test --match-test "testFuzz_OfferLoanNeverFailsNorGeneratesKickback" -vv --via-ir
 trace   :; forge test -vvvv --via-ir
