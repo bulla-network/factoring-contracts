@@ -330,22 +330,27 @@ contract SmallFeeEscrowTest is Test {
         assertEq(e.totalOwed(), 0);
     }
 
-    function test_ESC_5_aClaimReenteredFromThePullSeesTheRaisedBalanceButCannotTakeIt() public {
-        // Balances are raised before the pull, so a token that re-enters `claimPoolRole` from
-        // `transferFrom` finds the new balance; the transfer out then fails for want of tokens
-        // and the whole credit reverts.
+    function test_ESC_5_aClaimReenteredFromThePullFindsTheBalanceBeforeTheCredit() public {
+        // `credit` pulls first and raises the balances after, so a token that re-enters
+        // `claimPoolRole` from `transferFrom` is paid what the role held before this credit and
+        // nothing of it, and the escrow's balance covers `totalOwed()` throughout.
         SmallMockReentrantOnPullToken token = new SmallMockReentrantOnPullToken();
         FeeEscrow e = _newEscrow(address(poolCore), address(token));
         token.mint(creditor, 100);
-        vm.prank(creditor);
+        vm.startPrank(creditor);
         token.approve(address(e), 100);
+        e.credit(_one(ADMIN, 40));
+        vm.stopPrank();
+
         token.arm(e, ADMIN);
         vm.prank(creditor);
-        vm.expectRevert();
-        e.credit(_one(ADMIN, 100));
-        assertEq(e.totalOwed(), 0);
-        assertEq(token.balanceOf(admin), 0);
-        assertEq(token.balanceOf(creditor), 100);
+        assertEq(e.credit(_one(ADMIN, 60)), 60);
+
+        assertEq(token.balanceOf(admin), 40, "the re-entered claim pays the earlier balance only");
+        assertEq(e.poolRoleBalance(ADMIN), 60);
+        assertEq(e.totalOwed(), 60);
+        assertEq(token.balanceOf(address(e)), 60);
+        assertEq(token.balanceOf(creditor), 0);
     }
 
     // ---------------------------------------------------------------- ESC-6

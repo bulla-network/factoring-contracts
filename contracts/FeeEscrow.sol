@@ -73,21 +73,27 @@ contract FeeEscrow is IFeeEscrow, Initializable {
     // ------------------------------------------------------------------
 
     /// @inheritdoc IFeeEscrow
-    /// @dev Effects before the interaction: the balances are raised first and the pull comes
-    ///      last, so a revert of the pull undoes them.
+    /// @dev The order the interface gives: the pull first, then the balances. The escrow's asset
+    ///      balance therefore covers `totalOwed()` at every point of the call (ESC-1), also for
+    ///      an asset that re-enters from `transferFrom`: a claim re-entered there finds the
+    ///      balances as they were before this call.
     function credit(RoleCredit[] calldata poolRoleCredits) external returns (uint256 total) {
         uint256 length = poolRoleCredits.length;
+        for (uint256 i; i < length; ++i) {
+            total += poolRoleCredits[i].amount;
+        }
+        if (total == 0) return 0;
+
+        IERC20(_asset).safeTransferFrom(msg.sender, address(this), total);
+
+        _totalOwed += total;
         for (uint256 i; i < length; ++i) {
             uint256 amount = poolRoleCredits[i].amount;
             if (amount == 0) continue;
             bytes32 role = poolRoleCredits[i].role;
-            total += amount;
             _poolRoleBalance[role] += amount;
             emit PoolRoleCredited(msg.sender, role, amount);
         }
-        if (total == 0) return 0;
-        _totalOwed += total;
-        IERC20(_asset).safeTransferFrom(msg.sender, address(this), total);
     }
 
     // ------------------------------------------------------------------
