@@ -25,7 +25,7 @@ contract SmallProtocolRegistryTest is Test {
         assertEq(registry.protocolTrancheFeeShareBps(), 2_500);
         assertEq(registry.protocolPerformanceFeeShareBps(), 5_000);
         assertFalse(registry.isCreditModuleImplementationAllowed(address(1)));
-        assertFalse(registry.isIdleVaultAllowed(address(1)));
+        assertFalse(registry.isIdleVaultImplementationAllowed(address(1)));
     }
 
     function test_constructor_rejectsAZeroDaoAndValuesAboveTheLimits() public {
@@ -68,7 +68,7 @@ contract SmallProtocolRegistryTest is Test {
         vm.expectRevert(unauthorized);
         registry.setCreditModuleImplementationAllowed(address(1), true);
         vm.expectRevert(unauthorized);
-        registry.setIdleVaultAllowed(address(1), true);
+        registry.setIdleVaultImplementationAllowed(address(1), true);
         vm.stopPrank();
     }
 
@@ -86,15 +86,15 @@ contract SmallProtocolRegistryTest is Test {
         assertTrue(registry.isCreditModuleImplementationAllowed(address(7)));
         registry.setCreditModuleImplementationAllowed(address(7), false);
         assertFalse(registry.isCreditModuleImplementationAllowed(address(7)));
-        registry.setIdleVaultAllowed(address(8), true);
-        assertTrue(registry.isIdleVaultAllowed(address(8)));
-        registry.setIdleVaultAllowed(address(8), false);
-        assertFalse(registry.isIdleVaultAllowed(address(8)));
+        registry.setIdleVaultImplementationAllowed(address(8), true);
+        assertTrue(registry.isIdleVaultImplementationAllowed(address(8)));
+        registry.setIdleVaultImplementationAllowed(address(8), false);
+        assertFalse(registry.isIdleVaultImplementationAllowed(address(8)));
 
         vm.expectRevert(IV3Errors.ZeroAddress.selector);
         registry.setCreditModuleImplementationAllowed(address(0), true);
         vm.expectRevert(IV3Errors.ZeroAddress.selector);
-        registry.setIdleVaultAllowed(address(0), true);
+        registry.setIdleVaultImplementationAllowed(address(0), true);
         vm.expectRevert();
         registry.setProtocolFeeAprBps(ProtocolLimits.MAX_PROTOCOL_FEE_APR_BPS + 1);
         vm.expectRevert();
@@ -135,7 +135,7 @@ contract SmallProtocolRegistryTest is Test {
         r.protocolTrancheFeeShareBps();
         r.protocolPerformanceFeeShareBps();
         r.isCreditModuleImplementationAllowed(query);
-        r.isIdleVaultAllowed(query);
+        r.isIdleVaultImplementationAllowed(query);
         vm.stopPrank();
     }
 

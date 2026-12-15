@@ -27,8 +27,8 @@ contract ProtocolRegistry is IProtocolRegistry, IV3Errors {
     /// @notice Clones of `implementation` are allowed as credit modules, or no longer are.
     event CreditModuleImplementationAllowed(address indexed implementation, bool allowed);
 
-    /// @notice `vault` is allowed as an idle vault, or no longer is.
-    event IdleVaultAllowed(address indexed vault, bool allowed);
+    /// @notice Clones of `implementation` are allowed as idle vaults, or no longer are.
+    event IdleVaultImplementationAllowed(address indexed implementation, bool allowed);
 
     // ------------------------------------------------------------------
     // Storage
@@ -40,7 +40,7 @@ contract ProtocolRegistry is IProtocolRegistry, IV3Errors {
     uint16 private _protocolTrancheFeeShareBps;
     uint16 private _protocolPerformanceFeeShareBps;
     mapping(address implementation => bool) private _creditModuleImplementationAllowed;
-    mapping(address vault => bool) private _idleVaultAllowed;
+    mapping(address implementation => bool) private _idleVaultImplementationAllowed;
 
     /// @param bullaDao_ The Bulla DAO multisig. Non-zero.
     /// @param protocolFeeRecipient_ Payee of `Payees.PROTOCOL_FEE`; zero for none yet.
@@ -101,8 +101,8 @@ contract ProtocolRegistry is IProtocolRegistry, IV3Errors {
     }
 
     /// @inheritdoc IProtocolRegistry
-    function isIdleVaultAllowed(address vault) external view returns (bool) {
-        return _idleVaultAllowed[vault];
+    function isIdleVaultImplementationAllowed(address implementation) external view returns (bool) {
+        return _idleVaultImplementationAllowed[implementation];
     }
 
     // ------------------------------------------------------------------
@@ -132,11 +132,12 @@ contract ProtocolRegistry is IProtocolRegistry, IV3Errors {
         emit CreditModuleImplementationAllowed(implementation, allowed);
     }
 
-    /// @notice Allows or disallows `vault` as an idle vault.
-    function setIdleVaultAllowed(address vault, bool allowed) external onlyBullaDao {
-        if (vault == address(0)) revert ZeroAddress();
-        _idleVaultAllowed[vault] = allowed;
-        emit IdleVaultAllowed(vault, allowed);
+    /// @notice Allows or disallows clones of `implementation` as idle vaults. A pool checks it
+    ///         when it names an idle vault, so a vault already named stays where it is.
+    function setIdleVaultImplementationAllowed(address implementation, bool allowed) external onlyBullaDao {
+        if (implementation == address(0)) revert ZeroAddress();
+        _idleVaultImplementationAllowed[implementation] = allowed;
+        emit IdleVaultImplementationAllowed(implementation, allowed);
     }
 
     // ------------------------------------------------------------------
