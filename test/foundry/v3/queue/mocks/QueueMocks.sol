@@ -138,6 +138,12 @@ contract QueueMockPoolCore {
     uint256 public settleRequestCalls;
     uint256 public settleSwitchCalls;
 
+    /// @dev Ghosts for the invariant tests: shares settled and cancelled per request, and
+    ///      settlements the queue asked for before the request's `matureAt` (NTC-3).
+    mapping(uint256 => uint256) public settledOf;
+    mapping(uint256 => uint256) public cancelledOf;
+    uint256 public prematureSettlements;
+
     error QueueMockOnlyQueue();
     error ZeroAmount();
 
@@ -215,6 +221,7 @@ contract QueueMockPoolCore {
         returns (uint256 sharesSettled, uint256 assets)
     {
         ++settleRequestCalls;
+        _checkMatured(requestId);
         uint8 t = uint8(tranche);
         if (zeroCapital[t]) return (0, 0);
         uint256 p = price[t];
@@ -230,15 +237,18 @@ contract QueueMockPoolCore {
         QueueMockVault(tranche == Tranche.SENIOR ? seniorVault : juniorVault).burnForSettlement(address(0), sharesSettled);
         pendingClaims[requestId] += assets;
         totalPendingClaims += assets;
+        settledOf[requestId] += sharesSettled;
     }
 
-    function settleSwitch(uint256, address owner, address controller, uint256 shares)
+    function settleSwitch(uint256 requestId, address owner, address controller, uint256 shares)
         external
         onlyQueue
         returns (uint256 sharesSettled, uint256 seniorShares, bool cancelled)
     {
         ++settleSwitchCalls;
+        _checkMatured(requestId);
         if (seniorRefuses[controller]) {
+            cancelledOf[requestId] += shares;
             QueueMockVault(juniorVault).returnCancelledShares(owner, shares);
             return (0, 0, true);
         }
@@ -249,6 +259,7 @@ contract QueueMockPoolCore {
         QueueMockVault(juniorVault).burnForSettlement(owner, sharesSettled);
         seniorShares = sharesSettled * price[1] / price[0];
         QueueMockVault(seniorVault).mint(controller, seniorShares);
+        settledOf[requestId] += sharesSettled;
     }
 
     function payClaim(uint256 requestId, address receiver, uint256 assets) external onlyQueue {
@@ -256,6 +267,10 @@ contract QueueMockPoolCore {
         pendingClaims[requestId] -= assets;
         totalPendingClaims -= assets;
         asset.transfer(receiver, assets);
+    }
+
+    function _checkMatured(uint256 requestId) private {
+        if (block.timestamp < IRedemptionQueueV3(queue).getRequest(requestId).matureAt) ++prematureSettlements;
     }
 
     function _min(uint256 a, uint256 b) private pure returns (uint256) {
