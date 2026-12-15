@@ -1,0 +1,62 @@
+# Halmos symbolic proofs of the V3 math (DEV-3249): test/halmos/, on --via-ir bytecode (`make halmos`, foundry profile
+# `halmos`), and the arithmetic lemmas of test/lemmas/, proved by z3 over the integers (`make lemmas`, under a
+# second). Kept apart from tests.yml so the release/v2.2 forward merges never touch it.
+#
+# Not run on pull requests: the proofs take several minutes. The job runs every night on the default branch, and by
+# hand from the Actions tab (workflow_dispatch) on any branch. Before a change to the math, run both locally.
+#
+# Local run (DEV-3249): about 8 minutes in all, almost all of it the two FeeCalculations comparisons
+# (check_fees_sameAsV2_2, check_kickback_sameAsV2_2, about 4 minutes each); every other proof takes seconds. The
+# limits below leave room for a slower runner.
+name: Halmos
+
+on:
+    schedule:
+        # Every night at 06:00 UTC, on the default branch.
+        - cron: '0 6 * * *'
+    workflow_dispatch:
+
+permissions:
+    contents: read
+
+jobs:
+    halmos:
+        name: 'Halmos proofs and arithmetic lemmas'
+        runs-on: ubuntu-latest
+        timeout-minutes: 45
+        steps:
+            - uses: actions/checkout@v2
+              with:
+                  submodules: recursive
+
+            - name: Setup Node.js
+              uses: actions/setup-node@v3
+              with:
+                  node-version: 24
+                  check-latest: true
+                  cache: 'yarn'
+
+            - name: Install Foundry
+              uses: onbjerg/foundry-toolchain@v1
+              with:
+                  version: v0.3.0
+
+            - name: Setup Python
+              uses: actions/setup-python@v5
+              with:
+                  python-version: '3.12'
+
+            - name: Install dependencies
+              run: |
+                  forge install
+                  yarn --ignore-engines
+                  # Pinned: the proofs were run with this version. It brings its own yices and z3.
+                  pip install halmos==0.3.3
+
+            - name: Prove the arithmetic lemmas
+              timeout-minutes: 5
+              run: make lemmas
+
+            - name: Run the Halmos proofs
+              timeout-minutes: 30
+              run: make halmos ARGS="--solver-timeout-assertion 300s"
