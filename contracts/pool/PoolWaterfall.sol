@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BUSL-1.1
-pragma solidity ^0.8.20;
+pragma solidity 0.8.30;
 
 /// @title PoolWaterfall
 /// @notice The tranche capital arithmetic of PoolCore, in one place: the interest split, the loss
