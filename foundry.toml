@@ -56,6 +56,15 @@ remappings = [
     'active-pool-fixture/=test/foundry/helpers/active/v3/'
 ]
 
+# Halmos symbolic proofs (`make halmos`): only test/halmos/ and what it imports are compiled, via IR as everywhere
+[profile.halmos]
+src = 'test/halmos'
+test = 'test/halmos'
+script = 'test/halmos'
+out = 'artifacts/halmos'
+cache_path = 'cache/halmos'
+optimizer_runs = 10
+
 # See more config options https://github.com/foundry-rs/foundry/tree/master/config
 
 # Etherscan V2 API configuration
