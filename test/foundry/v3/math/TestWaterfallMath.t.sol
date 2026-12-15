@@ -3,6 +3,7 @@ pragma solidity ^0.8.20;
 
 import "forge-std/Test.sol";
 import {WaterfallMath} from "contracts/libraries/WaterfallMath.sol";
+import {FeeCalculations} from "contracts/libraries/FeeCalculations.sol";
 
 /// @title Unit and fuzz tests of WaterfallMath
 /// @notice One test per invariant of docs/v3/invariants.md group 2 that the library alone can show, named after
@@ -523,6 +524,25 @@ contract TestWaterfallMath is Test {
         uint256 accruedProfits = checkpoint / ray;
         assertGe(accruedProfits, sumFloors);
         assertLe(accruedProfits, sumFloors + 7);
+    }
+
+    /// INV-7: the carried FeeCalculations rounds down, as V2.2 (test/halmos/FeeCalculationsCheck.t.sol proves it
+    /// returns what the V2.2 copy returns for every input).
+    function testFuzz_INV7_carriedRatesRoundDown(uint256 principal, uint16 bps, uint256 rate, uint256 secondsElapsed)
+        public
+        pure
+    {
+        principal = bound(principal, 0, MAX);
+        uint256 r = FeeCalculations.calculatePerSecondInterestRateRay(principal, bps);
+        uint256 exact = principal * bps * FeeCalculations.RAY;
+        uint256 denominator = FeeCalculations.SECONDS_PER_YEAR * 10_000;
+        assertLe(r * denominator, exact);
+        assertLt(exact - r * denominator, denominator);
+        rate = bound(rate, 0, 2 ** 192);
+        secondsElapsed = bound(secondsElapsed, 0, 2 ** 63);
+        uint256 a = FeeCalculations.calculateAccruedInterest(rate, secondsElapsed);
+        assertLe(a * FeeCalculations.RAY, rate * secondsElapsed);
+        assertLt(rate * secondsElapsed - a * FeeCalculations.RAY, FeeCalculations.RAY);
     }
 
     // ------------------------------------------------------------------

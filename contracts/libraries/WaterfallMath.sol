@@ -12,7 +12,10 @@ pragma solidity ^0.8.20;
 ///         WTF-16 to WTF-21, INV-7.
 ///
 /// @dev Input bounds. Every function is total on these bounds: it never reverts and never
-///      overflows (WTF-16), which `test/halmos/` proves function by function.
+///      overflows (WTF-16), which `test/foundry/v3/math/` fuzzes at the bounds. `test/halmos/`
+///      proves symbolically the properties that hold whatever the divisions return
+///      (conservation, the loss and recovery orders, the redirection, the bookkeeping of the
+///      expected recovery); the properties that rest on the value of a division are fuzzed.
 ///      - amounts (capital, losses, interest, shares, supplies, expected recovery) `< 2**128`, and
 ///        so is a deposit value: the capital, accrued interest and expected recovery of the pool
 ///        together stay below `2**128` (3.4e20 tokens of 18 decimals);
@@ -51,9 +54,9 @@ pragma solidity ^0.8.20;
 ///      moment it holds exactly `sum_j rate_j * e_j >= rate_i * e_i`. Against the exact
 ///      interest `principal * targetYieldBps * e / (SECONDS_PER_YEAR * 10_000)` the module is
 ///      lower by at most one wei in total while `sum_i e_i < 1e27`, because each per-second
-///      rate is rounded down by less than one RAY unit. `test/halmos/InvariantRoundingCheck.t.sol`
-///      proves the bound for up to three invoices and the checkpoint for two;
-///      `test/foundry/v3/math/` fuzzes it for more.
+///      rate is rounded down by less than one RAY unit. `test/halmos/AccruedProfitsCheck.t.sol`
+///      proves the checkpoint exact for two invoices; `test/foundry/v3/math/` fuzzes the bound
+///      for eight.
 library WaterfallMath {
     /// @notice Denominator of every bps figure.
     uint256 internal constant BPS = 10_000;
@@ -228,6 +231,7 @@ library WaterfallMath {
         if (seniorCapital > 0) {
             uint256 k = riskTransferBps < BPS ? riskTransferBps : BPS;
             uint256 proRata = interest * seniorCapital / (seniorCapital + juniorCapital);
+            // Two roundings down, so that no product exceeds 256 bits within the input bounds.
             senior = proRata * (BPS - k) / BPS;
         }
         junior = interest - senior;
