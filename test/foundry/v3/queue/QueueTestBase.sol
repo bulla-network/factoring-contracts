@@ -15,6 +15,8 @@ abstract contract QueueTestBase is Test {
     uint64 internal constant MAX_NOTICE = 90 days;
     uint64 internal constant MAX_HORIZON = 365 days;
     uint64 internal constant NOTICE = 7 days;
+    /// @dev The pool's `changeDelay`. Not the 3-day floor, so a hard-coded 3 days would fail.
+    uint64 internal constant CHANGE_DELAY = 5 days;
     /// @dev Day 20_000 (2024-10-04) at 12:00.
     uint256 internal constant START = 20_000 days + 12 hours;
 
@@ -40,6 +42,7 @@ abstract contract QueueTestBase is Test {
         asset = new QueueMockAsset();
         settings = new QueueMockSettings(poolOwner);
         core = new QueueMockPoolCore(asset, address(settings));
+        core.setChangeDelay(CHANGE_DELAY);
         senior = new QueueMockVault("Senior", address(core));
         junior = new QueueMockVault("Junior", address(core));
         queue = _newQueue(NOTICE);

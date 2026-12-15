@@ -4,6 +4,7 @@ pragma solidity ^0.8.20;
 import {ERC20} from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
 import {Tranche} from "contracts/interfaces/V3Types.sol";
 import {IRedemptionQueueV3} from "contracts/interfaces/IRedemptionQueueV3.sol";
+import {IPoolCore} from "contracts/interfaces/IPoolCore.sol";
 
 /// @notice Pool asset with a receiver blocklist, standing in for a token such as USDC.
 contract QueueMockAsset is ERC20 {
@@ -110,7 +111,8 @@ contract QueueMockVault is ERC20 {
 /// @notice PoolCore reduced to what the queue calls and reads: the vaults, the settings, the
 ///         settlement of a request (cash-limited, price per tranche, optional cap standing in for
 ///         the Junior minimum, optional zero capital), the settlement of a switch (cancelled when
-///         the Senior deposit permissions refuse the controller) and the payment of a claim.
+///         the Senior deposit permissions refuse the controller), the payment of a claim and
+///         the pool's `changeDelay`.
 contract QueueMockPoolCore {
     uint256 public constant WAD = 1e18;
 
@@ -130,6 +132,8 @@ contract QueueMockPoolCore {
     uint256 public exitFeeBps;
     /// @dev Controllers the Senior deposit permissions refuse.
     mapping(address => bool) public seniorRefuses;
+    /// @dev The pool's `ImmutableBounds.changeDelay`. Fixed in a real pool; a knob here.
+    uint64 public changeDelay;
 
     mapping(uint256 => uint256) public pendingClaims;
     uint256 public totalPendingClaims;
@@ -189,6 +193,10 @@ contract QueueMockPoolCore {
         seniorRefuses[controller] = refuses;
     }
 
+    function setChangeDelay(uint64 delay) external {
+        changeDelay = delay;
+    }
+
     // ---- views the queue reads ----
 
     function trancheVault(Tranche t) external view returns (address) {
@@ -197,6 +205,11 @@ contract QueueMockPoolCore {
 
     function settings() external view returns (address) {
         return settingsAddress;
+    }
+
+    /// @dev Only `changeDelay` is read by the queue; the other values are zero.
+    function immutableBounds() external view returns (IPoolCore.ImmutableBounds memory b) {
+        b.changeDelay = changeDelay;
     }
 
     function availableLiquidity() public view returns (uint256) {

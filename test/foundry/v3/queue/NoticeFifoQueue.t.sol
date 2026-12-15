@@ -502,10 +502,10 @@ contract NoticeFifoQueueTest is QueueTestBase {
         queue.proposeNoticePeriod(MAX_NOTICE + 1);
     }
 
-    function test_notice_applyAfterThreeDaysPlusNotice() public {
+    function test_notice_applyAfterChangeDelayPlusNotice() public {
         vm.expectRevert(abi.encodeWithSelector(IV3Errors.NoPendingChange.selector, bytes32("noticePeriod")));
         queue.applyNoticePeriod();
-        uint64 applicableAt = uint64(block.timestamp) + 3 days + NOTICE;
+        uint64 applicableAt = uint64(block.timestamp) + CHANGE_DELAY + NOTICE;
         vm.expectEmit(address(queue));
         emit IRedemptionQueueV3.NoticePeriodChangeProposed(14 days, applicableAt);
         vm.prank(poolOwner);
@@ -548,7 +548,26 @@ contract NoticeFifoQueueTest is QueueTestBase {
         vm.prank(poolOwner);
         queue.proposeNoticePeriod(2 days);
         (, uint64 at) = queue.pendingNoticePeriod();
-        assertEq(at, block.timestamp + 3 days + NOTICE);
+        assertEq(at, block.timestamp + CHANGE_DELAY + NOTICE);
+    }
+
+    /// NTC-7: the delay is the pool's `changeDelay`, read from PoolCore at the proposal.
+    function test_notice_delayIsThePoolsChangeDelay() public {
+        core.setChangeDelay(30 days);
+        vm.prank(poolOwner);
+        queue.proposeNoticePeriod(1 days);
+        (, uint64 at) = queue.pendingNoticePeriod();
+        assertEq(at, block.timestamp + 30 days + NOTICE);
+        // The delay of a pending proposal is the one read when it was made.
+        core.setChangeDelay(CHANGE_DELAY);
+        vm.warp(at - 1);
+        vm.expectRevert(
+            abi.encodeWithSelector(IV3Errors.ChangeTimelocked.selector, bytes32("noticePeriod"), at, uint64(at - 1))
+        );
+        queue.applyNoticePeriod();
+        vm.warp(at);
+        queue.applyNoticePeriod();
+        assertEq(queue.noticePeriod(), 1 days);
     }
 
     function test_notice_changeCannotShortenPromisedWait() public {
@@ -559,9 +578,9 @@ contract NoticeFifoQueueTest is QueueTestBase {
         queue.proposeNoticePeriod(0);
         assertGe(queue.noticeHorizon(), promised);
         // Every request from now on, before and after the change applies, matures at or after it.
-        for (uint256 step; step < 12; ++step) {
+        for (uint256 step; step < 14; ++step) {
             vm.warp(START + (step + 1) * 1 days);
-            if (step == 10) queue.applyNoticePeriod();
+            if (step == 12) queue.applyNoticePeriod();
             (, uint64 matureAt) = senior.requestRedeem(alice, alice, 1, 0);
             assertGe(matureAt, promised);
         }
@@ -573,7 +592,7 @@ contract NoticeFifoQueueTest is QueueTestBase {
         uint64 m = _req(id).matureAt;
         vm.prank(poolOwner);
         queue.proposeNoticePeriod(60 days);
-        vm.warp(block.timestamp + 3 days + NOTICE);
+        vm.warp(block.timestamp + CHANGE_DELAY + NOTICE);
         queue.applyNoticePeriod();
         assertEq(_req(id).matureAt, m);
     }

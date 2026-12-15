@@ -92,7 +92,7 @@ contract NoticeFifoQueueNTCTest is QueueTestBase {
         vm.prank(poolOwner);
         queue.proposeNoticePeriod(MAX_NOTICE);
         assertEq(queue.noticePeriod(), NOTICE, "a proposal changes nothing");
-        vm.warp(block.timestamp + 3 days + NOTICE - 1);
+        vm.warp(block.timestamp + CHANGE_DELAY + NOTICE - 1);
         vm.expectRevert();
         queue.applyNoticePeriod();
         vm.warp(block.timestamp + 1);

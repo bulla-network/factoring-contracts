@@ -38,9 +38,6 @@ contract NoticeFifoQueue is IRedemptionQueueV3, Initializable, ReentrancyGuard {
     // Constants
     // ------------------------------------------------------------------
 
-    /// @notice Delay, on top of the current notice period, before a proposed notice period applies.
-    uint64 public constant NOTICE_CHANGE_DELAY = 3 days;
-
     bytes32 private constant NOTICE_PERIOD = "noticePeriod";
 
     // ------------------------------------------------------------------
@@ -411,7 +408,9 @@ contract NoticeFifoQueue is IRedemptionQueueV3, Initializable, ReentrancyGuard {
         }
         uint64 applicableAt;
         if (newNoticePeriod != _noticePeriod) {
-            applicableAt = uint64(block.timestamp) + NOTICE_CHANGE_DELAY + _noticePeriod;
+            // The pool's one delay for every delayed change, read where it is kept.
+            uint64 changeDelay = IPoolCore(_poolCore).immutableBounds().changeDelay;
+            applicableAt = uint64(block.timestamp) + changeDelay + _noticePeriod;
         }
         _pendingNoticePeriod = applicableAt == 0 ? 0 : newNoticePeriod;
         _pendingApplicableAt = applicableAt;
