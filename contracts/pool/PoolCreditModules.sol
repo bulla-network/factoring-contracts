@@ -12,9 +12,6 @@ import {PoolCoreBase} from "./PoolCoreBase.sol";
 ///         (NONE -> PENDING -> ACTIVE <-> PAUSED, PENDING or PAUSED -> RETIRED), and the
 ///         drawn-capital ledger views. Invariant ACL-14.
 abstract contract PoolCreditModules is PoolCoreBase {
-    /// @dev Delay before a proposed module can be activated, on top of the queue's notice period.
-    uint64 internal constant MODULE_TIMELOCK = 3 days;
-
     // ------------------------------------------------------------------
     // Views
     // ------------------------------------------------------------------
@@ -48,7 +45,7 @@ abstract contract PoolCreditModules is PoolCoreBase {
         _onlyOwner();
         _checkModule(module);
         uint64 activatableAt =
-            uint64(block.timestamp) + MODULE_TIMELOCK + IRedemptionQueueV3(_queue).noticePeriod();
+            uint64(block.timestamp) + _bounds.changeDelay + IRedemptionQueueV3(_queue).noticePeriod();
         _modules[module] = ModuleRecord(CreditModuleStatus.PENDING, activatableAt);
         _moduleList.push(module);
         emit CreditModuleProposed(module, activatableAt);

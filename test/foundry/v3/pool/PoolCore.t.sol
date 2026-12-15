@@ -72,6 +72,20 @@ contract PoolCoreTest is PoolTestSetup {
         c.initialize(p);
     }
 
+    /// ACL-13: no pool gives less than 3 days to see a proposed change.
+    function test_initialize_changeDelayIsAtLeastThreeDays() public {
+        PoolCore.InitParams memory p = _coreParams();
+        p.bounds.changeDelay = 3 days - 1;
+        PoolCore c = PoolCore(Clones.clone(address(poolCoreImpl)));
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                IV3Errors.ParameterOutOfBounds.selector, bytes32("changeDelay"), 3 days - 1, 3 days, type(uint64).max
+            )
+        );
+        c.initialize(p);
+        assertEq(core.immutableBounds().changeDelay, 5 days);
+    }
+
     function test_initialize_moduleMustBeAnAllowedCloneOfThisPool() public {
         PoolCore c = PoolCore(Clones.clone(address(poolCoreImpl)));
         PoolMockIdleVault idleOfC = PoolMockIdleVault(Clones.clone(address(idleVaultImpl)));
@@ -598,7 +612,7 @@ contract PoolCoreTest is PoolTestSetup {
         core.proposeCreditModule(second);
         (IPoolCore.CreditModuleStatus status, uint64 activatableAt) = core.creditModuleStatus(second);
         assertEq(uint8(status), uint8(IPoolCore.CreditModuleStatus.PENDING));
-        assertEq(activatableAt, block.timestamp + 3 days);
+        assertEq(activatableAt, block.timestamp + _bounds().changeDelay, "ACL-14: changeDelay plus a notice period of 0");
         assertEq(core.getTopology().creditModules.length, 2);
 
         vm.prank(owner);

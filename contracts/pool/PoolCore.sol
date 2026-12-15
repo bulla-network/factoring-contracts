@@ -4,6 +4,7 @@ pragma solidity 0.8.30;
 import {Initializable} from "@openzeppelin/contracts/proxy/utils/Initializable.sol";
 import {IPoolCore} from "../interfaces/IPoolCore.sol";
 import {IPoolSettings} from "../interfaces/IPoolSettings.sol";
+import {ProtocolLimits} from "../interfaces/IProtocolRegistry.sol";
 import {IDemandBook} from "../interfaces/IDemandBook.sol";
 import {Tranche} from "../interfaces/V3Types.sol";
 import {PoolCoreBase} from "./PoolCoreBase.sol";
@@ -72,6 +73,9 @@ contract PoolCore is Initializable, PoolIdle, PoolSettlement, PoolCreditModules 
             revert ParameterOutOfBounds("rewardDistributor", uint160(p.rewardDistributor), 0, 0);
         }
         ImmutableBounds calldata b = p.bounds;
+        if (b.changeDelay < ProtocolLimits.MIN_CHANGE_DELAY) {
+            revert ParameterOutOfBounds("changeDelay", b.changeDelay, ProtocolLimits.MIN_CHANGE_DELAY, type(uint64).max);
+        }
         if (b.recoveryStartBps != 0) revert ParameterOutOfBounds("recoveryStartBps", b.recoveryStartBps, 0, 0);
         if (b.maxFeeBps > BPS) revert ParameterOutOfBounds("maxFeeBps", b.maxFeeBps, 0, BPS);
         if (b.minJuniorRatioFloor > BPS) revert ParameterOutOfBounds("minJuniorRatioFloor", b.minJuniorRatioFloor, 0, BPS);

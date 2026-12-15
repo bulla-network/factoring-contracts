@@ -54,6 +54,8 @@ abstract contract PoolTestSetup is Test {
     function _bounds() internal pure virtual returns (IPoolCore.ImmutableBounds memory) {
         return IPoolCore.ImmutableBounds({
             maxNoticePeriod: 90 days,
+            // Not the 3-day floor, so a hard-coded 3 days would fail.
+            changeDelay: 5 days,
             maxFeeBps: 1_000,
             minJuniorRatioFloor: 0,
             maxRiskTransferBps: 5_000,
