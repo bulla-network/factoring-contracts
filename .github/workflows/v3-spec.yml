@@ -1,7 +1,8 @@
 # V3 spec checks (DEV-3248). Kept apart from tests.yml so the release/v2.2 forward merges never touch it.
 #
 # 1. The V2.2 -> V3 ownership map must assign every V2.2 state variable, function and event to a V3 module.
-# 2. Every PROVISIONAL(Gn) reading in the V3 NatSpec is listed in a comment on the pull request, so the points
+# 2. The frozen V2.2 reference copy under test/reference/v2_2 matches its hash manifest (DEV-3251).
+# 3. Every PROVISIONAL(Gn) reading in the V3 NatSpec is listed in a comment on the pull request, so the points
 #    where the plan is silent stay visible until they are settled.
 name: V3 spec
 
@@ -40,6 +41,10 @@ jobs:
 
             - name: Check the V2.2 -> V3 ownership map
               run: node_modules/.bin/ts-node docs/v3/tools/ownership-map.ts --check
+
+            # The V2.2 pool the V3 dual run compares against (test/foundry/v3/equivalence) is frozen.
+            - name: Check the frozen V2.2 reference copy
+              run: make check_v2_reference
 
             - name: List the open PROVISIONAL readings
               id: provisional
