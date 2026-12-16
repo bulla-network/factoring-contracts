@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: BUSL-1.1
 pragma solidity ^0.8.20;
 
-import {IRedemptionQueueV3} from "contracts/interfaces/IRedemptionQueueV3.sol";
+import {IRedemptionQueue} from "contracts/interfaces/IRedemptionQueue.sol";
 import {IPoolCore} from "contracts/interfaces/IPoolCore.sol";
 import {PoolRoles} from "contracts/interfaces/IV3Errors.sol";
 import {Tranche} from "contracts/interfaces/V3Types.sol";
 
 /// @notice Stand-in for the redemption queue (DEV-3253) at `noticePeriod == 0`: Junior requests
 ///         only, FIFO, a request with no `minDelay` matures at once and settles in the pass that
-///         ends the request. Claims follow the rules of `IRedemptionQueueV3` (oldest request first,
+///         ends the request. Claims follow the rules of `IRedemptionQueue` (oldest request first,
 ///         pro rata within a request).
-contract PoolMockQueue is IRedemptionQueueV3 {
+contract PoolMockQueue is IRedemptionQueue {
     address public poolCore;
     address public vault;
     uint256 public nextId = 1;

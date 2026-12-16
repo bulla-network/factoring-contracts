@@ -2,7 +2,7 @@
 pragma solidity ^0.8.20;
 
 import {QueueTestBase} from "./QueueTestBase.sol";
-import {IRedemptionQueueV3} from "contracts/interfaces/IRedemptionQueueV3.sol";
+import {IRedemptionQueue} from "contracts/interfaces/IRedemptionQueue.sol";
 import {IV3Errors, PoolRoles} from "contracts/interfaces/IV3Errors.sol";
 import {Tranche} from "contracts/interfaces/V3Types.sol";
 

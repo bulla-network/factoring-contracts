@@ -3,7 +3,7 @@ pragma solidity ^0.8.20;
 
 import {ERC20} from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
 import {Tranche} from "contracts/interfaces/V3Types.sol";
-import {IRedemptionQueueV3} from "contracts/interfaces/IRedemptionQueueV3.sol";
+import {IRedemptionQueue} from "contracts/interfaces/IRedemptionQueue.sol";
 import {IPoolCore} from "contracts/interfaces/IPoolCore.sol";
 
 /// @notice Pool asset with a receiver blocklist, standing in for a token such as USDC.
@@ -45,7 +45,7 @@ contract QueueMockSettings {
 ///         its own balance and passes the investor calls to the queue. No authorization of its
 ///         own: the queue tests call it directly as the investor would through the real vault.
 contract QueueMockVault is ERC20 {
-    IRedemptionQueueV3 public queue;
+    IRedemptionQueue public queue;
     address public poolCore;
 
     error QueueMockOnlyPoolCore();
@@ -55,7 +55,7 @@ contract QueueMockVault is ERC20 {
     }
 
     function setQueue(address queue_) external {
-        queue = IRedemptionQueueV3(queue_);
+        queue = IRedemptionQueue(queue_);
     }
 
     function mint(address to, uint256 amount) external {
@@ -219,11 +219,11 @@ contract QueueMockPoolCore {
     // ---- keeper ----
 
     function processRedemptions(uint256 maxRequests) external returns (uint256, uint256) {
-        return IRedemptionQueueV3(queue).settleMatured(availableLiquidity(), maxRequests);
+        return IRedemptionQueue(queue).settleMatured(availableLiquidity(), maxRequests);
     }
 
     function settleWith(uint256 maxAssets, uint256 maxRequests) external returns (uint256, uint256) {
-        return IRedemptionQueueV3(queue).settleMatured(maxAssets, maxRequests);
+        return IRedemptionQueue(queue).settleMatured(maxAssets, maxRequests);
     }
 
     // ---- queue calls ----
@@ -283,7 +283,7 @@ contract QueueMockPoolCore {
     }
 
     function _checkMatured(uint256 requestId) private {
-        if (block.timestamp < IRedemptionQueueV3(queue).getRequest(requestId).matureAt) ++prematureSettlements;
+        if (block.timestamp < IRedemptionQueue(queue).getRequest(requestId).matureAt) ++prematureSettlements;
     }
 
     function _min(uint256 a, uint256 b) private pure returns (uint256) {

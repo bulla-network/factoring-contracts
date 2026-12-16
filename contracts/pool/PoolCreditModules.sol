@@ -3,7 +3,7 @@ pragma solidity 0.8.30;
 
 import {IPoolCore} from "../interfaces/IPoolCore.sol";
 import {IProtocolRegistry} from "../interfaces/IProtocolRegistry.sol";
-import {IRedemptionQueueV3} from "../interfaces/IRedemptionQueueV3.sol";
+import {IRedemptionQueue} from "../interfaces/IRedemptionQueue.sol";
 import {ICreditModule} from "../interfaces/ICreditModule.sol";
 import {PoolCoreBase} from "./PoolCoreBase.sol";
 
@@ -45,7 +45,7 @@ abstract contract PoolCreditModules is PoolCoreBase {
         _onlyOwner();
         _checkModule(module, true);
         uint64 activatableAt =
-            uint64(block.timestamp) + _bounds.changeDelay + IRedemptionQueueV3(_queue).noticePeriod();
+            uint64(block.timestamp) + _bounds.changeDelay + IRedemptionQueue(_queue).noticePeriod();
         _modules[module] = ModuleRecord(CreditModuleStatus.PENDING, activatableAt);
         _moduleList.push(module);
         emit CreditModuleProposed(module, activatableAt);

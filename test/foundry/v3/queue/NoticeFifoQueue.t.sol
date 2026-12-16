@@ -5,7 +5,7 @@ import {Initializable} from "@openzeppelin/contracts/proxy/utils/Initializable.s
 import {Clones} from "@openzeppelin/contracts/proxy/Clones.sol";
 import {QueueTestBase} from "./QueueTestBase.sol";
 import {NoticeFifoQueue} from "contracts/NoticeFifoQueue.sol";
-import {IRedemptionQueueV3} from "contracts/interfaces/IRedemptionQueueV3.sol";
+import {IRedemptionQueue} from "contracts/interfaces/IRedemptionQueue.sol";
 import {IV3Errors, PoolRoles} from "contracts/interfaces/IV3Errors.sol";
 import {Tranche} from "contracts/interfaces/V3Types.sol";
 
@@ -56,7 +56,7 @@ contract NoticeFifoQueueTest is QueueTestBase {
         (uint256 id, uint64 matureAt) = senior.requestRedeem(alice, alice, SHARES, 0);
         assertEq(id, 1);
         assertEq(matureAt, 20_008 days);
-        IRedemptionQueueV3.RedeemRequestInfo memory r = _req(id);
+        IRedemptionQueue.RedeemRequestInfo memory r = _req(id);
         assertEq(r.owner, alice);
         assertEq(r.controller, alice);
         assertEq(uint8(r.tranche), uint8(Tranche.SENIOR));
@@ -93,7 +93,7 @@ contract NoticeFifoQueueTest is QueueTestBase {
 
     function test_requestRedeem_unlockHorizonExceeded() public {
         vm.expectRevert(
-            abi.encodeWithSelector(IRedemptionQueueV3.UnlockHorizonExceeded.selector, MAX_HORIZON + 1, MAX_HORIZON)
+            abi.encodeWithSelector(IRedemptionQueue.UnlockHorizonExceeded.selector, MAX_HORIZON + 1, MAX_HORIZON)
         );
         senior.requestRedeem(alice, alice, SHARES, MAX_HORIZON + 1);
         // The horizon itself is allowed.
@@ -114,7 +114,7 @@ contract NoticeFifoQueueTest is QueueTestBase {
 
     function test_requestSwitch_recordsJuniorSwitch() public {
         (uint256 id, uint64 matureAt) = junior.requestSwitch(alice, bob, SHARES, 0);
-        IRedemptionQueueV3.RedeemRequestInfo memory r = _req(id);
+        IRedemptionQueue.RedeemRequestInfo memory r = _req(id);
         assertTrue(r.isSwitch);
         assertEq(uint8(r.tranche), uint8(Tranche.JUNIOR));
         assertEq(r.controller, bob);
@@ -126,7 +126,7 @@ contract NoticeFifoQueueTest is QueueTestBase {
 
     function test_requestRedeem_emitsQueued() public {
         vm.expectEmit(address(queue));
-        emit IRedemptionQueueV3.RedeemRequestQueued(1, Tranche.JUNIOR, alice, bob, SHARES, uint64(START), 20_008 days, false);
+        emit IRedemptionQueue.RedeemRequestQueued(1, Tranche.JUNIOR, alice, bob, SHARES, uint64(START), 20_008 days, false);
         junior.requestRedeem(alice, bob, SHARES, 0);
     }
 
@@ -279,9 +279,9 @@ contract NoticeFifoQueueTest is QueueTestBase {
         _warpToMaturity(id);
         uint256 aliceBefore = junior.balanceOf(alice);
         vm.expectEmit(address(queue));
-        emit IRedemptionQueueV3.RedeemRequestCancelled(id, SHARES);
+        emit IRedemptionQueue.RedeemRequestCancelled(id, SHARES);
         vm.expectEmit(address(queue));
-        emit IRedemptionQueueV3.RedeemRequestClosed(id);
+        emit IRedemptionQueue.RedeemRequestClosed(id);
         core.processRedemptions(10);
         assertEq(junior.balanceOf(alice) - aliceBefore, SHARES, "shares back to the owner, not the controller");
         assertEq(_req(id).pendingShares, 0);
@@ -340,11 +340,11 @@ contract NoticeFifoQueueTest is QueueTestBase {
         uint256 id = _redeem(Tranche.SENIOR, alice, SHARES);
         uint64 m = _req(id).matureAt;
         vm.expectRevert(
-            abi.encodeWithSelector(IRedemptionQueueV3.NoticeNotMatured.selector, id, m, uint64(block.timestamp))
+            abi.encodeWithSelector(IRedemptionQueue.NoticeNotMatured.selector, id, m, uint64(block.timestamp))
         );
         senior.claim(id, alice);
         vm.warp(m);
-        vm.expectRevert(abi.encodeWithSelector(IRedemptionQueueV3.NothingToClaim.selector, id));
+        vm.expectRevert(abi.encodeWithSelector(IRedemptionQueue.NothingToClaim.selector, id));
         senior.claim(id, alice);
     }
 
@@ -354,24 +354,24 @@ contract NoticeFifoQueueTest is QueueTestBase {
         _warpToMaturity(id);
         core.processRedemptions(10);
         vm.expectEmit(address(queue));
-        emit IRedemptionQueueV3.RedeemRequestClosed(id);
+        emit IRedemptionQueue.RedeemRequestClosed(id);
         (uint256 shares, uint256 assets) = senior.claim(id, carol);
         assertEq(shares, SHARES);
         assertEq(assets, SHARES);
         assertEq(asset.balanceOf(carol), SHARES);
         assertEq(core.pendingClaims(id), 0);
         assertEq(queue.activeRequestCount(alice), 0);
-        vm.expectRevert(abi.encodeWithSelector(IRedemptionQueueV3.NothingToClaim.selector, id));
+        vm.expectRevert(abi.encodeWithSelector(IRedemptionQueue.NothingToClaim.selector, id));
         senior.claim(id, alice);
     }
 
     function test_claim_otherVaultSeesRequestNotFound() public {
         uint256 id = _redeem(Tranche.SENIOR, alice, SHARES);
-        vm.expectRevert(abi.encodeWithSelector(IRedemptionQueueV3.RequestNotFound.selector, id));
+        vm.expectRevert(abi.encodeWithSelector(IRedemptionQueue.RequestNotFound.selector, id));
         junior.claim(id, alice);
-        vm.expectRevert(abi.encodeWithSelector(IRedemptionQueueV3.RequestNotFound.selector, id));
+        vm.expectRevert(abi.encodeWithSelector(IRedemptionQueue.RequestNotFound.selector, id));
         junior.cancelRedeemRequest(id);
-        vm.expectRevert(abi.encodeWithSelector(IRedemptionQueueV3.RequestNotFound.selector, 99));
+        vm.expectRevert(abi.encodeWithSelector(IRedemptionQueue.RequestNotFound.selector, 99));
         senior.claim(99, alice);
     }
 
@@ -434,14 +434,14 @@ contract NoticeFifoQueueTest is QueueTestBase {
         (id,) = senior.requestRedeem(alice, bob, SHARES, 0);
         uint256 before = senior.balanceOf(alice);
         vm.expectEmit(address(queue));
-        emit IRedemptionQueueV3.RedeemRequestCancelled(id, SHARES);
+        emit IRedemptionQueue.RedeemRequestCancelled(id, SHARES);
         uint256 returned = senior.cancelRedeemRequest(id);
         assertEq(returned, SHARES);
         assertEq(senior.balanceOf(alice) - before, SHARES);
         assertEq(senior.balanceOf(bob), 100 * SHARES, "controller gets nothing");
         assertEq(queue.totalPendingShares(Tranche.SENIOR), 0);
         assertEq(queue.nextMaturityDay(), 0);
-        vm.expectRevert(abi.encodeWithSelector(IRedemptionQueueV3.NothingToCancel.selector, id));
+        vm.expectRevert(abi.encodeWithSelector(IRedemptionQueue.NothingToCancel.selector, id));
         senior.cancelRedeemRequest(id);
     }
 
@@ -507,7 +507,7 @@ contract NoticeFifoQueueTest is QueueTestBase {
         queue.applyNoticePeriod();
         uint64 applicableAt = uint64(block.timestamp) + CHANGE_DELAY + NOTICE;
         vm.expectEmit(address(queue));
-        emit IRedemptionQueueV3.NoticePeriodChangeProposed(14 days, applicableAt);
+        emit IRedemptionQueue.NoticePeriodChangeProposed(14 days, applicableAt);
         vm.prank(poolOwner);
         queue.proposeNoticePeriod(14 days);
         (uint64 p, uint64 at) = queue.pendingNoticePeriod();
@@ -520,7 +520,7 @@ contract NoticeFifoQueueTest is QueueTestBase {
         queue.applyNoticePeriod();
         vm.warp(applicableAt);
         vm.expectEmit(address(queue));
-        emit IRedemptionQueueV3.NoticePeriodChanged(NOTICE, 14 days);
+        emit IRedemptionQueue.NoticePeriodChanged(NOTICE, 14 days);
         vm.prank(attacker); // anyone may apply
         queue.applyNoticePeriod();
         assertEq(queue.noticePeriod(), 14 days);
@@ -532,7 +532,7 @@ contract NoticeFifoQueueTest is QueueTestBase {
         vm.startPrank(poolOwner);
         queue.proposeNoticePeriod(1 days);
         vm.expectEmit(address(queue));
-        emit IRedemptionQueueV3.NoticePeriodChangeProposed(NOTICE, 0);
+        emit IRedemptionQueue.NoticePeriodChangeProposed(NOTICE, 0);
         queue.proposeNoticePeriod(NOTICE);
         vm.stopPrank();
         (, uint64 at) = queue.pendingNoticePeriod();
@@ -629,9 +629,9 @@ contract NoticeFifoQueueTest is QueueTestBase {
     }
 
     function test_views_getRequestUnknownReverts() public {
-        vm.expectRevert(abi.encodeWithSelector(IRedemptionQueueV3.RequestNotFound.selector, 0));
+        vm.expectRevert(abi.encodeWithSelector(IRedemptionQueue.RequestNotFound.selector, 0));
         queue.getRequest(0);
-        vm.expectRevert(abi.encodeWithSelector(IRedemptionQueueV3.RequestNotFound.selector, 1));
+        vm.expectRevert(abi.encodeWithSelector(IRedemptionQueue.RequestNotFound.selector, 1));
         queue.getRequest(1);
     }
 
