@@ -3,12 +3,13 @@ pragma solidity ^0.8.20;
 
 import {FeeCalculations} from "test/reference/v2_2/libraries/FeeCalculations.sol";
 import {ApprovalPacking} from "test/reference/v2_2/libraries/ApprovalPacking.sol";
-import {IBullaFactoringV2_2} from "test/reference/v2_2/interfaces/IBullaFactoring.sol";
+import {IBullaFactoringV2_2 as ApprovalSource} from "test/reference/v2_2/interfaces/IBullaFactoring.sol";
 import {IInvoiceProviderAdapterV2} from "test/reference/v2_2/interfaces/IInvoiceProviderAdapter.sol";
 
 /// @notice External entry points to the frozen V2.2 copy in test/reference/v2_2/FeeCalculations and ApprovalPacking, with flat
 ///         arguments, so that test/halmos/FeeCalculationsCheck.t.sol can call both copies with the same inputs. The
-///         two harnesses differ only in their import paths.
+///         two harnesses differ only in their imports: `ApprovalSource` is the interface that declares
+///         `InvoiceApproval`, `IInvoiceFactoringModule` in V3 and `IBullaFactoringV2_2` in V2.2.
 contract FeeCalculationsV2_2Harness {
     function perSecondInterestRateRay(uint256 principal, uint16 targetYieldBps) external pure returns (uint256) {
         return FeeCalculations.calculatePerSecondInterestRateRay(principal, targetYieldBps);
@@ -23,7 +24,7 @@ contract FeeCalculationsV2_2Harness {
         pure
         returns (uint256 interest, uint256 spread, uint256 adminFee, uint256 kickback)
     {
-        (IBullaFactoringV2_2.InvoiceApproval memory approval, IInvoiceProviderAdapterV2.Invoice memory invoice) =
+        (ApprovalSource.InvoiceApproval memory approval, IInvoiceProviderAdapterV2.Invoice memory invoice) =
             _build(amounts, bps);
         return FeeCalculations.calculateFees(approval, secondsOfInterest, invoice);
     }
@@ -33,7 +34,7 @@ contract FeeCalculationsV2_2Harness {
         view
         returns (uint256 kickbackAmount, uint256 interest, uint256 spread, uint256 adminFee)
     {
-        (IBullaFactoringV2_2.InvoiceApproval memory approval, IInvoiceProviderAdapterV2.Invoice memory invoice) =
+        (ApprovalSource.InvoiceApproval memory approval, IInvoiceProviderAdapterV2.Invoice memory invoice) =
             _build(amounts, bps);
         return FeeCalculations.calculateKickbackAmount(approval, invoice);
     }
@@ -43,7 +44,7 @@ contract FeeCalculationsV2_2Harness {
         view
         returns (uint256[7] memory out)
     {
-        (IBullaFactoringV2_2.InvoiceApproval memory approval, IInvoiceProviderAdapterV2.Invoice memory invoice) =
+        (ApprovalSource.InvoiceApproval memory approval, IInvoiceProviderAdapterV2.Invoice memory invoice) =
             _build(amounts, bps);
         approval.invoiceDueDate = dueDate;
         (out[0], out[1], out[2], out[3], out[4], out[5], out[6]) =
@@ -55,7 +56,7 @@ contract FeeCalculationsV2_2Harness {
     }
 
     function unpackFees(uint256 packed) external pure returns (uint256 protocolFee, uint256 insurancePremium) {
-        IBullaFactoringV2_2.InvoiceApproval memory approval;
+        ApprovalSource.InvoiceApproval memory approval;
         approval.protocolFeeAndInsurancePremium = packed;
         return (ApprovalPacking.protocolFee(approval), ApprovalPacking.insurancePremium(approval));
     }
@@ -65,7 +66,7 @@ contract FeeCalculationsV2_2Harness {
     function _build(uint256[6] calldata amounts, uint16[3] calldata bps)
         private
         pure
-        returns (IBullaFactoringV2_2.InvoiceApproval memory approval, IInvoiceProviderAdapterV2.Invoice memory invoice)
+        returns (ApprovalSource.InvoiceApproval memory approval, IInvoiceProviderAdapterV2.Invoice memory invoice)
     {
         approval.initialInvoiceValue = amounts[0];
         approval.fundedAmountNet = amounts[1];
