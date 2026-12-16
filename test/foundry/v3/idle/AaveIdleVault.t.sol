@@ -303,9 +303,7 @@ contract AaveIdleVaultTest is Test {
         assertEq(idle.maxRedeem(poolCore), idle.convertToShares(300e6));
 
         vm.prank(poolCore);
-        vm.expectRevert(
-            abi.encodeWithSelector(ERC4626.ERC4626ExceededMaxWithdraw.selector, poolCore, 300e6 + 1, 300e6)
-        );
+        vm.expectRevert(abi.encodeWithSelector(ERC4626.ERC4626ExceededMaxWithdraw.selector, poolCore, 300e6 + 1, 300e6));
         idle.withdraw(300e6 + 1, poolCore, poolCore);
         vm.prank(poolCore);
         idle.withdraw(300e6, poolCore, poolCore);
@@ -379,20 +377,51 @@ contract AaveIdleVaultTest is Test {
         assertEq(idle.maxDeposit(poolCore), 0);
     }
 
-    /// The room never exceeds what Aave accepts, whatever the index.
-    function testFuzz_SOL9_maxDepositIsAlwaysAccepted(uint256 capTokens, uint256 indexBps, uint256 already)
-        public
-    {
+    /// A supply brings the reserve up to date first: the treasury's part of the debt interest
+    /// since the last update counts against the cap, so the room leaves it out.
+    function test_SOL9_maxDepositCountsTheTreasuryInterestNotYetAccrued() public {
+        aave.setSupplyCap(10_000);
+        _park(4_000e6);
+        // 3,000 USDC of debt, 1% of interest since the last update, 10% of it to the treasury: 3 USDC.
+        aave.setDebt(3_000e6, RAY, RAY * 101 / 100, 1_000);
+        assertEq(idle.maxDeposit(poolCore), 6_000e6 - 3e6);
+
+        usdc.mint(poolCore, 5_997e6);
+        vm.prank(poolCore);
+        idle.deposit(5_997e6, poolCore);
+        assertEq(aave.accruedToTreasury(), 3e6);
+        assertEq(idle.maxDeposit(poolCore), 0);
+    }
+
+    /// The room never exceeds what Aave accepts, whatever the index and the interest the reserve
+    /// has not yet accrued to its treasury, and is at most a few wei below it.
+    function testFuzz_SOL9_maxDepositIsAlwaysAccepted(
+        uint256 capTokens,
+        uint256 indexBps,
+        uint256 already,
+        uint256 debt,
+        uint256 debtGrowth,
+        uint256 factorBps
+    ) public {
         capTokens = bound(capTokens, 1, 1e9);
         aave.setIndex(RAY * bound(indexBps, 10_000, 30_000) / 10_000 + 13);
         aave.setSupplyCap(capTokens);
         already = bound(already, 0, capTokens * 1e6 / 2);
         if (already > 1) _park(already);
+        uint256 debtIndex = RAY * 12 / 10 + 7;
+        aave.setDebt(
+            bound(debt, 0, capTokens * 1e6),
+            debtIndex,
+            debtIndex + bound(debtGrowth, 0, RAY / 10),
+            bound(factorBps, 0, 10_000)
+        );
         uint256 room = idle.maxDeposit(poolCore);
         if (room < 2) return;
         usdc.mint(poolCore, room);
         vm.prank(poolCore);
         idle.deposit(room, poolCore);
+        // Not stricter than needed: what is left is rounding, a few scaled units at most.
+        assertLe(idle.maxDeposit(poolCore), 4 * (aave.index() / RAY + 1));
     }
 
     function test_SOL9_capAlreadyReached() public {

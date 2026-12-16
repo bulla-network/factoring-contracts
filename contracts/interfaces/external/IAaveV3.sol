@@ -9,8 +9,8 @@ pragma solidity ^0.8.20;
 ///         this signature, from Aave V3.0 on, except `getVirtualUnderlyingBalance` (V3.1 on).
 interface IAaveV3Pool {
     /// @dev `DataTypes.ReserveDataLegacy`, the return type of `getReserveData` (V3.0's
-    ///      `ReserveData`, with the same layout). Only `configuration`, `aTokenAddress` and
-    ///      `accruedToTreasury` are read.
+    ///      `ReserveData`, with the same layout). Only `variableBorrowIndex`, `aTokenAddress`,
+    ///      `variableDebtTokenAddress` and `accruedToTreasury` are read.
     struct ReserveDataLegacy {
         uint256 configuration;
         uint128 liquidityIndex;
@@ -40,12 +40,15 @@ interface IAaveV3Pool {
 
     function getReserveNormalizedIncome(address asset) external view returns (uint256);
 
+    function getReserveNormalizedVariableDebt(address asset) external view returns (uint256);
+
     function getVirtualUnderlyingBalance(address asset) external view returns (uint128);
 }
 
 /// @title IAaveV3AToken
 /// @notice The part of an Aave V3 aToken that `AaveIdleVault` reads (`IScaledBalanceToken`;
-///         `balanceOf` is ERC-20's). Same source as `IAaveV3Pool`.
+///         `balanceOf` is ERC-20's). `scaledTotalSupply` is also read on the reserve's variable
+///         debt token. Same source as `IAaveV3Pool`.
 interface IAaveV3AToken {
     function balanceOf(address account) external view returns (uint256);
 

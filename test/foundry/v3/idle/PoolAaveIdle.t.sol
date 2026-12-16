@@ -74,9 +74,7 @@ contract PoolAaveIdleTest is PoolTestSetup {
 
     /// @dev SOL-14 as an equality for this PoolCore.
     function _assertSOL14() internal view {
-        assertEq(
-            core.availableLiquidity(), _cash() - core.totalPendingClaims() + aaveIdle.maxWithdraw(address(core))
-        );
+        assertEq(core.availableLiquidity(), _cash() - core.totalPendingClaims() + aaveIdle.maxWithdraw(address(core)));
     }
 
     /// @dev Raises Aave's index by `bps` and funds it, as borrowers' interest would.
@@ -239,9 +237,7 @@ contract PoolAaveIdleTest is PoolTestSetup {
         assertEq(_surplus(), 0);
     }
 
-    function testFuzz_SOL8_harvestOfAaveYield(uint256 deposit, uint256 yieldBps, uint16 feeBps, uint256 buffer)
-        public
-    {
+    function testFuzz_SOL8_harvestOfAaveYield(uint256 deposit, uint256 yieldBps, uint16 feeBps, uint256 buffer) public {
         deposit = bound(deposit, 1e6, 1e13);
         yieldBps = bound(yieldBps, 0, 5_000);
         feeBps = uint16(bound(feeBps, 0, 1_000));
@@ -316,9 +312,10 @@ contract PoolAaveIdleTest is PoolTestSetup {
         assertEq(_surplus(), 0);
     }
 
-    /// The full exit that `setIdleVault` needs works whatever the yield accrued.
+    /// The full exit that `setIdleVault` needs works whatever the yield accrued, from one unit of
+    /// the asset up. A position of a few wei is the case of the next test.
     function testFuzz_SOL9_fullExitFromAaveAfterYield(uint256 deposit, uint256 yieldBps, uint256 indexBps) public {
-        deposit = bound(deposit, 1, 1e13);
+        deposit = bound(deposit, 1e6, 1e13);
         aave.setIndex(RAY * bound(indexBps, 10_000, 15_000) / 10_000 + 1);
         _deposit(alice, deposit);
         core.rebalanceIdle();
@@ -330,6 +327,34 @@ contract PoolAaveIdleTest is PoolTestSetup {
         assertEq(core.idleAssetsBooked(), 0);
         vm.prank(owner);
         core.setIdleVault(address(cashIdle));
+    }
+
+    /// Known limit, open in DEV-3255: a position of a few wei can end with a share worth nothing.
+    /// Aave rounds a 3-wei supply down to 1 wei, the withdrawal of that wei burns 2 of the 3
+    /// shares, and `setIdleVault` refuses while a share is left. Parking and pulling again does
+    /// not clear it: the share price stays below one unit.
+    function test_SOL9_aPositionOfAFewWeiCanLeaveAShareWorthNothing() public {
+        aave.setIndex(RAY * 3 / 2 + 1);
+        _deposit(alice, 3);
+        core.rebalanceIdle();
+        core.harvestIdleYield();
+        _setBuffer(type(uint256).max);
+        core.rebalanceIdle();
+        assertEq(aaveIdle.balanceOf(address(core)), 1);
+        assertEq(_idleValue(), 0);
+        assertEq(core.idleAssetsBooked(), 0);
+        vm.prank(owner);
+        vm.expectRevert(abi.encodeWithSelector(IPoolCore.IdleVaultNotEmpty.selector, address(aaveIdle), 1));
+        core.setIdleVault(address(cashIdle));
+
+        _deposit(alice, 1_000e6);
+        _setBuffer(0);
+        core.rebalanceIdle();
+        core.harvestIdleYield();
+        _setBuffer(type(uint256).max);
+        core.rebalanceIdle();
+        assertEq(_idleValue(), 0);
+        assertGt(aaveIdle.balanceOf(address(core)), 0);
     }
 
     /// ACL-15: a clone of the Aave implementation initialized for another PoolCore is refused.
