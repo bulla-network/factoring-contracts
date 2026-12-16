@@ -26,6 +26,19 @@ contract TestStoredApprovalsUnderwrite is UnderwriterTestBase {
         _underwrite(req);
     }
 
+    /// @dev Invoice id 0 is the first a new BullaClaim issues: funded like any other, as in V2.2.
+    function test_underwrite_invoiceIdZero_isFundedLikeAnyOther() public {
+        _createInvoice(0);
+        _approveAsUnderwriter(0);
+        IUnderwriterModule.Request memory req = _bobRequest(0);
+
+        (bool allowed,,) = module.previewUnderwrite(req, "");
+        assertTrue(allowed);
+        IUnderwriterModule.Terms memory t = _underwrite(req);
+        _assertTerms(t, upfrontBps, spreadBps, INVOICE_AMOUNT);
+        assertFalse(module.approvals(0).approved, "approval used up");
+    }
+
     function test_underwrite_lowerAdvanceThanApproved_returnsApprovedUpfront() public {
         _createInvoice(1);
         _approveAsUnderwriter(1);
@@ -267,8 +280,9 @@ contract TestStoredApprovalsUnderwrite is UnderwriterTestBase {
         _assertTerms(t, 0, 0, 0);
     }
 
-    /// @dev Invoice id 0: an invoice not created yet. Stored approvals are tied to an id, so the
-    ///      answer is no, and the preview does not revert though the adapter has no such invoice.
+    /// @dev Invoice id 0 with no approval stored for it, which is also how an invoice not created
+    ///      yet is previewed: the answer is no, and the preview does not revert though the
+    ///      adapter has no such invoice.
     function test_preview_invoiceNotCreatedYet_notAllowed() public view {
         IUnderwriterModule.Request memory req;
         req.factorer = bob;

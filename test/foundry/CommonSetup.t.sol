@@ -100,21 +100,6 @@ contract CommonSetup is Test, ActivePoolFixture {
 
         _deployPool(_defaultPoolParams());
 
-        // A V3 pool cannot fund invoice id 0 (V3Fixture), the first id BullaClaim issues: spend it
-        // on a claim no test uses, so every test's invoices are ids the pool can fund.
-        if (!_canFundInvoiceIdZero()) {
-            bullaClaim.createClaim(CreateClaimParams({
-                creditor: address(this),
-                debtor: address(0xdead),
-                claimAmount: 1,
-                description: "",
-                token: address(asset),
-                binding: ClaimBinding.Unbound,
-                dueBy: block.timestamp + 1 days,
-                impairmentGracePeriod: 0
-            }));
-        }
-
         bullaClaim.addToPaidCallbackWhitelist(_creditModuleAddress(), _paidCallbackSelector());
 
         asset.mint(address(this), 10000 ether);

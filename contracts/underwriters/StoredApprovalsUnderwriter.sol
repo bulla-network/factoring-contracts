@@ -218,9 +218,8 @@ contract StoredApprovalsUnderwriter is IUnderwriterModule, IV3Errors {
         if (invoiceSnapshot.creditor == creditModule) revert InvoiceAlreadyFunded();
         (uint256 invoiceAmount, uint256 paidAmount) = _v2Amounts(invoiceSnapshot);
 
-        uint256 _initialInvoiceValue = params.initialInvoiceValueOverride != 0
-            ? params.initialInvoiceValueOverride
-            : invoiceAmount - paidAmount;
+        uint256 _initialInvoiceValue =
+            params.initialInvoiceValueOverride != 0 ? params.initialInvoiceValueOverride : invoiceAmount - paidAmount;
 
         _approvals[params.invoiceId] = StoredApproval({
             approved: true,
@@ -241,7 +240,7 @@ contract StoredApprovalsUnderwriter is IUnderwriterModule, IV3Errors {
     /// @inheritdoc IUnderwriterModule
     /// @dev Returns the stored terms and deletes the approval. Refusals, in this order (the
     ///      V2.2 order of `fundInvoices`, less the checks that are the credit module's):
-    ///      `UnauthorizedFactoring`, `InvoiceNotApproved` (also for invoice id 0),
+    ///      `UnauthorizedFactoring`, `InvoiceNotApproved`,
     ///      `ApprovalExpired`, `InvoicePaidAmountChanged`, `InvoiceCreditorChanged`,
     ///      `UnauthorizedReceiverAddress`. `data` is not read.
     function underwrite(Request calldata request, bytes calldata) external returns (Terms memory terms) {
@@ -253,8 +252,11 @@ contract StoredApprovalsUnderwriter is IUnderwriterModule, IV3Errors {
     }
 
     /// @inheritdoc IUnderwriterModule
-    /// @dev Makes the decision of `underwrite` with the same code. Answers `allowed == false`
-    ///      (`InvoiceNotApproved`) for invoice id 0.
+    /// @dev Makes the decision of `underwrite` with the same code. Invoice id 0 is an invoice
+    ///      like any other (the first a new BullaClaim issues) and is funded when an approval is
+    ///      stored for it, as in V2.2; so a preview for an invoice not created yet, which also
+    ///      carries id 0, is answered from the approval stored for invoice 0: `allowed == false`
+    ///      (`InvoiceNotApproved`) unless there is one.
     function previewUnderwrite(Request calldata request, bytes calldata)
         external
         view
@@ -273,7 +275,7 @@ contract StoredApprovalsUnderwriter is IUnderwriterModule, IV3Errors {
         }
 
         StoredApproval memory approval = _approvals[request.invoiceId];
-        if (request.invoiceId == 0 || !approval.approved) {
+        if (!approval.approved) {
             return (terms, abi.encodeWithSelector(InvoiceNotApproved.selector));
         }
         if (block.timestamp > approval.validUntil) return (terms, abi.encodeWithSelector(ApprovalExpired.selector));

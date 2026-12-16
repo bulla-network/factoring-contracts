@@ -252,12 +252,6 @@ abstract contract V3Fixture is PoolFixture {
         _restoreCaller(deployer, mode);
     }
 
-    /// @dev `StoredApprovalsUnderwriter` refuses invoice id 0 (`InvoiceNotApproved`, its
-    ///      `underwrite` NatSpec). A finding of DEV-3250, not a group 8 difference.
-    function _canFundInvoiceIdZero() internal pure virtual override returns (bool) {
-        return false;
-    }
-
     function _paidCallbackSelector() internal pure virtual override returns (bytes4) {
         return InvoiceFactoringModule.reconcileSingleInvoice.selector;
     }
