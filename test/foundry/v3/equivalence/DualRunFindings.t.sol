@@ -26,7 +26,7 @@ contract DualRunFindings is DualRunBase {
         v3.settle();
 
         // the shares that would leave when liquidity comes: V2.2 queue entry against V3 escrow
-        (, , uint256 queuedV2,) = _v2QueueHead();
+        (,, uint256 queuedV2,) = _v2QueueHead();
         assertEq(queuedV2, 30_000e6, "V2.2: the second exit replaced the first");
         assertEq(v3.shareBalance(inv1) - v3.freeShares(inv1), 50_000e6, "V3: both exits pending");
 
@@ -42,11 +42,17 @@ contract DualRunFindings is DualRunBase {
 
     /// @notice FINDING 2. An exit request runs a settlement pass in V3 (`TrancheVault.requestRedeem`) and not in
     ///         V2.2: with exits already queued, V2.2 `redeem` only queues (`processRedemptionQueue` is not called).
-    ///         It shows when a fresh pass can pay something the last pass left: after a loss (price below 1) a
-    ///         pass that stops on a partly paid request can leave 1 wei of liquidity, worth a share at that price.
-    ///         Both pools leave it (their passes compute the same); V3 pays it to the queued investor at the next
-    ///         request, V2.2 at its next deposit, payment, unfactoring or impairment.
-    function test_FINDING2_exitRequestSettlesTheQueueInV3Only() public {
+    ///         A timing difference: when the last pass left liquidity that pays one more share (rounding leaves up
+    ///         to the price of a share), V3 pays it at the next request and V2.2 at its next deposit, payment,
+    ///         unfactoring or impairment. The campaign shows it when `DualRunHandler` stops avoiding it
+    ///         ("EQV-10: shares burned by the exit: 1 != 0"); there is no scripted sequence for it here.
+    ///
+    ///         This test is the case that used to show it and no longer does. After a loss (price below 1) a pass
+    ///         that stops on a partly paid request leaves 1 wei of liquidity, worth less than the share it would
+    ///         buy. V3 used to burn a share of every queued request for that wei, for 0 assets, in the request's
+    ///         pass. A part of a request whose value rounds to zero is no longer settled (WTF-15,
+    ///         `IPoolCore.settleRequest`), so both pools leave the wei and burn nothing.
+    function test_WTF15_aRequestsPassBurnsNoShareForTheLastWei() public {
         _deposit(inv1, 100_000e6);
         _deposit(inv2, 50_000e6);
         uint256 small = _createAndFund(fac1, deb1, 1_000e6, 0, 0, 10000, 10000, address(0), 0);
@@ -67,10 +73,10 @@ contract DualRunFindings is DualRunBase {
         v3.settle();
         assertEq(supply2 - v2.totalShares(), 0, "V2.2: the request only queues");
         assertEq(v2.shareBalance(inv1), inv1Shares, "V2.2: inv1 keeps its shares");
-        // V3: the request's pass settles 1 share of inv1 and 1 share of inv2's new request, each for 0 assets
-        assertEq(supply3 - v3.totalShares(), 2, "V3: the request's pass burns 2 shares");
-        assertEq(v3.shareBalance(inv1), inv1Shares - 1, "V3: 1 share of inv1");
-        assertEq(v3.balanceOf(inv1), inv1Assets, "V3: for nothing");
+        // V3: the request's pass finds 1 wei, which is worth no share: nothing is settled
+        assertEq(supply3 - v3.totalShares(), 0, "V3: the request's pass burns nothing");
+        assertEq(v3.shareBalance(inv1), inv1Shares, "V3: inv1 keeps its shares");
+        assertEq(v3.balanceOf(inv1), inv1Assets, "V3: nothing paid");
         assertEq(v3.liquidity(), 1, "V3: the wei is still there");
     }
 
@@ -98,10 +104,11 @@ contract DualRunFindings is DualRunBase {
         assertEq(paid3, paid2 + 1, "V3 settles one more of inv2's shares in the same pass");
     }
 
-    /// @notice FINDING 3b, the same in its edge case: at a price below 1, with 1 wei liquid, the share V3 settles
-    ///         is worth less than a wei, so it is burned for 0 assets and the wei stays for the next request, once
-    ///         per queued request in each pass (V2.2: once per pass).
-    function test_FINDING3b_zeroAssetSettlementBurnsOneSharePerRequestInV3() public {
+    /// @notice The edge case of FINDING 3 that was a V3 defect, now fixed: at a price below 1, with 1 wei liquid,
+    ///         the share V3 would settle from the next request is worth less than a wei. It used to be burned for
+    ///         0 assets, once per queued request in each pass, against WTF-15. A part of a request whose value
+    ///         rounds to zero is no longer settled, so the pass burns what the V2.2 pass burns.
+    function test_WTF15_aPassBurnsNoShareOfTheNextRequestForTheLastWei() public {
         _deposit(inv1, 100_000e6);
         _deposit(inv2, 50_000e6);
         uint256 small = _createAndFund(fac1, deb1, 1_000e6, 0, 0, 10000, 10000, address(0), 0);
@@ -119,9 +126,9 @@ contract DualRunFindings is DualRunBase {
         uint256 burned3 = supply3 - v3.totalShares();
         assertEq(v2.liquidity(), 1, "V2.2: 1 wei left");
         assertEq(v3.liquidity(), 1, "V3: 1 wei left");
-        // V3 settles one more share, from inv2's request, for nothing
-        assertEq(burned3, burned2 + 1, "V3 burns one share more");
-        assertEq(v3.shareBalance(inv2) + 1, v2.shareBalance(inv2), "inv2's share");
+        // inv2's request is not touched for the wei that is left
+        assertEq(burned3, burned2, "both passes burn the same shares");
+        assertEq(v3.shareBalance(inv2), v2.shareBalance(inv2), "inv2 keeps its shares");
     }
 
     function _fundPlain(uint256 amount) internal returns (uint256) {

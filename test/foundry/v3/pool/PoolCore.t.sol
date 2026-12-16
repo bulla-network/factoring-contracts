@@ -64,7 +64,9 @@ contract PoolCoreTest is PoolTestSetup {
         PoolCore.InitParams memory p = _coreParams();
         PoolCore c = PoolCore(Clones.clone(address(poolCoreImpl)));
         p.bounds.recoveryStartBps = 8_000;
-        vm.expectRevert(abi.encodeWithSelector(IV3Errors.ParameterOutOfBounds.selector, bytes32("recoveryStartBps"), 8_000, 0, 0));
+        vm.expectRevert(
+            abi.encodeWithSelector(IV3Errors.ParameterOutOfBounds.selector, bytes32("recoveryStartBps"), 8_000, 0, 0)
+        );
         c.initialize(p);
     }
 
@@ -160,7 +162,11 @@ contract PoolCoreTest is PoolTestSetup {
         usdc.approve(address(vault), 100e6);
         vm.expectRevert(
             abi.encodeWithSelector(
-                ITrancheVault.ComplianceRejected.selector, bob, VaultComplianceGate.DEPOSIT, ComplianceReasons.SANCTIONED, 3
+                ITrancheVault.ComplianceRejected.selector,
+                bob,
+                VaultComplianceGate.DEPOSIT,
+                ComplianceReasons.SANCTIONED,
+                3
             )
         );
         vault.deposit(100e6, bob);
@@ -188,7 +194,9 @@ contract PoolCoreTest is PoolTestSetup {
         usdc.approve(address(vault), 100e6);
         vm.expectRevert(abi.encodeWithSelector(ITrancheVault.SlippageExceeded.selector, 100e6, 101e6));
         vault.deposit(100e6, alice, 101e6, block.timestamp);
-        vm.expectRevert(abi.encodeWithSelector(ITrancheVault.DeadlineExpired.selector, block.timestamp - 1, block.timestamp));
+        vm.expectRevert(
+            abi.encodeWithSelector(ITrancheVault.DeadlineExpired.selector, block.timestamp - 1, block.timestamp)
+        );
         vault.deposit(100e6, alice, 0, block.timestamp - 1);
         assertEq(vault.deposit(100e6, alice, 100e6, block.timestamp), 100e6);
         vm.stopPrank();
@@ -197,14 +205,20 @@ contract PoolCoreTest is PoolTestSetup {
     function test_vault_disabledFunctions() public {
         vm.expectRevert(abi.encodeWithSelector(ITrancheVault.FunctionNotSupported.selector, vault.mint.selector));
         vault.mint(1, alice);
-        vm.expectRevert(abi.encodeWithSelector(ITrancheVault.FunctionNotSupported.selector, vault.previewRedeem.selector));
+        vm.expectRevert(
+            abi.encodeWithSelector(ITrancheVault.FunctionNotSupported.selector, vault.previewRedeem.selector)
+        );
         vault.previewRedeem(1);
-        vm.expectRevert(abi.encodeWithSelector(ITrancheVault.FunctionNotSupported.selector, vault.previewWithdraw.selector));
+        vm.expectRevert(
+            abi.encodeWithSelector(ITrancheVault.FunctionNotSupported.selector, vault.previewWithdraw.selector)
+        );
         vault.previewWithdraw(1);
         assertEq(vault.maxMint(alice), 0);
         vm.expectRevert(abi.encodeWithSelector(IPoolCore.TrancheNotConfigured.selector, Tranche.SENIOR));
         vault.requestSwitchToSenior(1, alice, alice, 0, bytes32(0));
-        vm.expectRevert(abi.encodeWithSelector(ITrancheVault.FunctionNotSupported.selector, vault.switchToJunior.selector));
+        vm.expectRevert(
+            abi.encodeWithSelector(ITrancheVault.FunctionNotSupported.selector, vault.switchToJunior.selector)
+        );
         vault.switchToJunior(1, alice, 0);
         assertTrue(vault.supportsInterface(0x620ee8e4));
         assertTrue(vault.supportsInterface(0xe3bc4e65));
@@ -266,13 +280,19 @@ contract PoolCoreTest is PoolTestSetup {
 
     function test_draw_onlyByAnActiveModule() public {
         _deposit(alice, 1_000e6);
-        vm.expectRevert(abi.encodeWithSelector(IPoolCore.CreditModuleNotActive.selector, alice, IPoolCore.CreditModuleStatus.NONE));
+        vm.expectRevert(
+            abi.encodeWithSelector(IPoolCore.CreditModuleNotActive.selector, alice, IPoolCore.CreditModuleStatus.NONE)
+        );
         vm.prank(alice);
         core.drawCapital(1, 0);
 
         vm.prank(dao);
         core.setCreditModulePaused(address(module), true);
-        vm.expectRevert(abi.encodeWithSelector(IPoolCore.CreditModuleNotActive.selector, address(module), IPoolCore.CreditModuleStatus.PAUSED));
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                IPoolCore.CreditModuleNotActive.selector, address(module), IPoolCore.CreditModuleStatus.PAUSED
+            )
+        );
         module.draw(1);
     }
 
@@ -329,6 +349,44 @@ contract PoolCoreTest is PoolTestSetup {
         assertEq(core.pendingClaims(id), 50e6);
     }
 
+    /// WTF-15: at a price below one, a unit of liquidity is worth less than the share it would
+    /// buy. That part of a request is not settled: no share is burned for zero assets.
+    function test_WTF15_aPartOfARequestWorthNothingIsNotSettled() public {
+        _deposit(alice, 1_000e6);
+        module.draw(1_000e6);
+        _repay(400e6, 0, 0); // a loss of 400: price 0.6, nothing liquid
+        uint256 id = _request(alice, 100e6);
+        assertEq(vault.pendingRedeemRequest(id, alice), 100e6);
+
+        _repay(1, 1, 0); // 1 wei comes back: it buys 1 share, worth 0
+        assertEq(vault.pendingRedeemRequest(id, alice), 100e6, "nothing settled");
+        assertEq(vault.totalSupply(), 1_000e6, "no share burned");
+        assertEq(core.pendingClaims(id), 0);
+        assertEq(core.trancheCapital(Tranche.JUNIOR), 600e6);
+
+        _repay(1, 1, 0); // 2 wei buy 3 shares, worth 1
+        assertEq(vault.pendingRedeemRequest(id, alice), 100e6 - 3);
+        assertEq(core.pendingClaims(id), 1);
+        assertEq(_surplus(), 0);
+    }
+
+    /// A whole request worth nothing is settled, for zero assets, so that it does not hold up
+    /// the requests behind it.
+    function test_WTF15_aWholeRequestWorthNothingDoesNotHoldUpTheQueue() public {
+        _deposit(alice, 1_000e6);
+        module.draw(1_000e6);
+        _repay(400e6, 0, 0); // price 0.6, nothing liquid
+        uint256 dust = _request(alice, 1);
+        uint256 id = _request(alice, 100e6);
+
+        _repay(300e6, 300e6, 0);
+        assertEq(vault.claimableRedeemRequest(dust, alice), 1, "the dust request is settled");
+        assertEq(core.pendingClaims(dust), 0, "for nothing");
+        assertEq(vault.claimableRedeemRequest(id, alice), 100e6, "and the request behind it is paid");
+        assertEq(core.pendingClaims(id), 60e6);
+        assertEq(_surplus(), 0);
+    }
+
     function test_returnCapital_checks() public {
         _deposit(alice, 1_000e6);
         module.draw(100e6);
@@ -338,7 +396,9 @@ contract PoolCoreTest is PoolTestSetup {
         module.repay(101e6, 0, 0);
         vm.expectRevert(abi.encodeWithSelector(IPoolCore.ReturnExceedsClosed.selector, 60e6, 50e6));
         module.repay(50e6, 60e6, 0);
-        vm.expectRevert(abi.encodeWithSelector(IPoolCore.CreditModuleNotActive.selector, alice, IPoolCore.CreditModuleStatus.NONE));
+        vm.expectRevert(
+            abi.encodeWithSelector(IPoolCore.CreditModuleNotActive.selector, alice, IPoolCore.CreditModuleStatus.NONE)
+        );
         vm.prank(alice);
         core.returnCapital(0, 0, address(usdc), 0);
     }
@@ -544,7 +604,11 @@ contract PoolCoreTest is PoolTestSetup {
         vm.prank(alice);
         vm.expectRevert(
             abi.encodeWithSelector(
-                ITrancheVault.ComplianceRejected.selector, bob, VaultComplianceGate.TRANSFER_TO, ComplianceReasons.NOT_VERIFIED, 0
+                ITrancheVault.ComplianceRejected.selector,
+                bob,
+                VaultComplianceGate.TRANSFER_TO,
+                ComplianceReasons.NOT_VERIFIED,
+                0
             )
         );
         vault.transfer(bob, 1);
@@ -610,7 +674,13 @@ contract PoolCoreTest is PoolTestSetup {
     function test_demandBook_isEmpty() public {
         vm.prank(address(module));
         vm.expectRevert(
-            abi.encodeWithSelector(IV3Errors.ParameterOutOfBounds.selector, bytes32("expiry"), block.timestamp + 1, block.timestamp + 1, block.timestamp)
+            abi.encodeWithSelector(
+                IV3Errors.ParameterOutOfBounds.selector,
+                bytes32("expiry"),
+                block.timestamp + 1,
+                block.timestamp + 1,
+                block.timestamp
+            )
         );
         book.postDemand(100e6, 0, 0, uint64(block.timestamp + 1), 100_000);
         (uint256 count, uint256 amount) = book.openDemand();
@@ -629,11 +699,17 @@ contract PoolCoreTest is PoolTestSetup {
         core.proposeCreditModule(second);
         (IPoolCore.CreditModuleStatus status, uint64 activatableAt) = core.creditModuleStatus(second);
         assertEq(uint8(status), uint8(IPoolCore.CreditModuleStatus.PENDING));
-        assertEq(activatableAt, block.timestamp + _bounds().changeDelay, "ACL-14: changeDelay plus a notice period of 0");
+        assertEq(
+            activatableAt, block.timestamp + _bounds().changeDelay, "ACL-14: changeDelay plus a notice period of 0"
+        );
         assertEq(core.getTopology().creditModules.length, 2);
 
         vm.prank(owner);
-        vm.expectRevert(abi.encodeWithSelector(IPoolCore.CreditModuleTimelocked.selector, second, activatableAt, uint64(block.timestamp)));
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                IPoolCore.CreditModuleTimelocked.selector, second, activatableAt, uint64(block.timestamp)
+            )
+        );
         core.activateCreditModule(second);
         vm.warp(activatableAt);
         vm.prank(owner);
@@ -648,7 +724,11 @@ contract PoolCoreTest is PoolTestSetup {
         assertEq(core.getTopology().creditModules.length, 1);
 
         vm.prank(owner);
-        vm.expectRevert(abi.encodeWithSelector(IPoolCore.CreditModuleNotActive.selector, second, IPoolCore.CreditModuleStatus.RETIRED));
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                IPoolCore.CreditModuleNotActive.selector, second, IPoolCore.CreditModuleStatus.RETIRED
+            )
+        );
         core.proposeCreditModule(second);
     }
 
