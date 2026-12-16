@@ -100,7 +100,8 @@ abstract contract PoolSettlement is PoolCoreBase {
     }
 
     /// @inheritdoc IPoolCore
-    /// @dev This PoolCore has no Senior vault, so there is no request to switch to settle.
+    /// @dev The Senior tranche is not built yet (DEV-3252), so there is no request to switch to
+    ///      settle.
     function settleSwitch(uint256, address, address, uint256) external view returns (uint256, uint256, bool) {
         if (msg.sender != _queue) revert Unauthorized(msg.sender, PoolRoles.REDEMPTION_QUEUE);
         revert TrancheNotConfigured(Tranche.SENIOR);

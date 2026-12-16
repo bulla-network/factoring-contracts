@@ -14,9 +14,11 @@ import {PoolWaterfall} from "./PoolWaterfall.sol";
 
 /// @title PoolIdle
 /// @notice Idle position area of PoolCore: the idle-vault pointer, parking and pulling cash, and
-///         the harvest of idle yield. With an empty idle vault (`maxDeposit == 0`) nothing is ever
-///         parked, `idleAssetsBooked` stays 0 and every call here is a no-op; there is no separate
-///         code path for a pool without an idle strategy.
+///         the harvest of idle yield. A pool always has an idle vault, so there is no separate
+///         code path for a pool without an idle strategy: it uses a cash idle vault, which holds
+///         what is parked and earns nothing. Cash is parked only by `rebalanceIdle`, and only the
+///         part above `cashBufferTarget`; it is pulled back whenever a draw, a settlement or a fee
+///         needs it.
 abstract contract PoolIdle is PoolCapital {
     using SafeERC20 for IERC20;
 

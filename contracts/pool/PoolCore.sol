@@ -13,20 +13,21 @@ import {PoolSettlement} from "./PoolSettlement.sol";
 import {PoolCreditModules} from "./PoolCreditModules.sol";
 
 /// @title PoolCore
-/// @notice Custody and accounting core of a V3 pool (`IPoolCore`). This version runs a
-///         single-tranche pool, Junior only: no Senior vault, no reward distributor, realized
-///         interest added to Junior capital, `recoveryStartBps == 0`. The areas are in their own
-///         files: `PoolCapital` (capital and waterfall), `PoolSettlement` (settlement and claims),
-///         `PoolIdle` (idle position) and `PoolCreditModules` (credit module registry).
+/// @notice Custody and accounting core of a V3 pool (`IPoolCore`): one implementation for
+///         single-tranche and two-tranche pools. The Senior tranche is not built yet. This is the
+///         first stage (DEV-3294), which runs a Junior-only pool: realized interest is added to
+///         Junior capital and `recoveryStartBps` is 0. DEV-3252 adds the Senior vault, the tranche
+///         switch and the reward distributor to these same files; the capital, loss and interest
+///         code already carries both tranches. The areas are in their own files: `PoolCapital`
+///         (capital and waterfall), `PoolSettlement` (settlement and claims), `PoolIdle` (idle
+///         position) and `PoolCreditModules` (credit module registry).
 /// @dev Deployed as an EIP-1167 clone and initialized once (`initialize`); the implementation
 ///      itself cannot be initialized (invariant ACL-12).
 contract PoolCore is Initializable, PoolIdle, PoolSettlement, PoolCreditModules {
     /// @notice Everything a PoolCore clone is wired to and fixed with at initialization.
     /// @param asset Underlying principal token.
-    /// @param seniorVault Must be zero: this PoolCore has no Senior tranche.
     /// @param juniorVault Junior TrancheVault (initialized with this PoolCore).
     /// @param queue Redemption queue.
-    /// @param rewardDistributor Must be zero: realized interest accumulates into tranche capital.
     /// @param idleVault The pool's own idle vault: a clone of an implementation the registry
     ///        allows, initialized with this PoolCore (a cash idle vault for a pool with no idle
     ///        strategy).
@@ -37,13 +38,13 @@ contract PoolCore is Initializable, PoolIdle, PoolSettlement, PoolCreditModules 
     /// @param creditModule The credit module ACTIVE from creation: a clone of an implementation
     ///        the registry allows, whose `poolCore()` is this contract.
     /// @param poolName Display name.
-    /// @param bounds The immutable bounds; `recoveryStartBps` must be 0.
+    /// @param bounds The immutable bounds; `recoveryStartBps` must be 0 until DEV-3252.
+    /// @dev The Senior vault and the reward distributor are not fields yet: DEV-3252 adds them
+    ///      with the code that uses them.
     struct InitParams {
         address asset;
-        address seniorVault;
         address juniorVault;
         address queue;
-        address rewardDistributor;
         address idleVault;
         address feeEscrow;
         address settings;
@@ -60,18 +61,14 @@ contract PoolCore is Initializable, PoolIdle, PoolSettlement, PoolCreditModules 
 
     /// @notice Initializes a PoolCore clone. Once.
     /// @dev Reverts `ZeroAddress` for a missing module address, and `ParameterOutOfBounds` for a
-    ///      Senior vault, a reward distributor or a `recoveryStartBps` other than zero (not built
-    ///      in this version) and for a bps bound above 10_000.
+    ///      `changeDelay` below 3 days, a `recoveryStartBps` other than zero (expected recovery is
+    ///      not built yet, DEV-3252) and a bps bound above 10_000.
     function initialize(InitParams calldata p) external initializer {
         if (
             p.asset == address(0) || p.juniorVault == address(0) || p.queue == address(0)
                 || p.feeEscrow == address(0) || p.settings == address(0) || p.demandBook == address(0)
                 || p.registry == address(0)
         ) revert ZeroAddress();
-        if (p.seniorVault != address(0)) revert ParameterOutOfBounds("seniorVault", uint160(p.seniorVault), 0, 0);
-        if (p.rewardDistributor != address(0)) {
-            revert ParameterOutOfBounds("rewardDistributor", uint160(p.rewardDistributor), 0, 0);
-        }
         ImmutableBounds calldata b = p.bounds;
         if (b.changeDelay < ProtocolLimits.MIN_CHANGE_DELAY) {
             revert ParameterOutOfBounds("changeDelay", b.changeDelay, ProtocolLimits.MIN_CHANGE_DELAY, type(uint64).max);

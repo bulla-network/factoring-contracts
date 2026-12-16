@@ -134,7 +134,7 @@ abstract contract PoolCoreBase is IPoolCore {
         }
     }
 
-    /// @dev The vault of `tranche`; zero for SENIOR, since this PoolCore has no Senior tranche yet.
+    /// @dev The vault of `tranche`; zero for SENIOR until the Senior tranche is built (DEV-3252).
     function _vaultOf(Tranche tranche) internal view returns (address) {
         return tranche == Tranche.JUNIOR ? _juniorVault : address(0);
     }
@@ -179,14 +179,23 @@ abstract contract PoolCoreBase is IPoolCore {
         emit IdleRebalanced(0, assets, _idleAssetsBooked);
     }
 
-    /// @dev Credits `fee` assets to the fee escrow: `shareBps` (the registry's, at most
-    ///      `MAX_PROTOCOL_FEE_SHARE_BPS`) of it, rounded down, to `Payees.PROTOCOL_FEE` and the rest to
-    ///      `Payees.ADMIN_FEE`, approving the escrow for exactly the fee (invariants SOL-16, SOL-17).
-    ///      Returns the protocol part.
-    function _creditFee(uint256 fee, uint16 shareBps) internal returns (uint256 protocolPart) {
+    /// @dev Credits to the fee escrow one of the two kinds of fee PoolCore charges itself, each
+    ///      shared between the protocol and the pool admin:
+    ///      - a tranche entry or exit fee (`_creditTrancheFee`), with the registry's
+    ///        `protocolTrancheFeeShareBps`;
+    ///      - the idle performance fee (`harvestIdleYield`), with the registry's
+    ///        `protocolPerformanceFeeShareBps`.
+    ///      No invoice fee passes here: the protocol fee, admin fee, spread and premium of a funded
+    ///      invoice are credited to the escrow by the credit module (invariant SOL-15).
+    ///      `protocolShareBps` of `fee` (applied as at most `MAX_PROTOCOL_FEE_SHARE_BPS`), rounded
+    ///      down, goes to `Payees.PROTOCOL_FEE` and the rest to `Payees.ADMIN_FEE`. The escrow is
+    ///      approved for exactly the fee (invariants SOL-16, SOL-17). Returns the protocol part.
+    function _creditFee(uint256 fee, uint16 protocolShareBps) internal returns (uint256 protocolPart) {
         if (fee == 0) return 0;
-        if (shareBps > ProtocolLimits.MAX_PROTOCOL_FEE_SHARE_BPS) shareBps = ProtocolLimits.MAX_PROTOCOL_FEE_SHARE_BPS;
-        protocolPart = fee * shareBps / BPS;
+        if (protocolShareBps > ProtocolLimits.MAX_PROTOCOL_FEE_SHARE_BPS) {
+            protocolShareBps = ProtocolLimits.MAX_PROTOCOL_FEE_SHARE_BPS;
+        }
+        protocolPart = fee * protocolShareBps / BPS;
         IFeeEscrow.RoleCredit[] memory credits = new IFeeEscrow.RoleCredit[](2);
         credits[0] = IFeeEscrow.RoleCredit(Payees.PROTOCOL_FEE, protocolPart);
         credits[1] = IFeeEscrow.RoleCredit(Payees.ADMIN_FEE, fee - protocolPart);

@@ -135,10 +135,8 @@ abstract contract PoolTestSetup is Test {
     function _coreParams() internal view returns (PoolCore.InitParams memory) {
         return PoolCore.InitParams({
             asset: address(usdc),
-            seniorVault: address(0),
             juniorVault: address(vault),
             queue: address(queue),
-            rewardDistributor: address(0),
             idleVault: address(idleVault),
             feeEscrow: address(escrow),
             settings: address(settings),

@@ -61,12 +61,7 @@ contract PoolCoreTest is PoolTestSetup {
 
     function test_initialize_refusesWhatThisVersionDoesNotBuild() public {
         PoolCore.InitParams memory p = _coreParams();
-        p.seniorVault = address(1);
         PoolCore c = PoolCore(Clones.clone(address(poolCoreImpl)));
-        vm.expectRevert(abi.encodeWithSelector(IV3Errors.ParameterOutOfBounds.selector, bytes32("seniorVault"), 1, 0, 0));
-        c.initialize(p);
-
-        p = _coreParams();
         p.bounds.recoveryStartBps = 8_000;
         vm.expectRevert(abi.encodeWithSelector(IV3Errors.ParameterOutOfBounds.selector, bytes32("recoveryStartBps"), 8_000, 0, 0));
         c.initialize(p);

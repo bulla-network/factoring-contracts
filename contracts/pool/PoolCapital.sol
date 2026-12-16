@@ -168,7 +168,7 @@ abstract contract PoolCapital is PoolCoreBase {
         lock
         returns (uint256 coverShares)
     {
-        // Only the Junior vault: this PoolCore has no Senior vault.
+        // The Junior vault is the only tranche vault so far; DEV-3252 adds the Senior vault here.
         if (msg.sender != _juniorVault) revert Unauthorized(msg.sender, PoolRoles.TRANCHE_VAULT);
         Tranche tranche = Tranche.JUNIOR;
 
@@ -183,7 +183,8 @@ abstract contract PoolCapital is PoolCoreBase {
     }
 
     /// @inheritdoc IPoolCore
-    /// @dev Only the Senior vault may call, and this PoolCore has none: every call reverts.
+    /// @dev Only the Senior vault may call. The Senior tranche is not built yet (DEV-3252), so
+    ///      every call reverts.
     function switchTranche(address, address, uint256, uint256) external view returns (uint256, uint256) {
         revert Unauthorized(msg.sender, PoolRoles.TRANCHE_VAULT);
     }
