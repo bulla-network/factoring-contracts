@@ -6,34 +6,23 @@ import {IERC20Metadata} from "@openzeppelin/contracts/token/ERC20/extensions/IER
 import {BullaFactoringV2_2} from "test/reference/v2_2/BullaFactoring.sol";
 import {IBullaFactoringV2_2} from "test/reference/v2_2/interfaces/IBullaFactoring.sol";
 import {IInvoiceProviderAdapterV2} from "contracts/interfaces/IInvoiceProviderAdapter.sol";
-import {IInvoiceProviderAdapterV2 as ReferenceInvoiceProviderAdapterV2} from "test/reference/v2_2/interfaces/IInvoiceProviderAdapter.sol";
 import {IRedemptionQueue} from "test/reference/v2_2/interfaces/IRedemptionQueue.sol";
 import {Permissions} from "contracts/Permissions.sol";
-import {Permissions as ReferencePermissions} from "test/reference/v2_2/Permissions.sol";
 import {PoolFixture} from "./PoolFixture.sol";
+import {V2ReferenceCasts} from "./V2ReferenceCasts.sol";
 import {PoolTypes} from "./PoolTypes.sol";
 
 /// @notice `PoolFixture` on the frozen, byte-identical V2.2 reference copy under `test/reference/v2_2/`: one contract
 ///         is the vault, the credit module and the custodian.
 /// @dev Every function is the direct call it replaced in the test files, so the external call sequence of a test is
 ///      what it was before the seam.
-abstract contract V2Fixture is PoolFixture {
+abstract contract V2Fixture is PoolFixture, V2ReferenceCasts {
     /// @dev The concrete V2.2 pool. Only test files that are V2.2-specific (redemption queue, insurance, fund
     ///      manager, GHO facilitator) may use it; everything else goes through `PoolFixture`.
     BullaFactoringV2_2 public bullaFactoring;
 
     /// @dev The pool's asset, kept here so the asset helpers below make a single external call.
     IERC20 private _poolAsset;
-
-    /// @notice Reinterprets a `contracts/` adapter handle as the reference copy's adapter type through `address`.
-    function _v2(IInvoiceProviderAdapterV2 adapter) internal pure returns (ReferenceInvoiceProviderAdapterV2) {
-        return ReferenceInvoiceProviderAdapterV2(address(adapter));
-    }
-
-    /// @notice Reinterprets a `contracts/` permissions handle as the reference copy's permissions type through `address`.
-    function _v2(Permissions permissions) internal pure returns (ReferencePermissions) {
-        return ReferencePermissions(address(permissions));
-    }
 
     // ============ Deployment and addresses ============
 

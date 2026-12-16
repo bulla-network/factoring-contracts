@@ -2,11 +2,12 @@
 pragma solidity ^0.8.20;
 
 import "./CommonSetup.t.sol";
+import {V2ReferenceCasts} from "./helpers/V2ReferenceCasts.sol";
 import {BullaFactoringV2_2} from "test/reference/v2_2/BullaFactoring.sol";
 import {IBullaFactoringV2_2} from "test/reference/v2_2/interfaces/IBullaFactoring.sol";
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 
-contract TestInsurance is CommonSetup {
+contract TestInsurance is V2ReferenceCasts, CommonSetup {
     address insurerAddr = address(0x1999);
 
     // CommonSetup params:
