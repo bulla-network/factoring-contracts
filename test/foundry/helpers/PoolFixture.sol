@@ -45,6 +45,12 @@ abstract contract PoolFixture {
     /// @notice Deploys a pool and makes it the pool under test. The caller of the deployment owns the pool.
     function _deployPool(PoolParams memory params) internal virtual;
 
+    /// @notice False when the pool cannot fund invoice id 0, the first id a new BullaClaim issues.
+    ///         `CommonSetup` then spends id 0 on a claim no test uses.
+    function _canFundInvoiceIdZero() internal pure virtual returns (bool) {
+        return true;
+    }
+
     /// @notice Selector the credit module exposes as the BullaClaim paid callback.
     function _paidCallbackSelector() internal view virtual returns (bytes4);
 
