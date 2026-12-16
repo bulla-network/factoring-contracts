@@ -34,6 +34,8 @@ test_fork :; forge test -vv --via-ir --match-path "**/fork/**" --fork-url $(ETH_
 # the `eqv` profile (foundry.toml) runs 64 runs x depth 200 of DualRunHandler, every call followed by the EQV
 # assertions on both pools; then the coverage summary (12 seeds x 150 steps).
 test_eqv :; forge test -vv --via-ir --profile eqv --match-path "test/foundry/v3/equivalence/DualRunFuzz.t.sol" --optimizer-runs 10 $(ARGS)
+# The frozen V2.2 reference copy (test/reference/v2_2) against the hashes in test/foundry/tools/v2-reference.manifest.json
+check_v2_reference :; node_modules/.bin/ts-node test/foundry/tools/check-v2-reference.ts
 test_invariant :; forge test -vvv --via-ir --match-path "**/Invariant.t.sol" --optimizer-runs 10 $(ARGS)
 test-s   :; forge test --match-test "testFuzz_OfferLoanNeverFailsNorGeneratesKickback" -vv --via-ir
 trace   :; forge test -vvvv --via-ir
