@@ -66,7 +66,7 @@ contract TestActivePaidInvoicesCheck is CommonSetup {
         vm.stopPrank();
 
         // Verify redemption was queued
-        IRedemptionQueue.QueuedRedemption memory queuedRedemption = _redemptionQueue().getNextRedemption();
+        IRedemptionQueue.QueuedRedemption memory queuedRedemption = IRedemptionQueue(_redemptionQueue()).getNextRedemption();
         assertEq(queuedRedemption.owner, alice, "Redemption should be queued for Alice");
 
         // Process redemption queue should work when no paid invoices exist

@@ -4,7 +4,6 @@ pragma solidity ^0.8.20;
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {IERC20Metadata} from "@openzeppelin/contracts/token/ERC20/extensions/IERC20Metadata.sol";
 import {IInvoiceProviderAdapterV2} from "contracts/interfaces/IInvoiceProviderAdapter.sol";
-import {IRedemptionQueue} from "test/reference/v2_2/interfaces/IRedemptionQueue.sol";
 import {Permissions} from "contracts/Permissions.sol";
 import {PoolTypes} from "./PoolTypes.sol";
 
@@ -104,9 +103,9 @@ abstract contract PoolFixture {
     function _reconcile(uint256 invoiceId) internal virtual;
 
     function _previewUnfactor(uint256 invoiceId) internal view virtual returns (int256 totalRefundOrPaymentAmount);
+    /// @dev Not `view`: a V3 fixture sets the rate model's quote and the protocol fee rate for the invoice first.
     function _calculateTargetFees(uint256 invoiceId, uint16 factorerUpfrontBps)
         internal
-        view
         virtual
         returns (
             uint256 fundedAmountGross,
@@ -184,10 +183,15 @@ abstract contract PoolFixture {
     function _setRedeemPermissions(address newRedeemPermissions) internal virtual;
     function _setFactoringPermissions(address newFactoringPermissions) internal virtual;
 
-    // ============ V2.2 only: redemption queue ============
-    // The V2.2 queue is replaced by NoticeFifoQueue in V3. A test that calls these is V2.2-specific at that point.
+    // ============ Redemption queue ============
+    // V2.2 `RedemptionQueue`, V3 `NoticeFifoQueue`. A test that calls the V2.2 queue's own functions casts
+    // `_redemptionQueue()` to the V2.2 `IRedemptionQueue` and is V2.2-specific at that point.
 
-    function _redemptionQueue() internal view virtual returns (IRedemptionQueue);
+    /// @notice The pool's redemption queue.
+    function _redemptionQueue() internal view virtual returns (address);
+    /// @notice True when no exit waits in the queue.
+    function _isRedemptionQueueEmpty() internal view virtual returns (bool);
+    /// @notice Pays queued exits from the liquidity the pool has.
     function _processRedemptionQueue() internal virtual;
     function _setRedemptionQueue(address newRedemptionQueue) internal virtual;
 

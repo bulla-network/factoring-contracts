@@ -194,7 +194,7 @@ contract TestGhoBullaFacilitator is CommonSetup {
         uint256 immediateAssets = facilitator.redeem(shares);
 
         assertLt(immediateAssets, DEPOSIT_AMOUNT, "Only part of the redemption should fill immediately");
-        assertFalse(_redemptionQueue().isQueueEmpty(), "Remainder should be queued");
+        assertFalse(_isRedemptionQueueEmpty(), "Remainder should be queued");
 
         (, uint256 levelAfterPartial) = gho.getFacilitatorBucket(address(facilitator));
         assertEq(levelAfterPartial, DEPOSIT_AMOUNT - immediateAssets, "Immediate proceeds should already be burned");
@@ -279,7 +279,7 @@ contract TestGhoBullaFacilitator is CommonSetup {
         vm.startPrank(alice);
         _redeem(_shareToken().balanceOf(alice), alice, alice);
         vm.stopPrank();
-        assertFalse(_redemptionQueue().isQueueEmpty(), "Alice's redemption should be queued");
+        assertFalse(_isRedemptionQueueEmpty(), "Alice's redemption should be queued");
 
         uint256 backing = _previewRedeem(_shareToken().balanceOf(address(facilitator)));
         assertGt(backing, DEPOSIT_AMOUNT, "Facilitator should have a surplus to harvest");

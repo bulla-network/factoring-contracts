@@ -250,7 +250,7 @@ contract TestMissingCoverage is CommonSetup {
 
     function testSetRedemptionQueueOnlyOwner() public {
         // Deploy a new RedemptionQueue for testing
-        IRedemptionQueue newQueue = _redemptionQueue(); // Use existing as placeholder
+        IRedemptionQueue newQueue = IRedemptionQueue(_redemptionQueue()); // Use existing as placeholder
         address newQueueAddress = address(newQueue);
         
         // Should fail for non-owner
@@ -261,7 +261,7 @@ contract TestMissingCoverage is CommonSetup {
 
     function testSetRedemptionQueueSuccess() public {
         // Get current queue
-        IRedemptionQueue oldQueue = _redemptionQueue();
+        IRedemptionQueue oldQueue = IRedemptionQueue(_redemptionQueue());
         address oldQueueAddress = address(oldQueue);
         
         // For testing, we'll use the same address (in production you'd deploy a new contract)
@@ -287,7 +287,7 @@ contract TestMissingCoverage is CommonSetup {
     }
 
     function testSetRedemptionQueueEmitsEvent() public {
-        IRedemptionQueue currentQueue = _redemptionQueue();
+        IRedemptionQueue currentQueue = IRedemptionQueue(_redemptionQueue());
         address oldAddress = address(currentQueue);
         address newAddress = address(0x123);
         
@@ -306,7 +306,7 @@ contract TestMissingCoverage is CommonSetup {
     event RedemptionQueueChanged(address indexed oldQueue, address indexed newQueue);
 
     function testSetRedemptionQueueMultipleTimes() public {
-        IRedemptionQueue queue = _redemptionQueue();
+        IRedemptionQueue queue = IRedemptionQueue(_redemptionQueue());
         address addr1 = address(queue);
         address addr2 = address(0x123);
         address addr3 = address(0x456);

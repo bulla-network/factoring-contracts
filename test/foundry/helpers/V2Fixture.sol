@@ -414,10 +414,14 @@ abstract contract V2Fixture is PoolFixture {
         bullaFactoring.setFactoringPermissions(newFactoringPermissions);
     }
 
-    // ============ V2.2 only: redemption queue ============
+    // ============ Redemption queue ============
 
-    function _redemptionQueue() internal view virtual override returns (IRedemptionQueue) {
-        return bullaFactoring.getRedemptionQueue();
+    function _redemptionQueue() internal view virtual override returns (address) {
+        return address(bullaFactoring.getRedemptionQueue());
+    }
+
+    function _isRedemptionQueueEmpty() internal view virtual override returns (bool) {
+        return bullaFactoring.getRedemptionQueue().isQueueEmpty();
     }
 
     function _processRedemptionQueue() internal virtual override {

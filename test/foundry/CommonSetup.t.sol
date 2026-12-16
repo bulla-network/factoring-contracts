@@ -13,8 +13,9 @@ import { TestSafe } from 'contracts/mocks/gnosisSafe.sol';
 import "../../contracts/interfaces/IInvoiceProviderAdapter.sol";
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 import "@openzeppelin/contracts/token/ERC721/IERC721.sol";
-// The pool under test. This import is the one place that picks the fixture the whole suite runs against.
-import {V2Fixture as ActivePoolFixture} from './helpers/V2Fixture.sol';
+// The pool under test. This import is the one place that picks the fixture the whole suite runs against:
+// foundry.toml maps `active-pool-fixture/` to the V2.2 fixture, and its `v3` profile to the V3 one (`make test_v3`).
+import {ActivePoolFixture} from 'active-pool-fixture/ActivePoolFixture.sol';
 import {IBullaClaimV2, LockState} from "bulla-contracts-v2/src/interfaces/IBullaClaimV2.sol";
 import {IBullaFrendLendV2} from "bulla-contracts-v2/src/interfaces/IBullaFrendLendV2.sol";
 import {BullaFrendLendV2} from "bulla-contracts-v2/src/BullaFrendLendV2.sol";
