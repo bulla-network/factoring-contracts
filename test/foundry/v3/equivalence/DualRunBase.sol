@@ -7,7 +7,8 @@ import {EqvWorld, V2World, V3World, WorldConfig} from "./EqvWorlds.sol";
 /// @notice The V2.2 / V3 dual run (DEV-3251): one V2.2 world and one V3 world in the V2-equivalence configuration
 ///         (docs/v3/invariants.md, group 8), the same actors, every action applied to both with the same arguments,
 ///         and the EQV claims asserted after every step, to the wei.
-/// @dev The four conditions of group 8 are kept by how actions are made here, never by filtering a failure:
+/// @dev The first four conditions of group 8 are kept by how actions are made here, never by filtering a failure
+///      (conditions 5 to 7, on the exit queue, are kept by `DualRunHandler` and shown in `DualRunFindings`):
 ///      1. every invoice is created due exactly `TENOR` (30 days) after the block it is approved and funded in, and
 ///         the V2.2 pool's flat 60 bps protocol fee meets the 730 bps a year the V3 fixture sets on the registry for
 ///         that tenor (60 * 365 / 30 == 730 exactly);

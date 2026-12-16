@@ -3,8 +3,9 @@ pragma solidity 0.8.30;
 
 import {DualRunBase} from "./DualRunBase.sol";
 
-/// @notice FINDINGS of the dual run (DEV-3251): divergences between V2.2 and V3 that group 8 of docs/v3/invariants.md
-///         does not explain. Each test is the minimal sequence that shows one, and asserts the two values as they
+/// @notice FINDINGS of the dual run (DEV-3251): the divergences between V2.2 and V3 in the exit queue that the dual
+///         run found. Group 8 of docs/v3/invariants.md now states them as its conditions 5 (FINDING 1), 6
+///         (FINDING 2) and 7 (FINDING 3). Each test is the minimal sequence that shows one, and asserts the two values as they
 ///         are today, so the suite stays green and the test fails the day the behaviour changes on either side.
 ///         These are reported, not fixed. `DualRunHandler` keeps out of each one by generation, as its NatSpec says.
 contract DualRunFindings is DualRunBase {

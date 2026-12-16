@@ -7,14 +7,14 @@ import {DualRunBase} from "./DualRunBase.sol";
 ///         arguments and is followed by the EQV assertions of `DualRunBase` (EQV-8 / EQV-9 in `checkpoint`).
 /// @dev The V2.2 pool is the reference: an action it rejects is skipped (and counted in `rejected`), since the claims
 ///      cover sequences both pools accept. An action it accepts and V3 rejects fails the run. The four conditions of
-///      group 8 are kept by generation (see `DualRunBase`), and so are two V3 differences the spec states:
+///      group 8 are kept by generation (see `DualRunBase`), and so are the V3 differences the spec states:
 ///      - a V3 vault holds the shares of a pending exit (EQV-1 counts them as the investor's), so an investor
 ///        transfers or exits only shares that are not already pending (`v3.freeShares`);
-///      - FINDING 1 (DualRunFindings): an investor exits only when no exit of theirs is pending, because a second
+///      - condition 5, FINDING 1 (DualRunFindings): an investor exits only when no exit of theirs is pending, because a second
 ///        exit replaces the queued one in V2.2 and adds a request in V3. Counted in `exitSkippedFinding1`;
-///      - FINDING 2: with exits queued, an investor exits only when a settlement pass could pay nothing now
+///      - condition 6, FINDING 2: with exits queued, an investor exits only when a settlement pass could pay nothing now
 ///        (V2.2 `maxRedeem() == 0`), since a V3 request runs a pass and a V2.2 one does not (`exitSkippedFinding2`);
-///      - FINDING 3: no action that runs a settlement pass (deposit, payment in full, unfactoring, impairment, exit)
+///      - condition 7, FINDING 3: no action that runs a settlement pass (deposit, payment in full, unfactoring, impairment, exit)
 ///        while two or more investors have exits pending, since V2.2 computes a pass's share budget once and V3
 ///        per request, so V3 can pay the next request one share more (`skippedFinding3`);
 ///      - only invoices this handler funded are paid, unfactored or impaired, and only while active (an unfactored
