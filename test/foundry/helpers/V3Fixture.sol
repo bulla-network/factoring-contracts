@@ -11,7 +11,7 @@ import {IInvoiceProviderAdapterV3} from "contracts/interfaces/IInvoiceProviderAd
 import {IInvoiceFactoringModule} from "contracts/interfaces/IInvoiceFactoringModule.sol";
 import {IPoolCore} from "contracts/interfaces/IPoolCore.sol";
 import {IRedemptionQueue} from "contracts/interfaces/IRedemptionQueue.sol";
-import {Payees} from "contracts/interfaces/IFeeEscrow.sol";
+import {IFeeEscrow, Payees} from "contracts/interfaces/IFeeEscrow.sol";
 import {ProtocolLimits} from "contracts/interfaces/IProtocolRegistry.sol";
 import {Tranche} from "contracts/interfaces/V3Types.sol";
 import {Permissions} from "contracts/Permissions.sol";
@@ -31,6 +31,7 @@ import {TestRateModel} from "test/foundry/v3/helpers/TestRateModel.sol";
 import {V3InvoiceAdapterBridge} from "./V3InvoiceAdapterBridge.sol";
 import {PoolFixture} from "./PoolFixture.sol";
 import {PoolTypes} from "./PoolTypes.sol";
+import {FeeCalculations} from "contracts/libraries/FeeCalculations.sol";
 
 /// @notice `PoolFixture` on a real V3 pool in the V2-equivalence configuration
 ///         (docs/v3/invariants.md, group 8): PoolCore, PoolSettings, the Junior TrancheVault,
@@ -112,6 +113,9 @@ abstract contract V3Fixture is PoolFixture {
     uint256 private constant VAULT_BALANCES_SLOT = 0;
     uint256 private constant VAULT_TOTAL_SUPPLY_SLOT = 2;
     uint256 private constant CORE_TRANCHE_CAPITAL_SLOT = 10;
+    uint256 private constant SETTINGS_INSURER_SLOT = 3;
+    uint256 private constant ESCROW_ROLE_BALANCE_SLOT = 3;
+    uint256 private constant MODULE_IMPAIRMENT_INFO_SLOT = 15;
 
     // ============ Callers ============
 
@@ -248,6 +252,12 @@ abstract contract V3Fixture is PoolFixture {
         _restoreCaller(deployer, mode);
     }
 
+    /// @dev `StoredApprovalsUnderwriter` refuses invoice id 0 (`InvoiceNotApproved`, its
+    ///      `underwrite` NatSpec). A finding of DEV-3250, not a group 8 difference.
+    function _canFundInvoiceIdZero() internal pure virtual override returns (bool) {
+        return false;
+    }
+
     function _paidCallbackSelector() internal pure virtual override returns (bytes4) {
         return InvoiceFactoringModule.reconcileSingleInvoice.selector;
     }
@@ -270,9 +280,13 @@ abstract contract V3Fixture is PoolFixture {
 
     /// @dev PoolCore, the invoice module, the fee escrow and the idle vault (EQV-9: once the
     ///      escrow and the kickbacks are paid out, PoolCore plus the module).
+    /// @dev Group 8, condition 3: V2.2 pays a kickback when the invoice is paid, V3 books it on
+    ///      the module, and pool balances are compared once every kickback is withdrawn (EQV-9).
+    ///      The kickbacks the module still owes are therefore not counted as the pool's.
     function _poolAssetBalance() internal view virtual override returns (uint256) {
         return _v3Asset.balanceOf(address(v3Core)) + _v3Asset.balanceOf(address(v3Module))
-            + _v3Asset.balanceOf(address(v3Escrow)) + _v3Asset.balanceOf(address(v3IdleVault));
+            + _v3Asset.balanceOf(address(v3Escrow)) + _v3Asset.balanceOf(address(v3IdleVault))
+            - v3Module.totalKickbacksOwed();
     }
 
     /// @dev Two allowances: the vault pulls deposits, the invoice module pulls unfactoring
@@ -617,6 +631,38 @@ abstract contract V3Fixture is PoolFixture {
             f,
             perSecondInterestRateRay
         ) = v3Module.approvedInvoices(invoiceId);
+        if (!approved) {
+            // Before funding the approval lives in the underwriter module; V2.2 shows it in its
+            // own record from `approveInvoices` on.
+            StoredApprovalsUnderwriter.StoredApproval memory a = v3Underwriter.approvals(invoiceId);
+            if (a.approved) {
+                IInvoiceProviderAdapterV3.Invoice memory inv = v3Adapter.getInvoiceDetails(invoiceId);
+                return (
+                    true,
+                    a.creditor,
+                    a.validUntil,
+                    inv.dueDate,
+                    inv.dueDate + inv.impairmentGracePeriod,
+                    0,
+                    0,
+                    0,
+                    a.initialInvoiceValue,
+                    a.initialPaidAmount,
+                    0,
+                    address(0),
+                    PoolTypes.FeeParams({
+                        targetYieldBps: _v3Rate[invoiceId],
+                        spreadBps: a.spreadBps,
+                        upfrontBps: a.upfrontBps,
+                        protocolFeeBps: _v3ProtocolFeeBps,
+                        adminFeeBps: v3Module.adminFeeBps(),
+                        impairmentGrossGainBps: 0,
+                        recoveryProfitRatioBps: 0
+                    }),
+                    FeeCalculations.calculatePerSecondInterestRateRay(a.initialInvoiceValue, _v3Rate[invoiceId])
+                );
+            }
+        }
         feeParams = PoolTypes.FeeParams({
             targetYieldBps: f.targetYieldBps,
             spreadBps: f.spreadBps,
@@ -840,11 +886,58 @@ abstract contract V3Fixture is PoolFixture {
         override
         returns (uint256, uint256, uint256, uint256, uint256, uint256)
     {
-        return v3Lens.previewImpair(address(v3Module), invoiceId);
+        (uint256 outstanding, uint256 grossGain, uint256 adminFeeOwed,, uint256 paid, uint256 spreadOwed) =
+            v3Lens.previewImpair(address(v3Module), invoiceId);
+        // The lens reports the whole payout as out of pocket; `_impairInvoice` pays the insurer's
+        // escrow balance in first, as V2.2 does with its insurance balance.
+        uint256 held = v3Escrow.poolRoleBalance(Payees.INSURER);
+        return (outstanding, grossGain, adminFeeOwed, grossGain > held ? grossGain - held : 0, paid, spreadOwed);
     }
 
+    /// @dev V2.2 pays an impairment out of the pool's insurance balance first and pulls only the
+    ///      rest from the insurer. V3 keeps the premiums in the fee escrow as the insurer's role
+    ///      balance and pulls the whole payout (IInvoiceFactoringModule, "Lifecycle"; EQV-8 compares
+    ///      once the insurance balance is withdrawn). When the insurer impairs while it has an
+    ///      escrow balance, the fixture claims that balance for it first, lets the module pull the
+    ///      claimed part with the payout, and credits back what the payout did not use, so the
+    ///      insurer's wallet, allowance and `_insuranceBalance()` move as in V2.2. Reads the insurer
+    ///      and the balance with `vm.load`, so with no balance the pending prank or expectRevert
+    ///      reaches the module.
     function _impairInvoice(uint256 invoiceId) internal virtual override {
-        v3Module.impairInvoice(invoiceId);
+        (address caller, VmSafe.CallerMode mode) = _takeCaller();
+        address insurer =
+            address(uint160(uint256(_cheats.load(address(v3Settings), bytes32(SETTINGS_INSURER_SLOT)))));
+        uint256 held = uint256(
+            _cheats.load(address(v3Escrow), keccak256(abi.encode(Payees.INSURER, ESCROW_ROLE_BALANCE_SLOT)))
+        );
+        bool impaired =
+            uint256(_cheats.load(address(v3Module), keccak256(abi.encode(invoiceId, MODULE_IMPAIRMENT_INFO_SLOT)))) & 0xff != 0;
+        if (caller != insurer || held == 0 || impaired) {
+            _callAs(caller);
+            v3Module.impairInvoice(invoiceId);
+        } else {
+            v3Escrow.claimPoolRole(Payees.INSURER);
+            uint256 allowanceBefore = _v3Asset.allowance(insurer, address(v3Module));
+            _cheats.prank(insurer);
+            _v3Asset.approve(
+                address(v3Module),
+                allowanceBefore > type(uint256).max - held ? type(uint256).max : allowanceBefore + held
+            );
+            _cheats.prank(insurer);
+            v3Module.impairInvoice(invoiceId);
+            (, uint256 payout,,) = v3Module.impairmentInfo(invoiceId);
+            if (held > payout) {
+                _cheats.prank(insurer);
+                _v3Asset.approve(address(v3Module), allowanceBefore);
+                IFeeEscrow.RoleCredit[] memory back = new IFeeEscrow.RoleCredit[](1);
+                back[0] = IFeeEscrow.RoleCredit({role: Payees.INSURER, amount: held - payout});
+                _cheats.prank(insurer);
+                _v3Asset.approve(address(v3Escrow), held - payout);
+                _cheats.prank(insurer);
+                v3Escrow.credit(back);
+            }
+        }
+        _restoreCaller(caller, mode);
         if (!_v3LossCounted[invoiceId]) {
             (bool isImpaired,,, uint256 principalLoss) = v3Module.impairmentInfo(invoiceId);
             if (isImpaired) {
