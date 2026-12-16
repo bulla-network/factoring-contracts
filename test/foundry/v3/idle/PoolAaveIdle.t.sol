@@ -329,32 +329,27 @@ contract PoolAaveIdleTest is PoolTestSetup {
         core.setIdleVault(address(cashIdle));
     }
 
-    /// Known limit, open in DEV-3255: a position of a few wei can end with a share worth nothing.
-    /// Aave rounds a 3-wei supply down to 1 wei, the withdrawal of that wei burns 2 of the 3
-    /// shares, and `setIdleVault` refuses while a share is left. Parking and pulling again does
-    /// not clear it: the share price stays below one unit.
-    function test_SOL9_aPositionOfAFewWeiCanLeaveAShareWorthNothing() public {
+    /// A position of a few wei can end with a share worth nothing: Aave rounds a 3-wei supply
+    /// down to 1 wei, and the withdrawal of that wei burns 2 of the 3 shares. `setIdleVault`
+    /// refuses only shares that are still worth something, so the share left does not block it.
+    function test_SOL9_aShareWorthNothingDoesNotBlockSetIdleVault() public {
         aave.setIndex(RAY * 3 / 2 + 1);
         _deposit(alice, 3);
         core.rebalanceIdle();
         core.harvestIdleYield();
+
+        vm.prank(owner);
+        vm.expectRevert(abi.encodeWithSelector(IPoolCore.IdleVaultNotEmpty.selector, address(aaveIdle), 3));
+        core.setIdleVault(address(cashIdle));
+
         _setBuffer(type(uint256).max);
         core.rebalanceIdle();
         assertEq(aaveIdle.balanceOf(address(core)), 1);
         assertEq(_idleValue(), 0);
         assertEq(core.idleAssetsBooked(), 0);
         vm.prank(owner);
-        vm.expectRevert(abi.encodeWithSelector(IPoolCore.IdleVaultNotEmpty.selector, address(aaveIdle), 1));
         core.setIdleVault(address(cashIdle));
-
-        _deposit(alice, 1_000e6);
-        _setBuffer(0);
-        core.rebalanceIdle();
-        core.harvestIdleYield();
-        _setBuffer(type(uint256).max);
-        core.rebalanceIdle();
-        assertEq(_idleValue(), 0);
-        assertGt(aaveIdle.balanceOf(address(core)), 0);
+        assertEq(core.getTopology().idleVault, address(cashIdle));
     }
 
     /// ACL-15: a clone of the Aave implementation initialized for another PoolCore is refused.

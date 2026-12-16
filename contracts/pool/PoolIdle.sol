@@ -125,9 +125,11 @@ abstract contract PoolIdle is PoolCapital {
     /// @inheritdoc IPoolCore
     function setIdleVault(address newIdleVault) external lock {
         _onlyOwner();
-        uint256 remaining = IERC4626(_idleVault).balanceOf(address(this));
-        if (remaining != 0) revert IdleVaultNotEmpty(_idleVault, remaining);
         address old = _idleVault;
+        uint256 remaining = IERC4626(old).balanceOf(address(this));
+        if (remaining != 0 && IERC4626(old).convertToAssets(remaining) != 0) {
+            revert IdleVaultNotEmpty(old, remaining);
+        }
         _checkIdleVault(newIdleVault);
         _idleVault = newIdleVault;
         emit IdleVaultChanged(old, newIdleVault);
