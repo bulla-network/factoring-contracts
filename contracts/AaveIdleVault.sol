@@ -61,12 +61,13 @@ contract AaveIdleVault is ERC4626, IIdleVault, Initializable, IV3Errors {
     error AaveWithdrawalMismatch(uint256 requested, uint256 received);
 
     uint256 private constant RAY = 1e27;
-    uint256 private constant HALF_RAY = RAY / 2;
     // `ReserveConfigurationMap` bits (Aave `ReserveConfiguration.sol`).
     uint256 private constant DECIMALS_START_BIT = 48;
     uint256 private constant ACTIVE_BIT = 1 << 56;
     uint256 private constant FROZEN_BIT = 1 << 57;
     uint256 private constant PAUSED_BIT = 1 << 60;
+    uint256 private constant RESERVE_FACTOR_START_BIT = 64;
+    uint256 private constant PERCENTAGE_FACTOR = 10_000;
     uint256 private constant SUPPLY_CAP_START_BIT = 116;
     uint256 private constant SUPPLY_CAP_MASK = (1 << 36) - 1;
 
@@ -184,8 +185,14 @@ contract AaveIdleVault is ERC4626, IIdleVault, Initializable, IV3Errors {
 
     /// @dev Aave's supply checks (`ValidationLogic.validateSupply`): active, not paused, not
     ///      frozen, and the reserve's supplied total plus the amount within the supply cap. The
-    ///      total is measured as Aave V3.0 does, rounded half up, which is not below the floor
-    ///      Aave V3.5 and later use, so the room is never more than Aave accepts.
+    ///      total is the aTokens in issue plus what is accrued to the treasury, at the current
+    ///      index. A supply first brings the reserve up to date, which accrues to the treasury
+    ///      its part (the reserve factor) of the debt interest since the reserve's last update,
+    ///      so that part is counted here too (`ReserveLogic._accrueToTreasury`); the stored
+    ///      `accruedToTreasury` alone would leave more room than Aave gives. Every step is
+    ///      rounded up, where Aave rounds half up (before V3.5) or down (V3.5 and later), so the
+    ///      room is never more than Aave accepts, and at most a few wei less. Stable-rate debt,
+    ///      which Aave V3.2 removed, is not counted.
     function _aaveSupplyRoom() internal view returns (uint256) {
         address token = asset();
         uint256 config = AAVE_POOL.getConfiguration(token);
@@ -193,8 +200,22 @@ contract AaveIdleVault is ERC4626, IIdleVault, Initializable, IV3Errors {
         uint256 cap = (config >> SUPPLY_CAP_START_BIT) & SUPPLY_CAP_MASK;
         if (cap == 0) return type(uint256).max;
         cap *= 10 ** ((config >> DECIMALS_START_BIT) & 0xFF);
-        uint256 scaled = A_TOKEN.scaledTotalSupply() + AAVE_POOL.getReserveData(token).accruedToTreasury;
-        uint256 supplied = (scaled * AAVE_POOL.getReserveNormalizedIncome(token) + HALF_RAY) / RAY;
+
+        IAaveV3Pool.ReserveDataLegacy memory reserve = AAVE_POOL.getReserveData(token);
+        uint256 index = AAVE_POOL.getReserveNormalizedIncome(token);
+        uint256 debtIndexGrowth = AAVE_POOL.getReserveNormalizedVariableDebt(token) - reserve.variableBorrowIndex;
+        uint256 debtInterest = Math.mulDiv(
+            IAaveV3AToken(reserve.variableDebtTokenAddress).scaledTotalSupply(),
+            debtIndexGrowth,
+            RAY,
+            Math.Rounding.Ceil
+        );
+        uint256 toTreasury = Math.mulDiv(
+            debtInterest, (config >> RESERVE_FACTOR_START_BIT) & 0xFFFF, PERCENTAGE_FACTOR, Math.Rounding.Ceil
+        );
+        uint256 scaled = A_TOKEN.scaledTotalSupply() + reserve.accruedToTreasury
+            + Math.mulDiv(toTreasury, RAY, index, Math.Rounding.Ceil);
+        uint256 supplied = Math.mulDiv(scaled, index, RAY, Math.Rounding.Ceil);
         return supplied < cap ? cap - supplied : 0;
     }
 
