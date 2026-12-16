@@ -26,7 +26,10 @@ contract MockContractSigner is IERC1271 {
     function isValidSignature(bytes32 hash, bytes memory signature) external view returns (bytes4) {
         if (off) return 0xffffffff;
         (address recovered, ECDSA.RecoverError err,) = ECDSA.tryRecover(hash, signature);
-        return err == ECDSA.RecoverError.NoError && recovered == key ? IERC1271.isValidSignature.selector : bytes4(0xffffffff);
+        return
+            err == ECDSA.RecoverError.NoError && recovered == key
+                ? IERC1271.isValidSignature.selector
+                : bytes4(0xffffffff);
     }
 }
 
@@ -41,11 +44,12 @@ contract RevertingContractSigner {
 contract TestSignedApprovalsUnderwriter is SignedSetup, UnderwriterLimitsSuite {
     event ApprovalUsed(bytes32 indexed digest, uint256 indexed invoiceId, uint256 nonce);
     event SignerChanged(address indexed oldSigner, address indexed newSigner);
+    event ApprovalCancelled(bytes32 indexed digest, address indexed by);
 
     bytes32 internal constant DOMAIN_TYPEHASH =
         keccak256("EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)");
     string internal constant APPROVAL_TYPE =
-        "Approval(address creditor,address debtor,address token,uint256 amount,uint256 dueDate,uint16 maxAdvanceBps,uint16 spreadBps,uint256 expiry,uint256 nonce)";
+        "Approval(address creditor,address debtor,address token,uint256 amount,uint256 dueDate,uint256 impairmentGracePeriod,uint16 maxAdvanceBps,uint16 spreadBps,uint256 expiry,uint256 nonce)";
 
     function _err(bytes4 selector) internal pure returns (bytes memory) {
         return abi.encodeWithSelector(selector);
@@ -98,11 +102,7 @@ contract TestSignedApprovalsUnderwriter is SignedSetup, UnderwriterLimitsSuite {
         assertEq(signed.APPROVAL_TYPEHASH(), keccak256(bytes(APPROVAL_TYPE)));
         bytes32 domain = keccak256(
             abi.encode(
-                DOMAIN_TYPEHASH,
-                keccak256("SignedApprovalsUnderwriter"),
-                keccak256("1"),
-                block.chainid,
-                address(signed)
+                DOMAIN_TYPEHASH, keccak256("SignedApprovalsUnderwriter"), keccak256("1"), block.chainid, address(signed)
             )
         );
         assertEq(signed.domainSeparator(), domain);
@@ -112,11 +112,13 @@ contract TestSignedApprovalsUnderwriter is SignedSetup, UnderwriterLimitsSuite {
         a.token = asset;
         a.amount = 1;
         a.dueDate = 2;
+        a.impairmentGracePeriod = 7;
         a.maxAdvanceBps = 3;
         a.spreadBps = 4;
         a.expiry = 5;
         a.nonce = 6;
-        bytes32 structHash = keccak256(abi.encode(keccak256(bytes(APPROVAL_TYPE)), bob, alice, asset, 1, 2, 3, 4, 5, 6));
+        bytes32 structHash =
+            keccak256(abi.encode(keccak256(bytes(APPROVAL_TYPE)), bob, alice, asset, 1, 2, 7, 3, 4, 5, 6));
         assertEq(signed.approvalDigest(a), keccak256(abi.encodePacked(hex"1901", domain, structHash)));
     }
 
@@ -163,6 +165,52 @@ contract TestSignedApprovalsUnderwriter is SignedSetup, UnderwriterLimitsSuite {
         _assertRefused(r, data, _err(SignedApprovalsUnderwriter.ApprovalExpired.selector));
     }
 
+    // ---- cancelling one approval ----
+
+    function test_cancelApproval_byTheSigner_refusesThatApprovalOnly() public {
+        IUnderwriterModule.Request memory r = _bobRequest();
+        SignedApprovalsUnderwriter.Approval memory a = _approvalFor(r);
+        SignedApprovalsUnderwriter.Approval memory b = _approvalFor(r);
+        bytes32 digest = signed.approvalDigest(a);
+
+        vm.expectEmit(address(signed));
+        emit ApprovalCancelled(digest, signerAddr);
+        vm.prank(signerAddr);
+        signed.cancelApproval(digest);
+        assertTrue(signed.approvalUsed(digest));
+
+        _assertRefused(
+            r, _signedData(a), abi.encodeWithSelector(SignedApprovalsUnderwriter.ApprovalAlreadyUsed.selector, digest)
+        );
+        (bool allowed,,) = signed.previewUnderwrite(r, _signedData(b));
+        assertTrue(allowed, "another approval of the same invoice is still good");
+    }
+
+    function test_cancelApproval_byThePoolOwner() public {
+        bytes32 digest = signed.approvalDigest(_approvalFor(_bobRequest()));
+        _asOwner();
+        signed.cancelApproval(digest);
+        assertTrue(signed.approvalUsed(digest));
+    }
+
+    function test_cancelApproval_byAnyoneElse_reverts() public {
+        bytes32 digest = signed.approvalDigest(_approvalFor(_bobRequest()));
+        vm.prank(bob);
+        vm.expectRevert(abi.encodeWithSelector(IV3Errors.Unauthorized.selector, bob, PoolRoles.OWNER));
+        signed.cancelApproval(digest);
+        assertFalse(signed.approvalUsed(digest));
+    }
+
+    function test_cancelApproval_twice_emitsNothingTheSecondTime() public {
+        bytes32 digest = signed.approvalDigest(_approvalFor(_bobRequest()));
+        vm.prank(signerAddr);
+        signed.cancelApproval(digest);
+        vm.recordLogs();
+        vm.prank(signerAddr);
+        signed.cancelApproval(digest);
+        assertEq(vm.getRecordedLogs().length, 0);
+    }
+
     // ---- another invoice, module, chain, signer ----
 
     function test_anotherInvoice_eachField() public {
@@ -176,6 +224,9 @@ contract TestSignedApprovalsUnderwriter is SignedSetup, UnderwriterLimitsSuite {
         _assertRefused(x, data, mismatch);
         x = _bobRequest();
         x.invoice.dueDate += 1;
+        _assertRefused(x, data, mismatch);
+        x = _bobRequest();
+        x.invoice.impairmentGracePeriod += 1;
         _assertRefused(x, data, mismatch);
         x = _bobRequest();
         x.invoice.debtor = charlie;
@@ -194,7 +245,8 @@ contract TestSignedApprovalsUnderwriter is SignedSetup, UnderwriterLimitsSuite {
     }
 
     function test_anotherModule() public {
-        SignedApprovalsUnderwriter other = new SignedApprovalsUnderwriter(address(credit), address(permissions), signerAddr);
+        SignedApprovalsUnderwriter other =
+            new SignedApprovalsUnderwriter(address(credit), address(permissions), signerAddr);
         IUnderwriterModule.Request memory r = _bobRequest();
         SignedApprovalsUnderwriter.Approval memory a = _approvalFor(r);
         bytes memory forOther = _encode(a, _sign(other, a, signerPk));
@@ -214,7 +266,9 @@ contract TestSignedApprovalsUnderwriter is SignedSetup, UnderwriterLimitsSuite {
     function test_wrongSigner() public {
         IUnderwriterModule.Request memory r = _bobRequest();
         SignedApprovalsUnderwriter.Approval memory a = _approvalFor(r);
-        _assertRefused(r, _encode(a, _sign(signed, a, 0xB0B)), _err(SignedApprovalsUnderwriter.InvalidSignature.selector));
+        _assertRefused(
+            r, _encode(a, _sign(signed, a, 0xB0B)), _err(SignedApprovalsUnderwriter.InvalidSignature.selector)
+        );
         // a signature of the approval with other terms
         bytes memory sig = _sign(signed, a, signerPk);
         a.spreadBps = 0;
@@ -232,7 +286,7 @@ contract TestSignedApprovalsUnderwriter is SignedSetup, UnderwriterLimitsSuite {
         bytes memory data = _data(r);
         // a bad offset to the signature
         assembly {
-            mstore(add(data, add(32, 288)), 0xffffffff)
+            mstore(add(data, add(32, 320)), 0xffffffff)
         }
         _assertRefused(r, data, malformed);
     }

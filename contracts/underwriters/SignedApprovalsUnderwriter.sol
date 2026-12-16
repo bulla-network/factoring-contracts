@@ -3,6 +3,7 @@ pragma solidity 0.8.30;
 
 import {EIP712} from "@openzeppelin/contracts/utils/cryptography/EIP712.sol";
 import {SignatureChecker} from "@openzeppelin/contracts/utils/cryptography/SignatureChecker.sol";
+import {PoolRoles} from "../interfaces/IV3Errors.sol";
 import {UnderwriterLimits} from "./UnderwriterLimits.sol";
 
 /// @title SignedApprovalsUnderwriter
@@ -11,7 +12,9 @@ import {UnderwriterLimits} from "./UnderwriterLimits.sol";
 ///         and the signature in `underwriterData`; the module verifies them, and its on-chain
 ///         limits (`UnderwriterLimits`), in the funding call.
 /// @dev An approval covers the invoice's details, not its id: the creditor, the debtor, the
-///      principal token, the principal amount and the due date, with the terms approved
+///      principal token, the principal amount, the due date and the impairment grace period (the
+///      creditor sets it when creating the invoice, and it decides from when the insurer can
+///      impair it), with the terms approved
 ///      (`maxAdvanceBps`, `spreadBps`) and an `expiry`. It can therefore be signed before the
 ///      invoice exists, and the factorer can create and fund the invoice in one transaction.
 ///      `nonce` is chosen freely by the signer: approvals are unordered and can be signed in
@@ -34,8 +37,9 @@ import {UnderwriterLimits} from "./UnderwriterLimits.sol";
 ///      funding.
 ///
 ///      Used once: `underwrite` marks the approval's EIP-712 digest used when it accepts. The
-///      mark reverts with the funding if anything later in the funding fails. Replacing the
-///      signer revokes every approval it signed that is not used yet.
+///      mark reverts with the funding if anything later in the funding fails. The pool owner or
+///      the signer cancels one approval with `cancelApproval`, which marks its digest the same
+///      way. Replacing the signer revokes every approval it signed that is not used yet.
 contract SignedApprovalsUnderwriter is UnderwriterLimits, EIP712 {
     /// @notice An approval signed by `signer`.
     /// @param creditor The invoice's creditor, who is the factorer.
@@ -43,6 +47,7 @@ contract SignedApprovalsUnderwriter is UnderwriterLimits, EIP712 {
     /// @param token The invoice's principal token.
     /// @param amount The invoice's principal amount (`principalAmount`).
     /// @param dueDate The invoice's due date.
+    /// @param impairmentGracePeriod The invoice's impairment grace period, in seconds.
     /// @param maxAdvanceBps Most the pool may advance, in bps of the invoice's value.
     /// @param spreadBps Pool owner's margin, in bps a year, on top of the rate model's quote.
     /// @param expiry Last timestamp the approval can be used at.
@@ -53,6 +58,7 @@ contract SignedApprovalsUnderwriter is UnderwriterLimits, EIP712 {
         address token;
         uint256 amount;
         uint256 dueDate;
+        uint256 impairmentGracePeriod;
         uint16 maxAdvanceBps;
         uint16 spreadBps;
         uint256 expiry;
@@ -61,29 +67,33 @@ contract SignedApprovalsUnderwriter is UnderwriterLimits, EIP712 {
 
     /// @notice The EIP-712 type hash of `Approval`.
     bytes32 public constant APPROVAL_TYPEHASH = keccak256(
-        "Approval(address creditor,address debtor,address token,uint256 amount,uint256 dueDate,uint16 maxAdvanceBps,uint16 spreadBps,uint256 expiry,uint256 nonce)"
+        "Approval(address creditor,address debtor,address token,uint256 amount,uint256 dueDate,uint256 impairmentGracePeriod,uint16 maxAdvanceBps,uint16 spreadBps,uint256 expiry,uint256 nonce)"
     );
 
     /// @notice `underwriterData` is not `abi.encode(Approval, bytes)`.
     error MalformedApprovalData();
-    /// @notice The approval's creditor, debtor, token, amount or due date is not the invoice's.
+    /// @notice The approval's creditor, debtor, token, amount, due date or impairment grace
+    ///         period is not the invoice's.
     error ApprovalMismatch();
     /// @notice The approval's `expiry` has passed.
     error ApprovalExpired();
-    /// @notice The approval with this digest has already funded an invoice.
+    /// @notice The approval with this digest has already funded an invoice, or was cancelled.
     error ApprovalAlreadyUsed(bytes32 digest);
     /// @notice The signature is not `signer`'s for this approval.
     error InvalidSignature();
 
     /// @notice An approval funded `invoiceId`.
     event ApprovalUsed(bytes32 indexed digest, uint256 indexed invoiceId, uint256 nonce);
+    /// @notice The approval with this digest was cancelled by `by`, the pool owner or the signer.
+    event ApprovalCancelled(bytes32 indexed digest, address indexed by);
     /// @notice The signer changed.
     event SignerChanged(address indexed oldSigner, address indexed newSigner);
 
     /// @notice The address whose signature approves an invoice: an EOA or an ERC-1271 contract.
     address public signer;
 
-    /// @notice Whether the approval with this EIP-712 digest has funded an invoice.
+    /// @notice Whether the approval with this EIP-712 digest has funded an invoice or was
+    ///         cancelled: it funds nothing any more.
     mapping(bytes32 => bool) public approvalUsed;
 
     /// @param creditModule_ The invoice module this module serves. Immutable.
@@ -105,6 +115,17 @@ contract SignedApprovalsUnderwriter is UnderwriterLimits, EIP712 {
         signer = newSigner;
     }
 
+    /// @notice Cancels one approval before it is used: marks its digest (`approvalDigest`) used.
+    ///         The pool owner or the signer; `Unauthorized(caller, PoolRoles.OWNER)` for anyone
+    ///         else. Cancelling a digest already used or cancelled changes nothing and emits
+    ///         nothing. The digest need not be of an approval that was signed.
+    function cancelApproval(bytes32 digest) external {
+        if (msg.sender != signer && msg.sender != owner()) revert Unauthorized(msg.sender, PoolRoles.OWNER);
+        if (approvalUsed[digest]) return;
+        approvalUsed[digest] = true;
+        emit ApprovalCancelled(digest, msg.sender);
+    }
+
     /// @notice The EIP-712 domain separator of this module on this chain.
     function domainSeparator() external view returns (bytes32) {
         return _domainSeparatorV4();
@@ -121,6 +142,7 @@ contract SignedApprovalsUnderwriter is UnderwriterLimits, EIP712 {
                     approval.token,
                     approval.amount,
                     approval.dueDate,
+                    approval.impairmentGracePeriod,
                     approval.maxAdvanceBps,
                     approval.spreadBps,
                     approval.expiry,
@@ -153,8 +175,9 @@ contract SignedApprovalsUnderwriter is UnderwriterLimits, EIP712 {
 
         if (
             approval.creditor != request.invoice.creditor || approval.debtor != request.invoice.debtor
-                || approval.token != request.invoice.principalToken || approval.amount != request.invoice.principalAmount
-                || approval.dueDate != request.invoice.dueDate
+                || approval.token != request.invoice.principalToken
+                || approval.amount != request.invoice.principalAmount || approval.dueDate != request.invoice.dueDate
+                || approval.impairmentGracePeriod != request.invoice.impairmentGracePeriod
         ) {
             return (terms, abi.encodeWithSelector(ApprovalMismatch.selector));
         }
