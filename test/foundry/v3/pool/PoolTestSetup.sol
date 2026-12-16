@@ -99,6 +99,7 @@ abstract contract PoolTestSetup is Test {
         settings.initialize(
             PoolSettings.InitParams({
                 poolCore: address(core),
+                poolName: "V3 Pool",
                 owner: owner,
                 adminFeeRecipient: adminFeeRecipient,
                 insurer: insurer,
@@ -143,7 +144,6 @@ abstract contract PoolTestSetup is Test {
             demandBook: address(book),
             registry: address(registry),
             creditModule: address(module),
-            poolName: "V3 Pool",
             bounds: _bounds()
         });
     }

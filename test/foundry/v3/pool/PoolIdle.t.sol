@@ -241,6 +241,16 @@ contract PoolIdleTest is PoolTestSetup {
     }
 
     /// NTC-17: each way rebalanceIdle has nothing to do returns (0, 0), without an event.
+    /// A pool with no idle strategy sets the buffer to the maximum: nothing is ever parked.
+    function test_SOL9_maxBufferParksNothing() public {
+        _deposit(alice, 1_000e6);
+        _setBuffer(type(uint256).max);
+        _assertRebalanceNoOp();
+        assertEq(core.idleAssetsBooked(), 0);
+        assertEq(idleVault.balanceOf(address(core)), 0);
+        assertEq(core.availableLiquidity(), 1_000e6);
+    }
+
     function test_NTC17_rebalanceNoOps() public {
         _deposit(alice, 1_000e6);
 

@@ -37,7 +37,6 @@ contract PoolCore is Initializable, PoolIdle, PoolSettlement, PoolCreditModules 
     /// @param registry The protocol registry.
     /// @param creditModule The credit module ACTIVE from creation: a clone of an implementation
     ///        the registry allows, whose `poolCore()` is this contract.
-    /// @param poolName Display name.
     /// @param bounds The immutable bounds; `recoveryStartBps` must be 0 until DEV-3252.
     /// @dev The Senior vault and the reward distributor are not fields yet: DEV-3252 adds them
     ///      with the code that uses them.
@@ -51,7 +50,6 @@ contract PoolCore is Initializable, PoolIdle, PoolSettlement, PoolCreditModules 
         address demandBook;
         address registry;
         address creditModule;
-        string poolName;
         ImmutableBounds bounds;
     }
 
@@ -85,7 +83,6 @@ contract PoolCore is Initializable, PoolIdle, PoolSettlement, PoolCreditModules 
         _settings = p.settings;
         _demandBook = p.demandBook;
         _registry = p.registry;
-        _poolName = p.poolName;
         _creationTimestamp = block.timestamp;
         _bounds = b;
 
@@ -167,11 +164,6 @@ contract PoolCore is Initializable, PoolIdle, PoolSettlement, PoolCreditModules 
     /// @inheritdoc IPoolCore
     function registry() external view returns (address) {
         return _registry;
-    }
-
-    /// @inheritdoc IPoolCore
-    function poolName() external view returns (string memory) {
-        return _poolName;
     }
 
     /// @inheritdoc IPoolCore

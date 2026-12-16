@@ -29,10 +29,12 @@ contract PoolSettings is IPoolSettings, Ownable, Initializable {
     uint16 private _riskTransferBps;
     uint16 private _idlePerformanceFeeBps;
     uint256 private _cashBufferTarget;
+    string private _poolName;
 
     /// @notice Initial values of a settings clone.
     struct InitParams {
         address poolCore;
+        string poolName;
         address owner;
         address adminFeeRecipient;
         address insurer;
@@ -54,6 +56,7 @@ contract PoolSettings is IPoolSettings, Ownable, Initializable {
             revert ZeroAddress();
         }
         _poolCore = p.poolCore;
+        _poolName = p.poolName;
         IPoolCore.ImmutableBounds memory b = IPoolCore(p.poolCore).immutableBounds();
         if (p.minJuniorRatioBps < b.minJuniorRatioFloor || p.minJuniorRatioBps > 10_000) {
             revert ParameterOutOfBounds("minJuniorRatioBps", p.minJuniorRatioBps, b.minJuniorRatioFloor, 10_000);
@@ -84,6 +87,11 @@ contract PoolSettings is IPoolSettings, Ownable, Initializable {
     /// @inheritdoc IPoolSettings
     function poolCore() external view returns (address) {
         return _poolCore;
+    }
+
+    /// @inheritdoc IPoolSettings
+    function poolName() external view returns (string memory) {
+        return _poolName;
     }
 
     /// @inheritdoc IPoolSettings

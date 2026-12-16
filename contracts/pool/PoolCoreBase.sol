@@ -60,7 +60,6 @@ abstract contract PoolCoreBase is IPoolCore {
     address internal _settings;
     address internal _demandBook;
     address internal _registry;
-    string internal _poolName;
     uint256 internal _creationTimestamp;
     ImmutableBounds internal _bounds;
 

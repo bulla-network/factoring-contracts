@@ -378,9 +378,6 @@ interface IPoolCore is IV3Errors {
     ///      `ProtocolLimits.MAX_PROTOCOL_FEE_SHARE_BPS` is applied as that cap.
     function registry() external view returns (address);
 
-    /// @notice Display name of the pool, set at initialization.
-    function poolName() external view returns (string memory);
-
     /// @notice Block timestamp of initialization.
     function creationTimestamp() external view returns (uint256);
 

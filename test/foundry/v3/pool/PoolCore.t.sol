@@ -39,7 +39,7 @@ contract PoolCoreTest is PoolTestSetup {
         assertEq(core.trancheVault(Tranche.JUNIOR), address(vault));
         assertEq(core.trancheVault(Tranche.SENIOR), address(0));
         assertEq(core.registry(), address(registry));
-        assertEq(core.poolName(), "V3 Pool");
+        assertEq(settings.poolName(), "V3 Pool");
         assertEq(core.creationTimestamp(), block.timestamp);
         (IPoolCore.CreditModuleStatus status,) = core.creditModuleStatus(address(module));
         assertEq(uint8(status), uint8(IPoolCore.CreditModuleStatus.ACTIVE));

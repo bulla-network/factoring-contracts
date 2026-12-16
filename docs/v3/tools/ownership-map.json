@@ -89,9 +89,9 @@
       },
       "poolName": {
         "to": [
-          "PoolCore"
+          "PoolSettings"
         ],
-        "v3": "IPoolCore.poolName()",
+        "v3": "IPoolSettings.poolName()",
         "note": ""
       },
       "targetYieldBps": {
