@@ -111,14 +111,15 @@ contract DualRunScenarios is DualRunBase {
 
     function test_EQV8_EQV9_impairThenRecoverInFull() public {
         _deposit(inv1, 300_000e6);
-        uint256 id = _fundPlain(fac1, deb1, 100_000e6);
+        // an odd amount, so the recovery split has a remainder to round
+        uint256 id = _fundPlain(fac1, deb1, 100_000_000_001);
         _warp(TENOR + GRACE + 1 days);
         _impair(id);
         assertFalse(v2.isActive(id), "impaired");
         _checkpoint();
         _warp(10 days);
         _pay(id, deb1, 40_000e6);
-        _pay(id, deb1, 60_000e6);
+        _pay(id, deb1, 60_000_000_001);
         _checkpoint();
     }
 
