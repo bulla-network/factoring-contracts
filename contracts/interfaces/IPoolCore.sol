@@ -378,9 +378,6 @@ interface IPoolCore is IV3Errors {
     ///      `ProtocolLimits.MAX_PROTOCOL_FEE_SHARE_BPS` is applied as that cap.
     function registry() external view returns (address);
 
-    /// @notice Display name of the pool, set at initialization.
-    function poolName() external view returns (string memory);
-
     /// @notice Block timestamp of initialization.
     function creationTimestamp() external view returns (uint256);
 
@@ -510,8 +507,14 @@ interface IPoolCore is IV3Errors {
     ///         harvested yield, minus harvested losses.
     function idleAssetsBooked() external view returns (uint256);
 
-    /// @notice Assets the pool can pay out now: cash net of `totalPendingClaims`, plus what the idle
-    ///         vault lets PoolCore withdraw now (`idleVault.maxWithdraw`).
+    /// @notice Assets the pool can pay out now: its free cash, plus what the idle vault lets
+    ///         PoolCore withdraw now (`idleVault.maxWithdraw`).
+    /// @dev Free cash is the cash on PoolCore net of `totalPendingClaims` and of any asset that
+    ///      was sent to PoolCore outside a pool call. Such an asset stays on PoolCore as cash:
+    ///      PoolCore never parks it, lends it or pays it out, and no figure of the pool counts it
+    ///      (invariant SOL-4). Free cash is therefore the lower of `cash - totalPendingClaims`
+    ///      and `S + J - D - idleAssetsBooked`; the two are equal in a pool that received no
+    ///      such transfer.
     function availableLiquidity() external view returns (uint256);
 
     /// @notice The most a credit module could draw now by each of the two checks of
@@ -903,9 +906,12 @@ interface IPoolCore is IV3Errors {
     ///         module answered would fail, or whose fill failed.
     function processDemands(uint256 maxDemands) external returns (uint256 filled, uint256 removed);
 
-    /// @notice Moves cash above `IPoolSettings.cashBufferTarget` into the idle vault, or pulls from the idle vault
+    /// @notice Moves free cash above `IPoolSettings.cashBufferTarget` into the idle vault, or pulls from the idle vault
     ///         to restore the buffer. Parks no more than the idle vault accepts
     ///         (`idleVault.maxDeposit`). No-op when nothing needs to move or nothing can.
+    /// @dev The buffer is measured on free cash (`availableLiquidity`): cash net of
+    ///      `totalPendingClaims` and of any asset sent to PoolCore outside a pool call, which is
+    ///      never parked.
     /// @return assetsIn Assets parked in the idle vault.
     /// @return assetsOut Assets pulled from the idle vault.
     function rebalanceIdle() external returns (uint256 assetsIn, uint256 assetsOut);

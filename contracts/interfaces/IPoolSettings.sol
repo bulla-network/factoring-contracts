@@ -71,6 +71,11 @@ interface IPoolSettings is IV3Errors, IPayeeSource {
     /// @notice The PoolCore these settings belong to. Immutable.
     function poolCore() external view returns (address);
 
+    /// @notice Display name of the pool, set at initialization. Immutable.
+    /// @dev Display only: no contract of the pool reads it. It is stored here and not on
+    ///      PoolCore to keep PoolCore's bytecode for custody and accounting.
+    function poolName() external view returns (string memory);
+
     /// @notice Pool owner. Every V3 module of the pool authorizes "owner" calls against this address.
     /// @dev Same semantics as OpenZeppelin `Ownable` in V2.2, including `transferOwnership` and
     ///      `renounceOwnership`, which the implementation exposes. The owner is stored once per
@@ -149,6 +154,10 @@ interface IPoolSettings is IV3Errors, IPayeeSource {
     function idlePerformanceFeeBps() external view returns (uint16);
 
     /// @notice Cash the pool tries to keep outside the idle vault.
+    /// @dev `IPoolCore.rebalanceIdle` parks only free cash above this figure. With
+    ///      `type(uint256).max` nothing is ever parked and all cash stays on PoolCore: the value
+    ///      for a pool with no idle strategy, whose idle vault is a cash vault that then stays
+    ///      empty.
     function cashBufferTarget() external view returns (uint256);
 
     // ------------------------------------------------------------------

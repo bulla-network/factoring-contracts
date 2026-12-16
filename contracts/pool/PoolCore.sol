@@ -1,0 +1,184 @@
+// SPDX-License-Identifier: BUSL-1.1
+pragma solidity 0.8.30;
+
+import {Initializable} from "@openzeppelin/contracts/proxy/utils/Initializable.sol";
+import {IPoolCore} from "../interfaces/IPoolCore.sol";
+import {IPoolSettings} from "../interfaces/IPoolSettings.sol";
+import {ProtocolLimits} from "../interfaces/IProtocolRegistry.sol";
+import {IDemandBook} from "../interfaces/IDemandBook.sol";
+import {Tranche} from "../interfaces/V3Types.sol";
+import {PoolCoreBase} from "./PoolCoreBase.sol";
+import {PoolIdle} from "./PoolIdle.sol";
+import {PoolSettlement} from "./PoolSettlement.sol";
+import {PoolCreditModules} from "./PoolCreditModules.sol";
+
+/// @title PoolCore
+/// @notice Custody and accounting core of a V3 pool (`IPoolCore`): one implementation for
+///         single-tranche and two-tranche pools. The Senior tranche is not built yet. This is the
+///         first stage (DEV-3294), which runs a Junior-only pool: realized interest is added to
+///         Junior capital and `recoveryStartBps` is 0. DEV-3252 adds the Senior vault, the tranche
+///         switch and the reward distributor to these same files; the capital, loss and interest
+///         code already carries both tranches. The areas are in their own files: `PoolCapital`
+///         (capital and waterfall), `PoolSettlement` (settlement and claims), `PoolIdle` (idle
+///         position) and `PoolCreditModules` (credit module registry).
+/// @dev Deployed as an EIP-1167 clone and initialized once (`initialize`); the implementation
+///      itself cannot be initialized (invariant ACL-12).
+contract PoolCore is Initializable, PoolIdle, PoolSettlement, PoolCreditModules {
+    /// @notice Everything a PoolCore clone is wired to and fixed with at initialization.
+    /// @param asset Underlying principal token.
+    /// @param juniorVault Junior TrancheVault (initialized with this PoolCore).
+    /// @param queue Redemption queue.
+    /// @param idleVault The pool's own idle vault: a clone of an implementation the registry
+    ///        allows, initialized with this PoolCore (a cash idle vault for a pool with no idle
+    ///        strategy).
+    /// @param feeEscrow The pool's fee escrow.
+    /// @param settings The pool's settings contract.
+    /// @param demandBook The pool's demand book.
+    /// @param registry The protocol registry.
+    /// @param creditModule The credit module ACTIVE from creation: a clone of an implementation
+    ///        the registry allows, whose `poolCore()` is this contract.
+    /// @param bounds The immutable bounds; `recoveryStartBps` must be 0 until DEV-3252.
+    /// @dev The Senior vault and the reward distributor are not fields yet: DEV-3252 adds them
+    ///      with the code that uses them.
+    struct InitParams {
+        address asset;
+        address juniorVault;
+        address queue;
+        address idleVault;
+        address feeEscrow;
+        address settings;
+        address demandBook;
+        address registry;
+        address creditModule;
+        ImmutableBounds bounds;
+    }
+
+    constructor() {
+        _disableInitializers();
+    }
+
+    /// @notice Initializes a PoolCore clone. Once.
+    /// @dev Reverts `ZeroAddress` for a missing module address, and `ParameterOutOfBounds` for a
+    ///      `changeDelay` below 3 days, a `recoveryStartBps` other than zero (expected recovery is
+    ///      not built yet, DEV-3252) and a bps bound above 10_000.
+    function initialize(InitParams calldata p) external initializer {
+        if (
+            p.asset == address(0) || p.juniorVault == address(0) || p.queue == address(0)
+                || p.feeEscrow == address(0) || p.settings == address(0) || p.demandBook == address(0)
+                || p.registry == address(0)
+        ) revert ZeroAddress();
+        ImmutableBounds calldata b = p.bounds;
+        if (b.changeDelay < ProtocolLimits.MIN_CHANGE_DELAY) {
+            revert ParameterOutOfBounds("changeDelay", b.changeDelay, ProtocolLimits.MIN_CHANGE_DELAY, type(uint64).max);
+        }
+        if (b.recoveryStartBps != 0) revert ParameterOutOfBounds("recoveryStartBps", b.recoveryStartBps, 0, 0);
+        if (b.maxFeeBps > BPS) revert ParameterOutOfBounds("maxFeeBps", b.maxFeeBps, 0, BPS);
+        if (b.minJuniorRatioFloor > BPS) revert ParameterOutOfBounds("minJuniorRatioFloor", b.minJuniorRatioFloor, 0, BPS);
+        if (b.maxRiskTransferBps > BPS) revert ParameterOutOfBounds("maxRiskTransferBps", b.maxRiskTransferBps, 0, BPS);
+
+        _asset = p.asset;
+        _juniorVault = p.juniorVault;
+        _queue = p.queue;
+        _feeEscrow = p.feeEscrow;
+        _settings = p.settings;
+        _demandBook = p.demandBook;
+        _registry = p.registry;
+        _creationTimestamp = block.timestamp;
+        _bounds = b;
+
+        _checkIdleVault(p.idleVault);
+        _idleVault = p.idleVault;
+
+        emit PoolCoreInitialized(
+            p.asset,
+            address(0),
+            p.juniorVault,
+            p.queue,
+            address(0),
+            p.feeEscrow,
+            p.settings,
+            p.demandBook,
+            b,
+            IPoolSettings(p.settings).seniorOpen()
+        );
+        emit IdleVaultChanged(address(0), p.idleVault);
+        _registerInitialModule(p.creditModule);
+    }
+
+    // ------------------------------------------------------------------
+    // Discovery and configuration views
+    // ------------------------------------------------------------------
+
+    /// @inheritdoc IPoolCore
+    function getTopology() external view returns (Topology memory) {
+        return Topology({
+            asset: _asset,
+            seniorVault: address(0),
+            juniorVault: _juniorVault,
+            queue: _queue,
+            rewardDistributor: address(0),
+            idleVault: _idleVault,
+            feeEscrow: _feeEscrow,
+            creditModules: _moduleList,
+            rateModel: IPoolSettings(_settings).rateModel(),
+            settings: _settings,
+            demandBook: _demandBook
+        });
+    }
+
+    /// @inheritdoc IPoolCore
+    function asset() external view returns (address) {
+        return _asset;
+    }
+
+    /// @inheritdoc IPoolCore
+    function interestToken() external view returns (address) {
+        return _asset;
+    }
+
+    /// @inheritdoc IPoolCore
+    function trancheVault(Tranche tranche) external view returns (address) {
+        return _vaultOf(tranche);
+    }
+
+    /// @inheritdoc IPoolCore
+    function immutableBounds() external view returns (ImmutableBounds memory) {
+        return _bounds;
+    }
+
+    /// @inheritdoc IPoolCore
+    function feeEscrow() external view returns (address) {
+        return _feeEscrow;
+    }
+
+    /// @inheritdoc IPoolCore
+    function settings() external view returns (address) {
+        return _settings;
+    }
+
+    /// @inheritdoc IPoolCore
+    function demandBook() external view returns (address) {
+        return _demandBook;
+    }
+
+    /// @inheritdoc IPoolCore
+    function registry() external view returns (address) {
+        return _registry;
+    }
+
+    /// @inheritdoc IPoolCore
+    function creationTimestamp() external view returns (uint256) {
+        return _creationTimestamp;
+    }
+
+    // ------------------------------------------------------------------
+    // Keeper entrypoint
+    // ------------------------------------------------------------------
+
+    /// @inheritdoc IPoolCore
+    function processDemands(uint256 maxDemands) external lock returns (uint256 filled, uint256 removed) {
+        _phase = PHASE_FILLING;
+        (filled, removed) = IDemandBook(_demandBook).process(maxDemands, msg.sender);
+        _phase = PHASE_BUSY;
+    }
+}
