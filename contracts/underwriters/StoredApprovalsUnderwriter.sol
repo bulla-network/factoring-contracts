@@ -10,12 +10,6 @@ import {IPoolSettings} from "../interfaces/IPoolSettings.sol";
 import {IV3Errors, PoolRoles} from "../interfaces/IV3Errors.sol";
 import {Permissions} from "../Permissions.sol";
 
-/// @notice The carried V2.2 getter of the invoice module this underwriter module reads its
-///         adapter from. The carve (DEV-3250) merges it into `IInvoiceFactoringModule`.
-interface IInvoiceAdapterSource {
-    function invoiceProviderAdapter() external view returns (IInvoiceProviderAdapterV3);
-}
-
 /// @notice Role ids this module names in `IV3Errors.Unauthorized`.
 library UnderwriterRoles {
     /// @dev The underwriter address of a `StoredApprovalsUnderwriter` (`underwriter()`).
@@ -202,7 +196,7 @@ contract StoredApprovalsUnderwriter is IUnderwriterModule, IV3Errors {
     ///      `block.timestamp + approvalDuration`, over any earlier one, and emits
     ///      `InvoiceApproved`.
     function approveInvoices(ApproveInvoiceParams[] calldata params) external onlyUnderwriter {
-        IInvoiceProviderAdapterV3 adapter = IInvoiceAdapterSource(creditModule).invoiceProviderAdapter();
+        IInvoiceProviderAdapterV3 adapter = IInvoiceFactoringModule(creditModule).invoiceProviderAdapter();
         for (uint256 i = 0; i < params.length; i++) {
             _approveInvoice(params[i], adapter);
         }
