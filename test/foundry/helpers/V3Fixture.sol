@@ -469,7 +469,7 @@ abstract contract V3Fixture is PoolFixture {
 
     /// @dev Pays every exit of this fixture that has settled since, as the V2.2 queue paid
     ///      queued exits when it processed them, and forgets the ones that are closed.
-    function _claimSettledExits() private {
+    function _claimSettledExits() internal {
         uint256 n = _v3OpenRequests.length;
         if (n == 0) return;
         (address caller, VmSafe.CallerMode mode) = _takeCaller();
