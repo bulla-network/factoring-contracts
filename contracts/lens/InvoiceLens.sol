@@ -3,36 +3,9 @@ pragma solidity 0.8.30;
 
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 import "../interfaces/IInvoiceProviderAdapter.sol";
-import {IInvoiceProviderAdapterV3} from "../interfaces/IInvoiceProviderAdapterV3.sol";
 import {IInvoiceFactoringModule} from "../interfaces/IInvoiceFactoringModule.sol";
 import "../libraries/FeeCalculations.sol";
 import {InvoiceMath} from "../libraries/InvoiceMath.sol";
-
-/// @notice The carried V2.2 getters of the invoice module the lens reads. The carve (DEV-3250)
-///         merges them into `IInvoiceFactoringModule`.
-interface IInvoiceRecordSource {
-    function invoiceProviderAdapter() external view returns (IInvoiceProviderAdapterV3);
-
-    function approvedInvoices(uint256 invoiceId)
-        external
-        view
-        returns (
-            bool approved,
-            address creditor,
-            uint256 validUntil,
-            uint256 invoiceDueDate,
-            uint256 impairmentDate,
-            uint256 fundedTimestamp,
-            uint256 fundedAmountGross,
-            uint256 fundedAmountNet,
-            uint256 initialInvoiceValue,
-            uint256 initialPaidAmount,
-            uint256 protocolFeeAndInsurancePremium,
-            address receiverAddress,
-            IInvoiceFactoringModule.FeeParams memory feeParams,
-            uint256 perSecondInterestRateRay
-        );
-}
 
 /// @title InvoiceLens
 /// @notice The read-only views of an invoice module that the module itself never needs in a
@@ -155,12 +128,12 @@ contract InvoiceLens {
             a.receiverAddress,
             a.feeParams,
             a.perSecondInterestRateRay
-        ) = IInvoiceRecordSource(module).approvedInvoices(invoiceId);
+        ) = IInvoiceFactoringModule(module).approvedInvoices(invoiceId);
     }
 
     /// @dev The invoice as the module's adapter reports it now, in the V2.2 shape the module
     ///      computes with.
     function _invoice(address module, uint256 invoiceId) private view returns (IInvoiceProviderAdapterV2.Invoice memory) {
-        return InvoiceMath.toV2Invoice(IInvoiceRecordSource(module).invoiceProviderAdapter().getInvoiceDetails(invoiceId));
+        return InvoiceMath.toV2Invoice(IInvoiceFactoringModule(module).invoiceProviderAdapter().getInvoiceDetails(invoiceId));
     }
 }
