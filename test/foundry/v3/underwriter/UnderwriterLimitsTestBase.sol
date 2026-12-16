@@ -177,6 +177,7 @@ abstract contract SignedSetup is UnderwriterLimitsTestBase {
         a.token = r.invoice.principalToken;
         a.amount = r.invoice.principalAmount;
         a.dueDate = r.invoice.dueDate;
+        a.impairmentGracePeriod = r.invoice.impairmentGracePeriod;
         a.maxAdvanceBps = ADVANCE;
         a.spreadBps = SPREAD;
         a.expiry = block.timestamp + 1 days;
@@ -192,7 +193,11 @@ abstract contract SignedSetup is UnderwriterLimitsTestBase {
         return abi.encodePacked(r, s, v);
     }
 
-    function _encode(SignedApprovalsUnderwriter.Approval memory a, bytes memory sig) internal pure returns (bytes memory) {
+    function _encode(SignedApprovalsUnderwriter.Approval memory a, bytes memory sig)
+        internal
+        pure
+        returns (bytes memory)
+    {
         return abi.encode(a, sig);
     }
 

@@ -65,10 +65,7 @@ contract TestUnderwriterModulesWithCredit is CreditModuleBase {
     function _fundWith(uint256 id, bytes memory data) internal returns (uint256) {
         IInvoiceFactoringModule.FundInvoiceParams[] memory p = new IInvoiceFactoringModule.FundInvoiceParams[](1);
         p[0] = IInvoiceFactoringModule.FundInvoiceParams({
-            invoiceId: id,
-            factorerUpfrontBps: ADVANCE,
-            receiverAddressIndex: 0,
-            underwriterData: data
+            invoiceId: id, factorerUpfrontBps: ADVANCE, receiverAddressIndex: 0, underwriterData: data
         });
         uint256[] memory nets = module.fundInvoices(p, new address[](1));
         return nets.length > 0 ? nets[0] : 0; // empty under vm.expectRevert
@@ -115,8 +112,9 @@ contract TestUnderwriterModulesWithCredit is CreditModuleBase {
         provider.initializeInvoice(id);
         (bool allowed,, bytes memory refusal) = module.previewUnderwriteById(id, factorer, address(0), ADVANCE, "");
         assertFalse(allowed);
-        bytes memory err =
-            abi.encodeWithSelector(UnderwriterLimits.DueDateTooFar.selector, block.timestamp + 30 days, block.timestamp + 10 days);
+        bytes memory err = abi.encodeWithSelector(
+            UnderwriterLimits.DueDateTooFar.selector, block.timestamp + 30 days, block.timestamp + 10 days
+        );
         assertEq(refusal, err);
         vm.expectRevert(err);
         vm.prank(factorer);
@@ -149,6 +147,7 @@ contract TestUnderwriterModulesWithCredit is CreditModuleBase {
         a.token = address(asset);
         a.amount = AMOUNT;
         a.dueDate = dueDate;
+        a.impairmentGracePeriod = GRACE;
         a.maxAdvanceBps = ADVANCE;
         a.spreadBps = 450;
         a.expiry = block.timestamp + 1 hours;
@@ -174,6 +173,7 @@ contract TestUnderwriterModulesWithCredit is CreditModuleBase {
         r.invoice.interestToken = address(asset);
         r.invoice.principalAmount = AMOUNT;
         r.invoice.dueDate = dueDate;
+        r.invoice.impairmentGracePeriod = GRACE;
         r.invoice.creditor = factorer;
         r.invoice.debtor = debtor;
         (bool allowed, IUnderwriterModule.Terms memory t,) = signed.previewUnderwrite(r, data);
@@ -193,7 +193,8 @@ contract TestUnderwriterModulesWithCredit is CreditModuleBase {
         uint256 id2 = provider.createInvoice(factorer, debtor, address(asset), AMOUNT, dueDate, GRACE);
         vm.expectRevert(
             abi.encodeWithSelector(
-                SignedApprovalsUnderwriter.ApprovalAlreadyUsed.selector, signed.approvalDigest(_signedApproval(factorer, dueDate, 1))
+                SignedApprovalsUnderwriter.ApprovalAlreadyUsed.selector,
+                signed.approvalDigest(_signedApproval(factorer, dueDate, 1))
             )
         );
         _fundWith(id2, data);
@@ -242,6 +243,20 @@ contract TestUnderwriterModulesWithCredit is CreditModuleBase {
         bytes memory data = _signed(_signedApproval(factorer, dueDate, 1));
         vm.startPrank(factorer);
         uint256 id = provider.createInvoice(factorer, debtor, address(asset), AMOUNT + 1, dueDate, GRACE);
+        vm.expectRevert(SignedApprovalsUnderwriter.ApprovalMismatch.selector);
+        _fundWith(id, data);
+        vm.stopPrank();
+    }
+
+    /// The creditor sets the impairment grace period when creating the invoice. An approval signed
+    /// before the invoice exists covers it, so the creditor cannot create the invoice approved
+    /// with a longer one, which would keep the insurer from impairing it.
+    function test_signed_anotherGracePeriodRefusesTheFunding() public {
+        _use(address(signed));
+        uint256 dueDate = block.timestamp + 30 days;
+        bytes memory data = _signed(_signedApproval(factorer, dueDate, 1));
+        vm.startPrank(factorer);
+        uint256 id = provider.createInvoice(factorer, debtor, address(asset), AMOUNT, dueDate, 3650 days);
         vm.expectRevert(SignedApprovalsUnderwriter.ApprovalMismatch.selector);
         _fundWith(id, data);
         vm.stopPrank();
