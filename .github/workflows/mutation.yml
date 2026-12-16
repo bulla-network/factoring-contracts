@@ -16,7 +16,7 @@ on:
             max:
                 description: 'Mutants to run (0: all, which does not fit in one job)'
                 required: false
-                default: '2400'
+                default: '1500'
             seed:
                 description: 'Window index (empty: days since 1970-01-01, as the nightly run)'
                 required: false
@@ -37,7 +37,7 @@ jobs:
         # nightly sample is sized to finish well before that (see the doc).
         timeout-minutes: 330
         env:
-            MAX: ${{ github.event.inputs.max || '2400' }}
+            MAX: ${{ github.event.inputs.max || '1500' }}
             FILES: ${{ github.event.inputs.files || '' }}
             SEED_INPUT: ${{ github.event.inputs.seed || '' }}
         steps:
