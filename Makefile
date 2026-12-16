@@ -1,4 +1,4 @@
-.PHONY: test test_v3 test_invariant test_fork validate_pools
+.PHONY: test test_v3 test_v3_check test_invariant test_fork validate_pools
 
 # include .env file and export its env vars
 # (-include to ignore error if it does not exist)
@@ -27,7 +27,10 @@ test   : validate_pools
 V3_SKIP := TestQueueRoundingUnderflow TestRedemptionQueueOversizedRequest TestQueueIndexBug TestEmptyRedemptionGas \
 	TestRedemptionQueueStealing TestAutomaticRedemptionQueueProcessing TestRedemptionQueueLimit \
 	TestRedemptionQueueInsufficientFunds TestRedemptionQueueIntegration
-test_v3 :; forge test -vv --via-ir --profile v3 --match-path "test/foundry/*.t.sol" --no-match-path "test/foundry/*/*" --optimizer-runs 10 --skip $(V3_SKIP) test/foundry/v3 test/foundry/predeploy test/foundry/fork test/foundry/FundManager test/foundry/utils $(ARGS)
+V3_TEST := forge test --via-ir --profile v3 --match-path "test/foundry/*.t.sol" --no-match-path "test/foundry/*/*" --optimizer-runs 10 --skip $(V3_SKIP) test/foundry/v3 test/foundry/predeploy test/foundry/fork test/foundry/FundManager test/foundry/utils
+test_v3 :; $(V3_TEST) -vv $(ARGS)
+# Green when every test failing under V3 is in test/foundry/V3_ALLOWLIST.md and every entry there still fails
+test_v3_check :; $(V3_TEST) --json | node_modules/.bin/ts-node test/foundry/tools/check-v3-allowlist.ts
 test_fork :; forge test -vv --via-ir --match-path "**/fork/**" --fork-url $(ETH_RPC_URL) --optimizer-runs 10 $(ARGS)
 test_invariant :; forge test -vvv --via-ir --match-path "**/Invariant.t.sol" --optimizer-runs 10 $(ARGS)
 test-s   :; forge test --match-test "testFuzz_OfferLoanNeverFailsNorGeneratesKickback" -vv --via-ir
