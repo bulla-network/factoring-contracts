@@ -15,8 +15,8 @@ import {IAaveV3Pool, IAaveV3AToken} from "./interfaces/external/IAaveV3.sol";
 
 /// @title AaveIdleVault
 /// @notice The idle vault of a pool that earns Aave V3 supply yield on its idle cash (`IIdleVault`;
-///         invariants SOL-8, SOL-9, SOL-14 and ACL-15). It supplies every unit its PoolCore parks
-///         to the Aave V3 Pool and holds the aTokens; a withdrawal takes the assets back out of
+///         invariants SOL-8, SOL-9, SOL-14 and ACL-15). It supplies what its PoolCore parks to
+///         the Aave V3 Pool and holds the aTokens; a withdrawal takes the assets back out of
 ///         Aave. PoolCore sees only ERC-4626: it never calls Aave.
 /// @dev One per pool, as every idle vault. The implementation is deployed once per Aave market and
 ///      asset (both immutable, so every clone has them) and the DAO allows the implementation;
@@ -24,8 +24,12 @@ import {IAaveV3Pool, IAaveV3AToken} from "./interfaces/external/IAaveV3.sol";
 ///      cannot be initialized. The vault has no owner, no setter, no pause and no upgrade.
 ///
 ///      Value: `totalAssets()` is the vault's aToken balance, which grows with Aave's liquidity
-///      index. A fall of that balance (an Aave loss) lowers the value of PoolCore's shares, and
-///      PoolCore books it at its next harvest. The share conversions are OpenZeppelin's (one
+///      index, plus the asset the vault holds itself. That cash is only ever a deposit too small
+///      for Aave to take (worth less than one scaled aToken unit, a wei or so; Aave V3.5 and
+///      later refuse it) or a transfer to the vault; it is paid out first by a withdrawal.
+///      Counting it keeps every share worth what was deposited for it, so a full exit stays
+///      possible after a one-wei deposit. A fall of the aToken balance (an Aave loss) lowers the
+///      value of PoolCore's shares, and PoolCore books it at its next harvest. The share conversions are OpenZeppelin's (one
 ///      virtual share, no decimals offset), rounded as ERC-4626 requires (deposit and redeem
 ///      down, mint and withdraw up), except while the vault has no shares: then one share is one
 ///      unit of the asset. So aTokens left in an empty vault (Aave's rounding dust, or a
@@ -37,8 +41,8 @@ import {IAaveV3Pool, IAaveV3AToken} from "./interfaces/external/IAaveV3.sol";
 ///      Limits: `maxDeposit` is 0 whenever Aave would refuse a supply (reserve inactive, frozen or
 ///      paused, supply cap reached) and otherwise the room left under the supply cap, so PoolCore
 ///      parks nothing Aave would refuse (SOL-9). `maxWithdraw` and `maxRedeem` are also bounded by
-///      what Aave can pay now (0 when the reserve is inactive or paused, else its available
-///      liquidity), so `IPoolCore.availableLiquidity()` counts only what can be withdrawn now
+///      what the vault can pay now: its own cash plus what Aave can pay (0 when the reserve is
+///      inactive or paused, else its available liquidity), so `IPoolCore.availableLiquidity()` counts only what can be withdrawn now
 ///      (SOL-14) and a settlement is capped by it rather than reverted.
 ///
 ///      Not handled: Aave incentives. Rewards that the Aave incentives controller accrues to the
@@ -68,7 +72,7 @@ contract AaveIdleVault is ERC4626, IIdleVault, Initializable, IV3Errors {
 
     /// @notice The Aave V3 Pool this vault supplies to.
     IAaveV3Pool public immutable AAVE_POOL;
-    /// @notice The aToken of the asset in `AAVE_POOL`, the only thing the vault holds.
+    /// @notice The aToken of the asset in `AAVE_POOL`, where the vault keeps what it is given.
     IAaveV3AToken public immutable A_TOKEN;
 
     address private _poolCore;
@@ -107,9 +111,10 @@ contract AaveIdleVault is ERC4626, IIdleVault, Initializable, IV3Errors {
         return "bAAVE";
     }
 
-    /// @notice The vault's aToken balance: what Aave owes it now, interest included.
+    /// @notice What Aave owes the vault now, interest included (its aToken balance), plus the
+    ///         asset the vault holds itself.
     function totalAssets() public view override(ERC4626, IERC4626) returns (uint256) {
-        return A_TOKEN.balanceOf(address(this));
+        return A_TOKEN.balanceOf(address(this)) + IERC20(asset()).balanceOf(address(this));
     }
 
     /// @notice For the PoolCore: what Aave accepts now (0 if the reserve is inactive, frozen or
@@ -126,23 +131,23 @@ contract AaveIdleVault is ERC4626, IIdleVault, Initializable, IV3Errors {
         return room == type(uint256).max ? room : _convertToShares(room, Math.Rounding.Floor);
     }
 
-    /// @notice What `owner`'s shares are worth, rounded down, but no more than Aave can pay now.
+    /// @notice What `owner`'s shares are worth, rounded down, but no more than the vault can pay
+    ///         now (its cash plus what Aave can pay).
     function maxWithdraw(address owner) public view override(ERC4626, IERC4626) returns (uint256) {
-        return Math.min(super.maxWithdraw(owner), _aaveWithdrawRoom());
+        return Math.min(super.maxWithdraw(owner), _payableNow());
     }
 
-    /// @notice `owner`'s shares, but no more than Aave can pay now, in shares rounded down.
+    /// @notice `owner`'s shares, but no more than the vault can pay now, in shares rounded down.
     function maxRedeem(address owner) public view override(ERC4626, IERC4626) returns (uint256) {
-        return Math.min(balanceOf(owner), _convertToShares(_aaveWithdrawRoom(), Math.Rounding.Floor));
+        return Math.min(balanceOf(owner), _convertToShares(_payableNow(), Math.Rounding.Floor));
     }
 
     /// @dev Only the PoolCore deposits; with `maxDeposit` and `maxMint`, only for itself. The
     ///      assets pulled in are supplied to Aave in the same call, for the vault. An amount
     ///      worth less than one scaled aToken unit (`assets * RAY / index` rounds to 0: a wei or
-    ///      so) is not supplied, since Aave V3.5 and later refuse it; it stays in the vault
-    ///      uncounted, so the deposit's shares are worth slightly less than it and PoolCore books
-    ///      that dust as a loss at its next harvest. Without this, a rebalance that parks a wei
-    ///      would revert.
+    ///      so) is not supplied, since Aave V3.5 and later refuse it: it stays in the vault as
+    ///      cash, counted in `totalAssets`. Without this, a rebalance that parks a wei would
+    ///      revert.
     function _deposit(address caller, address receiver, uint256 assets, uint256 shares) internal override {
         if (caller != _poolCore) revert Unauthorized(caller, PoolRoles.POOL_CORE);
         super._deposit(caller, receiver, assets, shares);
@@ -152,23 +157,29 @@ contract AaveIdleVault is ERC4626, IIdleVault, Initializable, IV3Errors {
         AAVE_POOL.supply(address(token), assets, address(this), 0);
     }
 
-    /// @dev Burns the shares, withdraws exactly `assets` from Aave to the vault and pays them to
-    ///      `receiver`. Reverts if Aave pays a different amount.
+    /// @dev Burns the shares and pays `assets` to `receiver`: from the vault's own cash first,
+    ///      the rest withdrawn from Aave to the vault. Reverts if Aave pays a different amount.
     function _withdraw(address caller, address receiver, address owner, uint256 assets, uint256 shares)
         internal
         override
     {
         if (caller != owner) _spendAllowance(owner, caller, shares);
         _burn(owner, shares);
-        if (assets != 0) {
-            IERC20 token = IERC20(asset());
-            uint256 before = token.balanceOf(address(this));
-            AAVE_POOL.withdraw(address(token), assets, address(this));
-            uint256 received = token.balanceOf(address(this)) - before;
-            if (received != assets) revert AaveWithdrawalMismatch(assets, received);
-            token.safeTransfer(receiver, assets);
+        IERC20 token = IERC20(asset());
+        uint256 cash = token.balanceOf(address(this));
+        if (assets > cash) {
+            uint256 fromAave = assets - cash;
+            AAVE_POOL.withdraw(address(token), fromAave, address(this));
+            uint256 received = token.balanceOf(address(this)) - cash;
+            if (received != fromAave) revert AaveWithdrawalMismatch(fromAave, received);
         }
+        token.safeTransfer(receiver, assets);
         emit Withdraw(caller, receiver, owner, assets, shares);
+    }
+
+    /// @dev The vault's own cash plus what Aave can pay it now.
+    function _payableNow() internal view returns (uint256) {
+        return IERC20(asset()).balanceOf(address(this)) + _aaveWithdrawRoom();
     }
 
     /// @dev Aave's supply checks (`ValidationLogic.validateSupply`): active, not paused, not

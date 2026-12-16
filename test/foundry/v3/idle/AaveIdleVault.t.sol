@@ -137,9 +137,36 @@ contract AaveIdleVaultTest is Test {
         _park(1);
         assertEq(aToken.balanceOf(address(idle)), aBefore);
         assertEq(usdc.balanceOf(address(idle)), 1);
+        assertEq(idle.totalAssets(), aBefore + 1); // counted
         assertEq(usdc.allowance(address(idle), address(aave)), 0);
         _park(2); // two wei make one scaled unit at this index
         assertGt(aToken.balanceOf(address(idle)), aBefore);
+    }
+
+    /// A one-wei first deposit is worth one wei and can be taken out again: the share it got is
+    /// burnt, so the vault can be replaced (SOL-9).
+    function test_aOneWeiFirstDepositCanBeWithdrawn() public {
+        aave.setIndex(RAY * 11 / 10);
+        _park(1);
+        assertEq(_value(), 1);
+        assertEq(idle.maxWithdraw(poolCore), 1);
+        vm.prank(poolCore);
+        idle.withdraw(1, poolCore, poolCore);
+        assertEq(idle.balanceOf(poolCore), 0);
+        assertEq(usdc.balanceOf(poolCore), 1);
+    }
+
+    /// The vault's own cash is paid out first; Aave is asked only for the rest.
+    function test_withdrawPaysTheVaultsCashFirst() public {
+        _park(1_000e6);
+        usdc.mint(address(idle), 10e6); // a transfer to the vault: counted, as yield
+        assertEq(idle.totalAssets(), 1_010e6);
+        aave.borrow(borrower, 1_000e6); // Aave can pay nothing now
+        assertEq(idle.maxWithdraw(poolCore), 10e6);
+        vm.prank(poolCore);
+        idle.withdraw(10e6, poolCore, poolCore);
+        assertEq(usdc.balanceOf(poolCore), 10e6);
+        assertEq(aToken.balanceOf(address(idle)), 1_000e6);
     }
 
     function test_zeroAmountsDoNotCallAave() public {
