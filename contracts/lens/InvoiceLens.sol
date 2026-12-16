@@ -109,7 +109,7 @@ contract InvoiceLens {
 
     /// @dev The module's record of `invoiceId` (`approvedInvoices`), all zero when it has none.
     function _record(address module, uint256 invoiceId)
-        private
+        internal
         view
         returns (IInvoiceFactoringModule.InvoiceApproval memory a)
     {
@@ -133,7 +133,7 @@ contract InvoiceLens {
 
     /// @dev The invoice as the module's adapter reports it now, in the V2.2 shape the module
     ///      computes with.
-    function _invoice(address module, uint256 invoiceId) private view returns (IInvoiceProviderAdapterV2.Invoice memory) {
+    function _invoice(address module, uint256 invoiceId) internal view returns (IInvoiceProviderAdapterV2.Invoice memory) {
         return InvoiceMath.toV2Invoice(IInvoiceFactoringModule(module).invoiceProviderAdapter().getInvoiceDetails(invoiceId));
     }
 }

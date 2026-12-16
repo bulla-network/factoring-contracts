@@ -189,9 +189,13 @@ contract FactoringLens is IFactoringLens, InvoiceLens {
     ///         creditor as factorer and receiver, the rate model's quote clamped to the
     ///         module's `rateBounds`, the registry's protocol fee for the time to the due date,
     ///         and the insurance premium while the pool has an insurer.
+    ///         For an invoice the module has funded, as V2.2 does, it answers from the module's
+    ///         record: the terms and rate fixed at funding, the protocol fee charged at funding
+    ///         and the current insurance premium, for the time from now to the due date.
     /// @dev Reverts with the refusal `IInvoiceFactoringModule.previewUnderwriteById` gives when
-    ///      the module would not fund the invoice for its creditor: an invoice the module
-    ///      already holds is refused (`InvoiceAlreadyFunded`), where V2.2 still answered.
+    ///      the module would not fund an invoice it has not funded for its creditor, and with
+    ///      `InvalidPercentage` when `factorerUpfrontBps` is 0 or above a funded invoice's
+    ///      approved `upfrontBps`, as V2.2.
     /// @return fundedAmountGross What the module would draw for the invoice.
     /// @return adminFee The target admin fee.
     /// @return targetInterest The target interest.
@@ -213,6 +217,9 @@ contract FactoringLens is IFactoringLens, InvoiceLens {
         )
     {
         IInvoiceFactoringModule m = IInvoiceFactoringModule(module);
+        if (m.invoiceStatus(invoiceId) != IInvoiceFactoringModule.InvoiceStatus.NONE) {
+            return _fundedTargetFees(m, invoiceId, factorerUpfrontBps);
+        }
         IInvoiceProviderAdapterV3.Invoice memory invoiceV3 = m.invoiceProviderAdapter().getInvoiceDetails(invoiceId);
         (bool allowed, IUnderwriterModule.Terms memory terms, bytes memory refusal) =
             m.previewUnderwriteById(invoiceId, invoiceV3.creditor, invoiceV3.creditor, factorerUpfrontBps, "");
@@ -238,6 +245,34 @@ contract FactoringLens is IFactoringLens, InvoiceLens {
     // ------------------------------------------------------------------
     // Internal
     // ------------------------------------------------------------------
+
+    /// @dev `calculateTargetFees` of a funded invoice, from the module's record.
+    function _fundedTargetFees(IInvoiceFactoringModule m, uint256 invoiceId, uint16 factorerUpfrontBps)
+        private
+        view
+        returns (uint256, uint256, uint256, uint256, uint256, uint256, uint256)
+    {
+        IInvoiceFactoringModule.InvoiceApproval memory approval = _record(address(m), invoiceId);
+        if (factorerUpfrontBps == 0 || factorerUpfrontBps > approval.feeParams.upfrontBps) {
+            revert IInvoiceFactoringModule.InvalidPercentage();
+        }
+        IPoolSettings settings = IPoolSettings(IPoolCore(m.poolCore()).settings());
+        uint16 premiumBps = settings.insurer() == address(0) ? 0 : m.insuranceFeeBps();
+        uint256[7] memory r;
+        (r[0], r[1], r[2], r[3],, r[5],) = FeeCalculations.calculateTargetFees(
+            approval, _invoice(address(m), invoiceId), factorerUpfrontBps, 0, premiumBps
+        );
+        r[4] = approval.invoiceDueDate > approval.fundedTimestamp
+            ? Math.mulDiv(
+                approval.initialInvoiceValue,
+                uint256(approval.feeParams.protocolFeeBps) * (approval.invoiceDueDate - approval.fundedTimestamp),
+                BPS * 365 days
+            )
+            : 0;
+        uint256 totalFees = r[1] + r[2] + r[3] + r[4] + r[5];
+        r[6] = r[0] > totalFees ? r[0] - totalFees : 0;
+        return (r[0], r[1], r[2], r[3], r[4], r[5], r[6]);
+    }
 
     function _juniorVault(address pool) private view returns (ITrancheVault) {
         return ITrancheVault(IPoolCore(pool).trancheVault(Tranche.JUNIOR));
