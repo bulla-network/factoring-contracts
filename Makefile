@@ -1,4 +1,4 @@
-.PHONY: test test_v3 test_v3_check test_invariant test_fork validate_pools
+.PHONY: test test_v3 test_v3_check test_invariant test_eqv check_v2_reference test_fork validate_pools
 
 # include .env file and export its env vars
 # (-include to ignore error if it does not exist)
@@ -30,6 +30,10 @@ test_v3 :; $(V3_TEST) -vv $(ARGS)
 # Green when no test fails on V3 and every `v2Only` test fails on V3 when it is run there
 test_v3_check :; node_modules/.bin/ts-node test/foundry/tools/check-v3-suite.ts $(V3_TEST)
 test_fork :; forge test -vv --via-ir --match-path "**/fork/**" --fork-url $(ETH_RPC_URL) --optimizer-runs 10 $(ARGS)
+# The V2.2 / V3 dual run (test/foundry/v3/equivalence, DEV-3251), stateful part, deeper than in `make test`:
+# the `eqv` profile (foundry.toml) runs 64 runs x depth 200 of DualRunHandler, every call followed by the EQV
+# assertions on both pools; then the coverage summary (12 seeds x 150 steps).
+test_eqv :; forge test -vv --via-ir --profile eqv --match-path "test/foundry/v3/equivalence/DualRunFuzz.t.sol" --optimizer-runs 10 $(ARGS)
 test_invariant :; forge test -vvv --via-ir --match-path "**/Invariant.t.sol" --optimizer-runs 10 $(ARGS)
 test-s   :; forge test --match-test "testFuzz_OfferLoanNeverFailsNorGeneratesKickback" -vv --via-ir
 trace   :; forge test -vvvv --via-ir

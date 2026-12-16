@@ -16,6 +16,7 @@ import {CreateClaimParams, ClaimBinding} from "bulla-contracts-v2/src/types/Type
 import {Payees} from "contracts/interfaces/IFeeEscrow.sol";
 import {Tranche} from "contracts/interfaces/V3Types.sol";
 import {PoolFixture} from "test/foundry/helpers/PoolFixture.sol";
+import {IRedemptionQueue} from "test/reference/v2_2/interfaces/IRedemptionQueue.sol";
 import {V2Fixture} from "test/foundry/helpers/V2Fixture.sol";
 import {V3Fixture} from "test/foundry/helpers/V3Fixture.sol";
 
@@ -272,6 +273,11 @@ abstract contract EqvWorld is PoolFixture {
         return false;
     }
 
+    /// @notice What a settlement pass could pay now, in shares (V2.2 `maxRedeem()`, the V3 lens).
+    function maxRedeemNow() external view returns (uint256) {
+        return _maxRedeem();
+    }
+
     function queueEmpty() external view returns (bool) {
         return _isRedemptionQueueEmpty();
     }
@@ -327,6 +333,12 @@ contract V2World is EqvWorld, V2Fixture {
 
     function shareBalance(address who) external view override returns (uint256) {
         return bullaFactoring.balanceOf(who);
+    }
+
+    /// @notice The next queued exit of the V2.2 queue: owner, receiver, shares, assets.
+    function queueHead() external view returns (address, address, uint256, uint256) {
+        IRedemptionQueue.QueuedRedemption memory r = IRedemptionQueue(_redemptionQueue()).getNextRedemption();
+        return (r.owner, r.receiver, r.shares, r.assets);
     }
 
     /// @dev `calculateCapitalAccount() - totalAssets()` is `capitalAtRiskPlusWithheldFees` exactly (it is private).

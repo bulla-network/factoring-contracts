@@ -192,7 +192,7 @@ abstract contract DualRunBase is Test {
     function _assertStep(string memory step) internal view {
         // EQV-1
         for (uint256 i = 0; i < actors.length; i++) {
-            assertEq(v3.shareBalance(actors[i]), v2.shareBalance(actors[i]), string.concat("EQV-1 share balance @", step));
+            assertEq(v3.shareBalance(actors[i]), v2.shareBalance(actors[i]), string.concat("EQV-1 share balance of ", vm.toString(actors[i]), " @", step));
         }
         assertEq(v3.totalShares(), v2.totalShares(), string.concat("EQV-1 total supply @", step));
         // EQV-2 .. EQV-5
@@ -207,7 +207,7 @@ abstract contract DualRunBase is Test {
         assertEq(v3.adminFeeTotal(), v2.adminFeeTotal(), string.concat("EQV-7 admin fee @", step));
         // EQV-10, parts paid as liquidity arrives: an investor's assets move only by deposits and exits
         for (uint256 i = 0; i < investors.length; i++) {
-            assertEq(v3.balanceOf(investors[i]), v2.balanceOf(investors[i]), string.concat("EQV-10 investor assets @", step));
+            assertEq(v3.balanceOf(investors[i]), v2.balanceOf(investors[i]), string.concat("EQV-10 assets of ", vm.toString(investors[i]), " @", step));
         }
     }
 
@@ -232,7 +232,7 @@ abstract contract DualRunBase is Test {
         assertEq(v3.kickbacksOwed(), 0, "checkpoint: a V3 kickback is left");
         assertEq(v3.escrowBalance(), 0, "checkpoint: the V3 fee escrow is not empty");
         for (uint256 i = 0; i < actors.length; i++) {
-            assertEq(v3.balanceOf(actors[i]), v2.balanceOf(actors[i]), "EQV-8 asset balance");
+            assertEq(v3.balanceOf(actors[i]), v2.balanceOf(actors[i]), string.concat("EQV-8 asset balance of ", vm.toString(actors[i])));
         }
         assertEq(v3.poolHoldings(), v2.poolHoldings(), "EQV-9 pool asset balance");
     }

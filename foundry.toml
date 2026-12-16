@@ -29,6 +29,11 @@ remappings = [
 [profile.test]
 optimizer_runs = 10
 
+# The stateful V2.2 / V3 dual run, deeper than in `make test`: `make test_eqv`. Same settings as `test`; its runs
+# and depth (64 x 200) are set inline in test/foundry/v3/equivalence/DualRunFuzz.t.sol, next to `make test`'s.
+[profile.eqv]
+optimizer_runs = 10
+
 # The carried suite against a V3 pool (test/foundry/helpers/V3Fixture.sol): `make test_v3`.
 # Same settings as `test`, its own build folders, and `active-pool-fixture/` mapped to the V3 fixture.
 [profile.v3]
