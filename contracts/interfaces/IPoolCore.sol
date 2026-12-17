@@ -783,7 +783,10 @@ interface IPoolCore is IV3Errors {
     ///        the Junior tranche as many as keep `juniorCapital * 10_000 >= minJuniorRatioBps *
     ///        drawnCapital`. `sharesSettled < shares` tells the queue the request stays partly
     ///        queued: a matured request larger than the available cash is settled in part and
-    ///        keeps its place, as V2.2 does.
+    ///        keeps its place, as V2.2 does. A part whose realized value rounds down to zero is
+    ///        not settled (`sharesSettled == 0`): no share is burned for zero assets because
+    ///        liquidity ran out. A whole request whose value rounds down to zero is settled,
+    ///        for zero assets, so that it does not hold up the requests behind it.
     ///      - Settlement calls the vault to burn all the settled shares and lowers tranche capital
     ///        by their realized value, rounded down. The exit fee (the vault's `exitFeeBps` of that
     ///        value, rounded up) is credited to the fee escrow, split as an entry fee is in

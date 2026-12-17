@@ -1,0 +1,14 @@
+{
+  "root": "test/reference/v2_2",
+  "algorithm": "sha256",
+  "files": {
+    "BullaFactoring.sol": "c964b831a76e746c07b232aa1a4aa1fbb9b4efac9f813ae1cbdfedeb2ad326e8",
+    "Permissions.sol": "0b297e077efe560c85a68a134d967c0ee9244ae6980a957c86cf88dbe22d8e0e",
+    "RedemptionQueue.sol": "1059130b2ae9c1887aa3cb541c45100cf2c6ee3f058e178d58b20cdecb61dc6d",
+    "interfaces/IBullaFactoring.sol": "d4d3b31094e2e1b5bcf4ab19b3ddaf50cc340db68297ae87bfcc8844326dba62",
+    "interfaces/IInvoiceProviderAdapter.sol": "9d36a4572d2c5b269c63d892d4a373def9d97dbc4cfa0ec8fee43abe07e13ab8",
+    "interfaces/IRedemptionQueue.sol": "b7a6a845e6d9a2b2da7a9edc5d410412e32cd9db958ecc4fc4ed31369a033162",
+    "libraries/ApprovalPacking.sol": "5e80fd05e0c6280b33f8096d7d127e0ea024f69f21991919cc6e71b1b7aec58e",
+    "libraries/FeeCalculations.sol": "63ee31eb321c61bf2e11050246d1422e22f0497d8366c5e1fa3cbc974b89b6eb"
+  }
+}

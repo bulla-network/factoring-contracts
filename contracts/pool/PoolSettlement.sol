@@ -76,9 +76,14 @@ abstract contract PoolSettlement is PoolCoreBase {
             }
             uint256 maxShares = room * supply / capital;
             sharesSettled = shares < maxShares ? shares : maxShares;
+            uint256 value = sharesSettled * capital / supply;
+            // A part of a request whose value rounds to zero is not settled (WTF-15): at a price
+            // below one, the last unit of liquidity would otherwise burn a share of every queued
+            // request for nothing, in every pass. A whole request worth nothing is settled, so
+            // that it does not hold up the requests behind it.
+            if (value == 0 && sharesSettled < shares) sharesSettled = 0;
 
             if (sharesSettled != 0) {
-                uint256 value = sharesSettled * capital / supply;
                 (, uint16 exitFeeBps) = ITrancheVault(vault).feeConfig();
                 uint256 fee = (value * exitFeeBps + BPS - 1) / BPS;
                 assets = value - fee;
@@ -87,7 +92,9 @@ abstract contract PoolSettlement is PoolCoreBase {
                 _ensureFreeCash(value);
 
                 _trancheCapital[i] = capital - value;
-                emit TrancheCapitalChanged(tranche, CapitalChangeReason.REDEMPTION_SETTLED, -int256(value), capital - value);
+                emit TrancheCapitalChanged(
+                    tranche, CapitalChangeReason.REDEMPTION_SETTLED, -int256(value), capital - value
+                );
                 _pendingClaims[requestId] += assets;
                 _totalPendingClaims += assets;
 
