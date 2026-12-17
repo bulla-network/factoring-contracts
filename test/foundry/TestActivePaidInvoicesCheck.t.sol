@@ -35,7 +35,7 @@ contract TestActivePaidInvoicesCheck is CommonSetup {
         vm.stopPrank();
     }
 
-    function test_ProcessRedemptionQueue_WorkWhenNoPaidInvoices() public {
+    function test_ProcessRedemptionQueue_WorkWhenNoPaidInvoices() public v2Only(V2Only.QueueIsFixedAtCreation) {
         uint256 initialDeposit = 200000;
         uint256 invoiceAmount = 150000; // Larger than deposit to force queuing
         

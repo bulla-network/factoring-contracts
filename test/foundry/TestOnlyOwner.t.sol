@@ -26,26 +26,26 @@ contract TestErrorHandlingAndEdgeCases is CommonSetup {
 
     function testSetUnderwriterOnlyCalledByOwner() public {
         vm.startPrank(bob);
-        vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, bob));
+        _expectRevertNotOwner(bob);
         _setUnderwriter(alice);
         vm.stopPrank();
     }
 
     function testSetApprovalDurationOnlyCalledByOwner() public {
         vm.startPrank(bob);
-        vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, bob));
+        _expectRevertNotOwner(bob);
         _setApprovalDuration(10);
         vm.stopPrank();
     }
 
-    function testSetGracePeriodDaysOnlyCalledByOwner() public {
+    function testSetGracePeriodDaysOnlyCalledByOwner() public v2Only(V2Only.NoPoolTargetYieldOrGracePeriodDays) {
         vm.startPrank(bob);
         vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, bob));
         _setGracePeriodDays(10);
         vm.stopPrank();
     }
 
-    function testWithdrawAdminFeesOnlyCalledByOwner() public {
+    function testWithdrawAdminFeesOnlyCalledByOwner() public v2Only(V2Only.FeeClaimsAreOpenToAnyCaller) {
         vm.startPrank(bob);
         vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, bob));
         _withdrawAdminFeesAndSpreadGains();
@@ -54,40 +54,40 @@ contract TestErrorHandlingAndEdgeCases is CommonSetup {
 
     function testSetBullaDaoAddressOnlyCalledByOwner() public {
         vm.startPrank(bob);
-        vm.expectRevert(abi.encodeWithSelector(PoolTypes.CallerNotBullaDao.selector));
+        _expectRevertNotBullaDao(bob);
         _setBullaDaoAddress(bob);
         vm.stopPrank();
     }
 
     function testSetProtocolFeeBpsOnlyCalledByOwner() public {
         vm.startPrank(bob);
-        vm.expectRevert(abi.encodeWithSelector(PoolTypes.CallerNotBullaDao.selector));
+        _expectRevertNotBullaDao(bob);
         _setProtocolFeeBps(0);
         vm.stopPrank();
     }
 
     function testSetAdminFeeBpsOnlyCalledByOwner() public {
         vm.startPrank(bob);
-        vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, bob));
+        _expectRevertNotOwner(bob);
         _setAdminFeeBps(0);
         vm.stopPrank();
     }
 
     function testSetDepositPermissionsOnlyCalledByOwner() public {
         vm.startPrank(bob);
-        vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, bob));
+        _expectRevertNotOwner(bob);
         _setDepositPermissions(bob);
         vm.stopPrank();
     }
 
     function testSetFactoringPermissionsOnlyCalledByOwner() public {
         vm.startPrank(bob);
-        vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, bob));
+        _expectRevertNotOwner(bob);
         _setFactoringPermissions(bob);
         vm.stopPrank();
     }
 
-    function testSetTargetYieldOnlyCalledByOwner() public {
+    function testSetTargetYieldOnlyCalledByOwner() public v2Only(V2Only.NoPoolTargetYieldOrGracePeriodDays) {
         vm.startPrank(bob);
         vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, bob));
         _setTargetYield(0);
@@ -105,7 +105,7 @@ contract TestErrorHandlingAndEdgeCases is CommonSetup {
         assertEq(_poolUnderwriter(), newUnderwriter, "Underwriter should be updated");
     }
 
-    function testSetGracePeriodDaysEmitsEvent() public {
+    function testSetGracePeriodDaysEmitsEvent() public v2Only(V2Only.NoPoolTargetYieldOrGracePeriodDays) {
         uint256 newGracePeriodDays = 90;
         
         vm.expectEmit(true, true, true, true);
@@ -125,7 +125,7 @@ contract TestErrorHandlingAndEdgeCases is CommonSetup {
         assertEq(_approvalDuration(), newApprovalDuration, "Approval duration should be updated");
     }
 
-    function testSetRedeemPermissionsEmitsEvent() public {
+    function testSetRedeemPermissionsEmitsEvent() public v2Only(V2Only.NoRedeemPermissions) {
         address newRedeemPermissions = alice;
         
         vm.expectEmit(true, true, true, true);

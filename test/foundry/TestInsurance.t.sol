@@ -189,7 +189,7 @@ contract TestInsurance is V2ReferenceCasts, CommonSetup {
         _impairInvoice(invoiceId);
     }
 
-    function testOnlyInsurerCanWithdraw() public {
+    function testOnlyInsurerCanWithdraw() public v2Only(V2Only.FeeClaimsAreOpenToAnyCaller) {
         vm.prank(alice);
         vm.expectRevert(abi.encodeWithSignature("CallerNotInsurer()"));
         _withdrawInsuranceBalance();
@@ -584,7 +584,7 @@ contract TestInsurance is V2ReferenceCasts, CommonSetup {
     // 15. Insurance premium reduces net funded amount
     // ============================================
 
-    function testInsurancePremiumReducesNetFunding() public {
+    function testInsurancePremiumReducesNetFunding() public v2Only(V2Only.ProtocolFeeIsAnAnnualRate) {
         uint256 depositAmount = 200000;
         vm.prank(alice);
         _deposit(depositAmount, alice);
@@ -762,7 +762,7 @@ contract TestInsurance is V2ReferenceCasts, CommonSetup {
     // Without the fix, the cap on kickback only subtracted protocolFee, so the premium
     // silently flowed back to the factorer as kickback (LP-funded gift).
     // ============================================
-    function testReconciliationKickbackExcludesInsurancePremium() public {
+    function testReconciliationKickbackExcludesInsurancePremium() public v2Only(V2Only.ProtocolFeeIsAnAnnualRate) {
         // CommonSetup defaults: interestApr=730, spreadBps=1000, adminFeeBps=25,
         //   protocolFeeBps=25, insuranceFeeBps=100, upfrontBps=8000, dueBy=+30d.
         // Invoice = 100_000, paid in full exactly at dueBy (secondsOfInterest = 30d).
@@ -1416,7 +1416,7 @@ contract TestInsurance is V2ReferenceCasts, CommonSetup {
         assertFalse(isImpaired, "impairmentInfo must be cleared after recovery");
 
         vm.prank(userWithoutPermissions);
-        vm.expectRevert();
+        _expectRevertReconcileOfClosedInvoice();
         _reconcile(invoiceId);
 
         assertEq(
@@ -1637,7 +1637,7 @@ contract TestImpairmentSurplusRegression is CommonSetup {
 contract TestFeesExceedFundedAmount is CommonSetup {
 
     // upfrontBps (300) < protocolFeeBps (200) + insuranceFeeBps (200) = 400 → revert
-    function testRevertWhenUpfrontBpsLessThanProtocolPlusInsurance() public {
+    function testRevertWhenUpfrontBpsLessThanProtocolPlusInsurance() public v2Only(V2Only.ProtocolFeeIsAnAnnualRate) {
         // Raise protocol + insurance fees so they exceed a low upfrontBps
         _setProtocolFeeBps(uint16(200));
         _setInsuranceParams(uint16(200), uint16(500), uint16(5000));
@@ -1656,7 +1656,7 @@ contract TestFeesExceedFundedAmount is CommonSetup {
     }
 
     // upfrontBps exactly equals protocolFeeBps + insuranceFeeBps → revert (boundary case)
-    function testRevertWhenUpfrontBpsEqualsProtocolPlusInsurance() public {
+    function testRevertWhenUpfrontBpsEqualsProtocolPlusInsurance() public v2Only(V2Only.ProtocolFeeIsAnAnnualRate) {
         // Set protocol=200, insurance=200 so their sum (400) exactly equals upfrontBps
         _setProtocolFeeBps(uint16(200));
         _setInsuranceParams(uint16(200), uint16(500), uint16(5000));

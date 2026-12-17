@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.30;
 
-import { CommonSetup } from './CommonSetup.t.sol';
+import { CommonSetup } from '../CommonSetup.t.sol';
 import {console} from "forge-std/console.sol";
 
 contract TestEmptyRedemptionGas is CommonSetup {

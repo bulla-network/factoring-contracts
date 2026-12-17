@@ -69,8 +69,7 @@ contract TestBullaInvoiceFactoring is CommonSetup {
 
         // Approve invoice for factoring
         vm.startPrank(underwriter);
-        vm.expectEmit(true, false, false, true);
-        emit InvoiceApproved(invoiceId, block.timestamp + _approvalDuration(), PoolTypes.FeeParams({
+        _expectEmitInvoiceApproved(invoiceId, block.timestamp + _approvalDuration(), PoolTypes.FeeParams({
             targetYieldBps: interestApr,
             spreadBps: spreadBps,
             upfrontBps: upfrontBps,
@@ -78,7 +77,7 @@ contract TestBullaInvoiceFactoring is CommonSetup {
             adminFeeBps: adminFeeBps,
             impairmentGrossGainBps: 0,
             recoveryProfitRatioBps: 0
-        }));
+        }), invoiceAmount);
         _approveInvoice(invoiceId, interestApr, spreadBps, upfrontBps, 0);
         vm.stopPrank();
 
@@ -177,7 +176,7 @@ contract TestBullaInvoiceFactoring is CommonSetup {
         assertTrue(paidInvoice.isPaid);
     }
 
-    function testBullaInvoiceEarlyPaymentKickback() public {
+    function testBullaInvoiceEarlyPaymentKickback() public v2Only(V2Only.KickbackIsOwedNotPaid) {
         uint256 initialDeposit = 200000;
         vm.startPrank(alice);
         _deposit(initialDeposit, alice);

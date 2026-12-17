@@ -287,8 +287,7 @@ contract TestFees is CommonSetup {
 
         // Change bulla dao address to Alice
         vm.startPrank(bullaDao);
-        vm.expectEmit(true, true, true, true);
-        emit BullaDaoAddressChanged(bullaDao, alice);
+        _expectEmitBullaDaoAddressChanged(bullaDao, alice);
         _setBullaDaoAddress(alice);
         vm.stopPrank();
 
@@ -312,8 +311,7 @@ contract TestFees is CommonSetup {
 
         // Set protocol fee to 0
         vm.startPrank(address(this)); 
-        vm.expectEmit(true, true, true, true);
-        emit ProtocolFeeBpsChanged(protocolFeeBps, 0);
+        _expectEmitProtocolFeeBpsChanged(protocolFeeBps, 0);
         _setProtocolFeeBps(0);
         vm.stopPrank();
 
@@ -340,7 +338,7 @@ contract TestFees is CommonSetup {
 
         // Withdraw protocol fees
         vm.startPrank(bullaDao);
-        vm.expectRevert(abi.encodeWithSignature("NoFeesToWithdraw()"));
+        _expectRevertNoFeesToWithdraw();
         _withdrawProtocolFees();
         vm.stopPrank();
 
@@ -384,12 +382,12 @@ contract TestFees is CommonSetup {
 
         // Withdraw admin fees but aren't none since fee = 0
         vm.startPrank(address(this));
-        vm.expectRevert(abi.encodeWithSignature("NoFeesToWithdraw()"));
+        _expectRevertNoFeesToWithdraw();
         _withdrawAdminFeesAndSpreadGains();
         vm.stopPrank();
     }
 
-    function testSetTargetYield() public {
+    function testSetTargetYield() public v2Only(V2Only.NoPoolTargetYieldOrGracePeriodDays) {
         uint256 initialDeposit = 1 ether;
         vm.startPrank(alice);
         _deposit(initialDeposit, alice);

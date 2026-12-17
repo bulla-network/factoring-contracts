@@ -172,7 +172,7 @@ contract TestKycGateIntegration is CommonSetup {
 
         vm.startPrank(alice);
         _approveAssetToPool(depositAmount);
-        vm.expectRevert(abi.encodeWithSignature("UnauthorizedDeposit(address)", alice));
+        _expectRevertUnauthorizedDeposit(alice, alice);
         _deposit(depositAmount, alice);
         vm.stopPrank();
     }

@@ -394,7 +394,7 @@ contract TestErrorHandlingAndEdgeCases is CommonSetup {
         uint256 invoiceId = createClaim(bob, alice, invoiceIdAmount, dueBy);
 
         vm.startPrank(alice);
-        vm.expectRevert(abi.encodeWithSignature("CallerNotUnderwriter()"));
+        _expectRevertNotUnderwriter(alice);
         _approveInvoice(invoiceId, interestApr, spreadBps, upfrontBps, 0);
         vm.stopPrank();
 
@@ -409,7 +409,7 @@ contract TestErrorHandlingAndEdgeCases is CommonSetup {
 
     function testUnderwriterCantBeAddressZero() public {
         vm.startPrank(address(this));
-        vm.expectRevert(abi.encodeWithSignature("InvalidAddress()"));
+        _expectRevertZeroUnderwriter();
         _setUnderwriter(address(0));
         vm.stopPrank();
     }
@@ -423,13 +423,12 @@ contract TestErrorHandlingAndEdgeCases is CommonSetup {
 
         vm.startPrank(address(this));
         MockPermissions newPermissions = new MockPermissions();
-        vm.expectEmit(true, true, true, true);
-        emit DepositPermissionsChanged(address(newPermissions));
+        _expectEmitDepositPermissionsChanged(address(newPermissions));
         _setDepositPermissions(address(newPermissions));
         vm.stopPrank();
 
         vm.startPrank(alice);
-        vm.expectRevert(abi.encodeWithSignature("UnauthorizedDeposit(address)", alice));
+        _expectRevertUnauthorizedDeposit(alice, alice);
         _deposit(initialDeposit, alice);
         vm.stopPrank();
     }
@@ -483,7 +482,7 @@ contract TestErrorHandlingAndEdgeCases is CommonSetup {
         vm.stopPrank();
     }
 
-    function testChangingFeesDoesNotAffectActiveInvoices() public {
+    function testChangingFeesDoesNotAffectActiveInvoices() public v2Only(V2Only.ProtocolFeeIsAnAnnualRate) {
         uint256 initialDeposit = 5000000; // 5 USDC
         vm.startPrank(alice);
         _deposit(initialDeposit, alice);

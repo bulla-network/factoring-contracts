@@ -168,7 +168,7 @@ contract TestPrincipalAmountOverride is CommonSetup {
         // fundedAmountGross now includes protocol fee: 700000 * 80% = 560000
         vm.startPrank(bob);
         bullaClaim.approve(_creditModuleAddress(), invoiceId);
-        vm.expectRevert(abi.encodeWithSelector(PoolTypes.InsufficientFunds.selector, 500000, 560000));
+        _expectRevertInsufficientFunds(500000, 560000);
         _fundInvoiceExpectRevert(invoiceId, upfrontBps, address(0));
         vm.stopPrank();
     }

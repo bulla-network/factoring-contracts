@@ -30,7 +30,7 @@ contract TestDepositAndRedemption is CommonSetup {
 
     function testWhitelistDeposit() public {
         vm.startPrank(userWithoutPermissions);
-        vm.expectRevert(abi.encodeWithSignature("UnauthorizedDeposit(address)", userWithoutPermissions));
+        _expectRevertUnauthorizedDeposit(userWithoutPermissions, alice);
         _deposit(1 ether, alice);
         vm.stopPrank();
     }
@@ -94,7 +94,7 @@ contract TestDepositAndRedemption is CommonSetup {
         assertEq(_poolAssetBalance(), _totalAssets() + fees, "Available Assets should be lower than total assets by the sum of fees");
     }
 
-    function testInvestorRedeemsAllFunds() public {
+    function testInvestorRedeemsAllFunds() public v2Only(V2Only.ProtocolFeeIsAnAnnualRate) {
         assertEq(_shareToken().totalSupply(), 0, "Total supply should be 0");
         assertEq(_shareToken().balanceOf(alice), 0, "Alice's balance should start at 0");
 
@@ -280,8 +280,7 @@ contract TestDepositAndRedemption is CommonSetup {
         uint256 protocolFeeAmount = _protocolFeeBalance();
         vm.prank(bullaDao);
         if (protocolFeeAmount > 0) {
-            vm.expectEmit(true, true, true, true);
-            emit ProtocolFeesWithdrawn(bullaDao, protocolFeeAmount);
+            _expectEmitProtocolFeesWithdrawn(bullaDao, protocolFeeAmount);
         }
         _withdrawProtocolFees();
         assertEq(_protocolFeeBalance(), 0, "Protocol fee balance should be 0");
@@ -595,14 +594,14 @@ contract TestDepositAndRedemption is CommonSetup {
         assertApproxEqAbs(previewDepositAfterFullPay, previewDepositAfterHalfPay, 10000, "Reconciliation should not change deposit value");
     }
 
-    function testOnlyAuthorizedDepositorsCanRedeem() public {
+    function testOnlyAuthorizedDepositorsCanRedeem() public v2Only(V2Only.NoRedeemPermissions) {
         vm.startPrank(userWithoutPermissions);
         vm.expectRevert(abi.encodeWithSignature("UnauthorizedRedeem(address)", userWithoutPermissions));
         _redeem(1 ether, userWithoutPermissions, alice);
         vm.stopPrank();
     }
 
-    function testOnlyAuthorizedOwnersCanRedeem() public {
+    function testOnlyAuthorizedOwnersCanRedeem() public v2Only(V2Only.NoRedeemPermissions) {
         uint256 initialDeposit = 20000000;
 
         // Alice deposits

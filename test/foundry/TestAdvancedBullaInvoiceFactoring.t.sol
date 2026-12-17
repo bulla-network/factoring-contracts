@@ -187,7 +187,7 @@ contract TestAdvancedBullaInvoiceFactoring is CommonSetup {
         
         // fundedAmountGross now includes protocol fee
         // Should revert due to insufficient funds
-        vm.expectRevert(abi.encodeWithSelector(PoolTypes.InsufficientFunds.selector, initialDeposit, fundedAmountGross));
+        _expectRevertInsufficientFunds(initialDeposit, fundedAmountGross);
         _fundInvoiceExpectRevert(invoiceId, upfrontBps, address(0));
         vm.stopPrank();
     }

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: BUSL-1.1
 pragma solidity ^0.8.20;
 
+import {Vm} from "forge-std/Vm.sol";
+import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {IERC20Metadata} from "@openzeppelin/contracts/token/ERC20/extensions/IERC20Metadata.sol";
 import {BullaFactoringV2_2} from "test/reference/v2_2/BullaFactoring.sol";
@@ -23,6 +25,98 @@ abstract contract V2Fixture is PoolFixture, V2ReferenceCasts {
 
     /// @dev The pool's asset, kept here so the asset helpers below make a single external call.
     IERC20 private _poolAsset;
+
+    Vm private constant _cheats = Vm(address(uint160(uint256(keccak256("hevm cheat code")))));
+
+    // ============ Where V3 differs from V2.2 on purpose: the V2.2 side ============
+    // What each function expects of V3 is stated in `PoolFixture` and written in `V3Fixture`.
+
+    /// @dev V2.2 runs every carried test.
+    modifier v2Only(V2Only) override {
+        _;
+    }
+
+    function _expectRevertUnauthorizedDeposit(address refused, address) internal virtual override {
+        _cheats.expectRevert(abi.encodeWithSelector(PoolTypes.UnauthorizedDeposit.selector, refused));
+    }
+
+    function _expectRevertUnauthorizedSender(address account) internal virtual override {
+        _cheats.expectRevert(abi.encodeWithSelector(PoolTypes.UnauthorizedTransfer.selector, account));
+    }
+
+    function _expectRevertUnauthorizedRecipient(address account) internal virtual override {
+        _cheats.expectRevert(abi.encodeWithSelector(PoolTypes.UnauthorizedTransfer.selector, account));
+    }
+
+    function _expectRevertNotUnderwriter(address) internal virtual override {
+        _cheats.expectRevert(abi.encodeWithSelector(PoolTypes.CallerNotUnderwriter.selector));
+    }
+
+    function _expectRevertNotOwner(address caller) internal virtual override {
+        _cheats.expectRevert(abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, caller));
+    }
+
+    function _expectRevertNotBullaDao(address) internal virtual override {
+        _cheats.expectRevert(abi.encodeWithSelector(PoolTypes.CallerNotBullaDao.selector));
+    }
+
+    function _expectRevertInsufficientFunds(uint256 available, uint256 required) internal virtual override {
+        _cheats.expectRevert(abi.encodeWithSelector(PoolTypes.InsufficientFunds.selector, available, required));
+    }
+
+    function _expectRevertZeroUnderwriter() internal virtual override {
+        _cheats.expectRevert(abi.encodeWithSelector(PoolTypes.InvalidAddress.selector));
+    }
+
+    function _expectRevertNoFeesToWithdraw() internal virtual override {
+        _cheats.expectRevert(abi.encodeWithSelector(PoolTypes.NoFeesToWithdraw.selector));
+    }
+
+    function _expectRevertReconcileOfClosedInvoice() internal virtual override {
+        _cheats.expectRevert();
+    }
+
+    function _expectEmitInvoiceApproved(
+        uint256 invoiceId,
+        uint256 validUntil,
+        PoolTypes.FeeParams memory feeParams,
+        uint256
+    ) internal virtual override {
+        _cheats.expectEmit(true, true, true, true, address(bullaFactoring));
+        emit IBullaFactoringV2_2.InvoiceApproved(
+            invoiceId,
+            validUntil,
+            IBullaFactoringV2_2.FeeParams({
+                targetYieldBps: feeParams.targetYieldBps,
+                spreadBps: feeParams.spreadBps,
+                upfrontBps: feeParams.upfrontBps,
+                protocolFeeBps: feeParams.protocolFeeBps,
+                adminFeeBps: feeParams.adminFeeBps,
+                impairmentGrossGainBps: feeParams.impairmentGrossGainBps,
+                recoveryProfitRatioBps: feeParams.recoveryProfitRatioBps
+            })
+        );
+    }
+
+    function _expectEmitProtocolFeesWithdrawn(address recipient, uint256 amount) internal virtual override {
+        _cheats.expectEmit(true, true, true, true, address(bullaFactoring));
+        emit IBullaFactoringV2_2.ProtocolFeesWithdrawn(recipient, amount);
+    }
+
+    function _expectEmitBullaDaoAddressChanged(address oldAddress, address newAddress) internal virtual override {
+        _cheats.expectEmit(true, true, true, true, address(bullaFactoring));
+        emit IBullaFactoringV2_2.BullaDaoAddressChanged(oldAddress, newAddress);
+    }
+
+    function _expectEmitProtocolFeeBpsChanged(uint16 oldBps, uint16 newBps) internal virtual override {
+        _cheats.expectEmit(true, true, true, true, address(bullaFactoring));
+        emit IBullaFactoringV2_2.ProtocolFeeBpsChanged(oldBps, newBps);
+    }
+
+    function _expectEmitDepositPermissionsChanged(address newPermissions) internal virtual override {
+        _cheats.expectEmit(true, true, true, true, address(bullaFactoring));
+        emit IBullaFactoringV2_2.DepositPermissionsChanged(newPermissions);
+    }
 
     // ============ Deployment and addresses ============
 

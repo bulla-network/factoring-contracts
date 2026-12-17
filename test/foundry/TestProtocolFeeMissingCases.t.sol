@@ -31,7 +31,7 @@ contract TestProtocolFeeMissingCases is CommonSetup {
 
     // ==================== PROTOCOL FEE RATE VALIDATION TESTS ====================
 
-    function testConstructorProtocolFeeValidation() public {
+    function testConstructorProtocolFeeValidation() public v2Only(V2Only.ProtocolFeeIsAnAnnualRate) {
         // Test constructor validation with invalid protocol fee rates
         PoolParams memory params = _defaultPoolParams();
         params.protocolFeeBps = 10001; // Invalid protocol fee > 100%
@@ -45,7 +45,7 @@ contract TestProtocolFeeMissingCases is CommonSetup {
         assertEq(_protocolFeeBps(), 10000, "Constructor should accept maximum valid protocol fee rate");
     }
 
-    function testSetProtocolFeeBps_MaximumValidRate() public {
+    function testSetProtocolFeeBps_MaximumValidRate() public v2Only(V2Only.ProtocolFeeIsAnAnnualRate) {
         uint16 maxValidRate = 10000; // 100%
         
         vm.startPrank(address(this));
@@ -57,7 +57,7 @@ contract TestProtocolFeeMissingCases is CommonSetup {
         assertEq(_protocolFeeBps(), maxValidRate);
     }
 
-    function testSetProtocolFeeBps_InvalidRateAboveMaximum() public {
+    function testSetProtocolFeeBps_InvalidRateAboveMaximum() public v2Only(V2Only.ProtocolFeeIsAnAnnualRate) {
         uint16 invalidRate = 10001; // > 100%
         
         vm.startPrank(bullaDao); // Only BullaDAO can set protocol fees
@@ -66,7 +66,7 @@ contract TestProtocolFeeMissingCases is CommonSetup {
         vm.stopPrank();
     }
 
-    function testSetProtocolFeeBps_BoundaryConditions() public {
+    function testSetProtocolFeeBps_BoundaryConditions() public v2Only(V2Only.ProtocolFeeIsAnAnnualRate) {
         // Test boundary conditions around maximum rate
         uint16[] memory testRates = new uint16[](3);
         testRates[0] = 9999;  // Just below maximum
@@ -159,7 +159,7 @@ contract TestProtocolFeeMissingCases is CommonSetup {
         uint256 totalRequired = fundedAmountGross;
         uint256 availableFunds = _totalAssets();
         
-        vm.expectRevert(abi.encodeWithSelector(PoolTypes.InsufficientFunds.selector, availableFunds, totalRequired));
+        _expectRevertInsufficientFunds(availableFunds, totalRequired);
         _fundInvoiceExpectRevert(invoiceId, upfrontBps, address(0));
         vm.stopPrank();
     }
@@ -225,7 +225,7 @@ contract TestProtocolFeeMissingCases is CommonSetup {
         vm.stopPrank();
     }
 
-    function testProtocolFeeRoundingBehavior() public {
+    function testProtocolFeeRoundingBehavior() public v2Only(V2Only.ProtocolFeeIsAnAnnualRate) {
         // Test various amounts to verify consistent rounding behavior
         uint256[] memory testAmounts = new uint256[](4);
         testAmounts[0] = 39; // Should result in 0 protocol fee with 25 bps
@@ -251,7 +251,7 @@ contract TestProtocolFeeMissingCases is CommonSetup {
 
     // ==================== MULTIPLE CONSECUTIVE PROTOCOL FEE CHANGES ====================
 
-    function testProtocolFeeRateChangeRollback() public {
+    function testProtocolFeeRateChangeRollback() public v2Only(V2Only.ProtocolFeeIsAnAnnualRate) {
         uint16 originalRate = protocolFeeBps;
         uint16 temporaryRate = 100; // 1%
         
@@ -295,12 +295,12 @@ contract TestProtocolFeeMissingCases is CommonSetup {
         
         // Try to withdraw when balance is zero
         vm.startPrank(bullaDao);
-        vm.expectRevert(abi.encodeWithSignature("NoFeesToWithdraw()"));
+        _expectRevertNoFeesToWithdraw();
         _withdrawProtocolFees();
         vm.stopPrank();
     }
 
-    function testWithdrawProtocolFeesUnauthorizedAccess() public {
+    function testWithdrawProtocolFeesUnauthorizedAccess() public v2Only(V2Only.FeeClaimsAreOpenToAnyCaller) {
         // Generate some protocol fees first
         uint256 invoiceAmount = 100000;
         vm.startPrank(bob);
@@ -381,14 +381,14 @@ contract TestProtocolFeeMissingCases is CommonSetup {
         
         // Second withdrawal should fail
         vm.startPrank(bullaDao);
-        vm.expectRevert(abi.encodeWithSignature("NoFeesToWithdraw()"));
+        _expectRevertNoFeesToWithdraw();
         _withdrawProtocolFees();
         vm.stopPrank();
     }
 
     // ==================== PROTOCOL FEE PRECISION AND CALCULATIONS ====================
 
-    function testProtocolFeeBalanceOverflowProtection() public {
+    function testProtocolFeeBalanceOverflowProtection() public v2Only(V2Only.ProtocolFeeIsAnAnnualRate) {
         // Test that protocol fee balance can handle large accumulated amounts
         uint256 largeInvoiceAmount = 1000000000; // 1B units
         
@@ -438,7 +438,7 @@ contract TestProtocolFeeMissingCases is CommonSetup {
         assertEq(_protocolFeeBalance(), 0, "Protocol fee balance should be zero after withdrawal");
     }
 
-    function testProtocolFeeCalculationPrecisionWithVariousBasisPoints() public {
+    function testProtocolFeeCalculationPrecisionWithVariousBasisPoints() public v2Only(V2Only.ProtocolFeeIsAnAnnualRate) {
         uint256 invoiceAmount = 1000000; // 1M for clear calculations
         uint16[] memory testBasisPoints = new uint16[](5);
         testBasisPoints[0] = 1;    // 0.01%

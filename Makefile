@@ -22,15 +22,13 @@ validate_pools :; yarn --silent validate:pools
 test   : validate_pools
 	forge test -vv --via-ir --no-match-path "**/Invariant.t.sol" --no-match-contract "Fork" --optimizer-runs 10 $(ARGS)
 # The carried suite (test/foundry/*.t.sol) against a V3 pool in the V2-equivalence configuration
-# (test/foundry/helpers/V3Fixture.sol), selected by the `v3` profile. The files skipped here call the
-# V2.2 pool directly and do not compile against V3; test/foundry/V3_ALLOWLIST.md lists them.
-V3_SKIP := TestQueueRoundingUnderflow TestRedemptionQueueOversizedRequest TestQueueIndexBug TestEmptyRedemptionGas \
-	TestRedemptionQueueStealing TestAutomaticRedemptionQueueProcessing TestRedemptionQueueLimit \
-	TestRedemptionQueueInsufficientFunds TestRedemptionQueueIntegration
-V3_TEST := forge test --via-ir --profile v3 --match-path "test/foundry/*.t.sol" --no-match-path "test/foundry/*/*" --optimizer-runs 10 --skip $(V3_SKIP) test/foundry/v3 test/foundry/predeploy test/foundry/fork test/foundry/FundManager test/foundry/utils
+# (test/foundry/helpers/V3Fixture.sol), selected by the `v3` profile. Tests of the V2.2 pool's own contracts
+# (test/foundry/v2) call it directly and are not built here. A test of something V3 does not do is marked
+# `v2Only(reason)` in the test and skipped; test/foundry/helpers/PoolFixture.sol states every intended difference.
+V3_TEST := forge test --via-ir --profile v3 --match-path "test/foundry/*.t.sol" --no-match-path "test/foundry/*/*" --optimizer-runs 10 --skip test/foundry/v2 test/foundry/v3 test/foundry/predeploy test/foundry/fork test/foundry/FundManager test/foundry/utils
 test_v3 :; $(V3_TEST) -vv $(ARGS)
-# Green when every test failing under V3 is in test/foundry/V3_ALLOWLIST.md and every entry there still fails
-test_v3_check :; $(V3_TEST) --json | node_modules/.bin/ts-node test/foundry/tools/check-v3-allowlist.ts
+# Green when no test fails on V3 and every `v2Only` test fails on V3 when it is run there
+test_v3_check :; node_modules/.bin/ts-node test/foundry/tools/check-v3-suite.ts $(V3_TEST)
 test_fork :; forge test -vv --via-ir --match-path "**/fork/**" --fork-url $(ETH_RPC_URL) --optimizer-runs 10 $(ARGS)
 test_invariant :; forge test -vvv --via-ir --match-path "**/Invariant.t.sol" --optimizer-runs 10 $(ARGS)
 test-s   :; forge test --match-test "testFuzz_OfferLoanNeverFailsNorGeneratesKickback" -vv --via-ir

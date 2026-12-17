@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.20;
 
-import "./CommonSetup.t.sol";
+import "../CommonSetup.t.sol";
 
 /// @title Regression test for processRedemptionQueue rounding underflow
 /// @notice Verifies that asset-based queued withdrawals don't revert when

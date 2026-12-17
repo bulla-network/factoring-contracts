@@ -10,6 +10,9 @@ import {IInvoiceProviderAdapterV2} from "contracts/interfaces/IInvoiceProviderAd
 import {IInvoiceProviderAdapterV3} from "contracts/interfaces/IInvoiceProviderAdapterV3.sol";
 import {IInvoiceFactoringModule} from "contracts/interfaces/IInvoiceFactoringModule.sol";
 import {IPoolCore} from "contracts/interfaces/IPoolCore.sol";
+import {ITrancheVault, VaultComplianceGate} from "contracts/interfaces/ITrancheVault.sol";
+import {ComplianceReasons} from "contracts/interfaces/IDepositPermissions.sol";
+import {IV3Errors, PoolRoles} from "contracts/interfaces/IV3Errors.sol";
 import {IRedemptionQueue} from "contracts/interfaces/IRedemptionQueue.sol";
 import {IFeeEscrow, Payees} from "contracts/interfaces/IFeeEscrow.sol";
 import {ProtocolLimits} from "contracts/interfaces/IProtocolRegistry.sol";
@@ -21,7 +24,7 @@ import {TrancheVault} from "contracts/pool/TrancheVault.sol";
 import {EmptyDemandBook} from "contracts/pool/EmptyDemandBook.sol";
 import {NoticeFifoQueue} from "contracts/NoticeFifoQueue.sol";
 import {InvoiceFactoringModule} from "contracts/InvoiceFactoringModule.sol";
-import {StoredApprovalsUnderwriter} from "contracts/underwriters/StoredApprovalsUnderwriter.sol";
+import {StoredApprovalsUnderwriter, UnderwriterRoles} from "contracts/underwriters/StoredApprovalsUnderwriter.sol";
 import {FeeEscrow} from "contracts/FeeEscrow.sol";
 import {ProtocolRegistry} from "contracts/ProtocolRegistry.sol";
 import {CashIdleVault} from "contracts/CashIdleVault.sol";
@@ -116,6 +119,101 @@ abstract contract V3Fixture is PoolFixture {
     uint256 private constant SETTINGS_INSURER_SLOT = 3;
     uint256 private constant ESCROW_ROLE_BALANCE_SLOT = 3;
     uint256 private constant MODULE_IMPAIRMENT_INFO_SLOT = 15;
+
+    // ============ Where V3 differs from V2.2 on purpose: the V3 side ============
+    // `PoolFixture` states each difference. None of the `_expect...` functions makes an external call.
+
+    /// @dev V3 skips a V2.2-only test and reports why. With the environment variable `V3_RUN_V2_ONLY=true` the test
+    ///      runs instead: `make test_v3_check` uses it to find a marker on a test that V3 passes.
+    modifier v2Only(V2Only reason) override {
+        if (!_cheats.envOr("V3_RUN_V2_ONLY", false)) _cheats.skip(true, _v2OnlyReason(reason));
+        _;
+    }
+
+    /// @dev The agreement version in `ComplianceRejected` is 0: the adapter exposes no `poolDocumentVersion`.
+    function _expectComplianceRejected(address account, uint8 gate) private {
+        _cheats.expectRevert(
+            abi.encodeWithSelector(
+                ITrancheVault.ComplianceRejected.selector, account, gate, ComplianceReasons.UNSPECIFIED, uint256(0)
+            )
+        );
+    }
+
+    function _expectRevertUnauthorizedDeposit(address, address receiver) internal virtual override {
+        _expectComplianceRejected(receiver, VaultComplianceGate.DEPOSIT);
+    }
+
+    function _expectRevertUnauthorizedSender(address account) internal virtual override {
+        _expectComplianceRejected(account, VaultComplianceGate.TRANSFER_FROM);
+    }
+
+    function _expectRevertUnauthorizedRecipient(address account) internal virtual override {
+        _expectComplianceRejected(account, VaultComplianceGate.TRANSFER_TO);
+    }
+
+    function _expectRevertNotUnderwriter(address caller) internal virtual override {
+        _cheats.expectRevert(
+            abi.encodeWithSelector(IV3Errors.Unauthorized.selector, caller, UnderwriterRoles.UNDERWRITER)
+        );
+    }
+
+    function _expectRevertNotOwner(address caller) internal virtual override {
+        _cheats.expectRevert(abi.encodeWithSelector(IV3Errors.Unauthorized.selector, caller, PoolRoles.OWNER));
+    }
+
+    function _expectRevertNotBullaDao(address caller) internal virtual override {
+        _cheats.expectRevert(abi.encodeWithSelector(IV3Errors.Unauthorized.selector, caller, PoolRoles.BULLA_DAO));
+    }
+
+    function _expectRevertInsufficientFunds(uint256 available, uint256 required) internal virtual override {
+        _cheats.expectRevert(
+            abi.encodeWithSelector(IPoolCore.InsufficientLiquidity.selector, required, available, uint256(0))
+        );
+    }
+
+    function _expectRevertZeroUnderwriter() internal virtual override {
+        _cheats.expectRevert(abi.encodeWithSelector(IV3Errors.ZeroAddress.selector));
+    }
+
+    /// @dev Nothing to expect: the claim pays 0 and returns.
+    function _expectRevertNoFeesToWithdraw() internal virtual override {}
+
+    /// @dev Nothing to expect: the call returns without effect.
+    function _expectRevertReconcileOfClosedInvoice() internal virtual override {}
+
+    function _expectEmitInvoiceApproved(
+        uint256 invoiceId,
+        uint256 validUntil,
+        PoolTypes.FeeParams memory feeParams,
+        uint256 initialInvoiceValue
+    ) internal virtual override {
+        _cheats.expectEmit(true, true, true, true, address(v3Underwriter));
+        emit StoredApprovalsUnderwriter.InvoiceApproved(
+            invoiceId, validUntil, feeParams.upfrontBps, feeParams.spreadBps, initialInvoiceValue
+        );
+    }
+
+    function _expectEmitProtocolFeesWithdrawn(address recipient, uint256 amount) internal virtual override {
+        _cheats.expectEmit(true, true, true, true, address(v3Escrow));
+        emit IFeeEscrow.PoolRoleClaimed(Payees.PROTOCOL_FEE, recipient, amount);
+    }
+
+    function _expectEmitBullaDaoAddressChanged(address, address newAddress) internal virtual override {
+        _cheats.expectEmit(true, true, true, true, address(v3Registry));
+        emit ProtocolRegistry.ProtocolFeeRecipientSet(newAddress);
+    }
+
+    function _expectEmitProtocolFeeBpsChanged(uint16, uint16 newBps) internal virtual override {
+        _cheats.expectEmit(true, true, true, true, address(v3Registry));
+        emit ProtocolRegistry.ProtocolFeeAprSet(newBps);
+    }
+
+    /// @dev The adapter is the next contract this test contract creates, in `_setDepositPermissions`.
+    function _expectEmitDepositPermissionsChanged(address) internal virtual override {
+        address adapter = _cheats.computeCreateAddress(address(this), _cheats.getNonce(address(this)));
+        _cheats.expectEmit(true, true, true, true, address(v3Vault));
+        emit ITrancheVault.DepositPermissionsChanged(adapter);
+    }
 
     // ============ Callers ============
 
