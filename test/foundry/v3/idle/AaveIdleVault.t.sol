@@ -69,9 +69,11 @@ contract AaveIdleVaultTest is Test {
         new AaveIdleVault(IERC20(address(0)), IAaveV3Pool(address(aave)));
         vm.expectRevert(IV3Errors.ZeroAddress.selector);
         new AaveIdleVault(IERC20(address(usdc)), IAaveV3Pool(address(0)));
-        // An asset the Aave Pool does not list has no aToken.
+        // An asset the Aave Pool does not list has no aToken. The token is deployed before the expectation:
+        // its creation is a call too, and the expectation is about the vault's.
+        IERC20 unlisted = IERC20(address(new MockUSDC()));
         vm.expectRevert(IV3Errors.ZeroAddress.selector);
-        new AaveIdleVault(IERC20(address(new MockUSDC())), IAaveV3Pool(address(aave)));
+        new AaveIdleVault(unlisted, IAaveV3Pool(address(aave)));
     }
 
     function test_constructor_readsTheATokenFromTheAavePool() public view {
