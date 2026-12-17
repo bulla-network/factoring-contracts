@@ -116,8 +116,10 @@ interface IUnderwriterModule {
     ///
     ///      Called with `invoiceId` 0 and the details of an invoice not created yet, it says
     ///      whether that invoice would be funded once it exists with those details. An
-    ///      implementation whose approvals are tied to an invoice id (stored approvals)
-    ///      answers `allowed == false` there. The answer commits nobody: the module's limits
+    ///      implementation whose approvals are tied to an invoice id (stored approvals) cannot
+    ///      tell that case from invoice 0 itself, which is a real invoice: it answers from the
+    ///      approval stored for invoice 0, so `allowed == false` unless there is one. The answer
+    ///      commits nobody: the module's limits
     ///      and configuration can change before the funding, and only an approval the module
     ///      accepts at funding (a signature, for the signed kind) is a commitment.
     ///

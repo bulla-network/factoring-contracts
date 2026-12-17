@@ -8,7 +8,7 @@ import {IPoolCore} from "../interfaces/IPoolCore.sol";
 import {IPoolSettings} from "../interfaces/IPoolSettings.sol";
 import {IProtocolRegistry, ProtocolLimits} from "../interfaces/IProtocolRegistry.sol";
 import {IFeeEscrow, Payees} from "../interfaces/IFeeEscrow.sol";
-import {IRedemptionQueueV3} from "../interfaces/IRedemptionQueueV3.sol";
+import {IRedemptionQueue} from "../interfaces/IRedemptionQueue.sol";
 import {ITrancheVault} from "../interfaces/ITrancheVault.sol";
 import {ICreditModule} from "../interfaces/ICreditModule.sol";
 import {PoolRoles} from "../interfaces/IV3Errors.sol";
@@ -235,8 +235,8 @@ abstract contract PoolCoreBase is IPoolCore {
         uint256 capital = _trancheCapital[uint256(Tranche.JUNIOR)];
         if (capital == 0) return 0;
         uint64 nowTs = uint64(block.timestamp);
-        uint256 shares = IRedemptionQueueV3(_queue).pendingSharesMaturingBy(Tranche.JUNIOR, nowTs)
-            - IRedemptionQueueV3(_queue).pendingSwitchSharesMaturingBy(nowTs);
+        uint256 shares = IRedemptionQueue(_queue).pendingSharesMaturingBy(Tranche.JUNIOR, nowTs)
+            - IRedemptionQueue(_queue).pendingSwitchSharesMaturingBy(nowTs);
         if (shares == 0) return 0;
         value = shares * capital / ITrancheVault(vault).totalSupply();
     }

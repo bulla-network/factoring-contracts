@@ -260,7 +260,7 @@ interface ITrancheVault is IERC4626, IERC20Permit, IERC5267, IERC165, IV3Errors 
     ///      Effects: `shares` move from `owner` to the vault (OpenZeppelin's
     ///      `ERC20InsufficientBalance` if `owner` holds fewer) and `escrowedShares[owner]` rises
     ///      by `shares`; the queue records the request, which waits for the longer of the
-    ///      notice period and `minDelay` (`IRedemptionQueueV3.requestRedeem` gives the exact
+    ///      notice period and `minDelay` (`IRedemptionQueue.requestRedeem` gives the exact
     ///      `matureAt`); emits `RedeemRequest`.
     ///      The move is not a transfer between holders: no deposit permission is checked, and
     ///      no reward hook call is made, so for a reward distributor the shares stay the
@@ -411,7 +411,7 @@ interface ITrancheVault is IERC4626, IERC20Permit, IERC5267, IERC165, IV3Errors 
     ///         `controller`, after the notice period. Exists on the Junior vault only.
     /// @dev Leaving Junior removes first-loss cover, so this direction waits like an exit: the
     ///      request is queued with the Junior redemption requests and matures like them
-    ///      (`IRedemptionQueueV3.requestSwitch`). It is not an ERC-7540 redemption: nothing is
+    ///      (`IRedemptionQueue.requestSwitch`). It is not an ERC-7540 redemption: nothing is
     ///      redeemed and there is nothing to claim.
     ///
     ///      Authorization, custody, `minDelay` and `idempotencyKey` are those of `requestRedeem`:

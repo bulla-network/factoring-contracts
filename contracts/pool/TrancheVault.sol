@@ -18,7 +18,7 @@ import {ITrancheVault, VaultComplianceGate, VaultRoles} from "../interfaces/ITra
 import {IPoolCore} from "../interfaces/IPoolCore.sol";
 import {IPoolSettings} from "../interfaces/IPoolSettings.sol";
 import {IDemandBook} from "../interfaces/IDemandBook.sol";
-import {IRedemptionQueueV3} from "../interfaces/IRedemptionQueueV3.sol";
+import {IRedemptionQueue} from "../interfaces/IRedemptionQueue.sol";
 import {IDepositPermissions} from "../interfaces/IDepositPermissions.sol";
 import {IRewardHook} from "../interfaces/IRewardHook.sol";
 import {PoolRoles} from "../interfaces/IV3Errors.sol";
@@ -288,12 +288,12 @@ contract TrancheVault is ITrancheVault, ERC20, Nonces, Initializable {
 
     /// @inheritdoc IERC4626
     function maxWithdraw(address controller) external view returns (uint256) {
-        return IRedemptionQueueV3(_queue).claimableAssets(_tranche, controller);
+        return IRedemptionQueue(_queue).claimableAssets(_tranche, controller);
     }
 
     /// @inheritdoc IERC4626
     function maxRedeem(address controller) external view returns (uint256) {
-        return IRedemptionQueueV3(_queue).claimableShares(_tranche, controller);
+        return IRedemptionQueue(_queue).claimableShares(_tranche, controller);
     }
 
     /// @inheritdoc IERC4626
@@ -314,9 +314,9 @@ contract TrancheVault is ITrancheVault, ERC20, Nonces, Initializable {
         returns (uint256 shares)
     {
         _checkClaimer(controller, receiver);
-        uint256 max = IRedemptionQueueV3(_queue).claimableAssets(_tranche, controller);
+        uint256 max = IRedemptionQueue(_queue).claimableAssets(_tranche, controller);
         if (assets > max) revert ERC4626ExceededMaxWithdraw(controller, assets, max);
-        shares = IRedemptionQueueV3(_queue).claimAssets(controller, receiver, assets);
+        shares = IRedemptionQueue(_queue).claimAssets(controller, receiver, assets);
         emit Withdraw(msg.sender, receiver, controller, assets, shares);
     }
 
@@ -328,9 +328,9 @@ contract TrancheVault is ITrancheVault, ERC20, Nonces, Initializable {
         returns (uint256 assets)
     {
         _checkClaimer(controller, receiver);
-        uint256 max = IRedemptionQueueV3(_queue).claimableShares(_tranche, controller);
+        uint256 max = IRedemptionQueue(_queue).claimableShares(_tranche, controller);
         if (shares > max) revert ERC4626ExceededMaxRedeem(controller, shares, max);
-        assets = IRedemptionQueueV3(_queue).claimShares(controller, receiver, shares);
+        assets = IRedemptionQueue(_queue).claimShares(controller, receiver, shares);
         emit Withdraw(msg.sender, receiver, controller, assets, shares);
     }
 
@@ -357,25 +357,25 @@ contract TrancheVault is ITrancheVault, ERC20, Nonces, Initializable {
 
     /// @inheritdoc ITrancheVault
     function pendingRedeemRequest(uint256 requestId, address controller) external view returns (uint256) {
-        (IRedemptionQueueV3.RedeemRequestInfo memory r, bool found) = _findRequest(requestId, controller);
+        (IRedemptionQueue.RedeemRequestInfo memory r, bool found) = _findRequest(requestId, controller);
         return found && !r.isSwitch ? r.pendingShares : 0;
     }
 
     /// @inheritdoc ITrancheVault
     function claimableRedeemRequest(uint256 requestId, address controller) external view returns (uint256) {
-        (IRedemptionQueueV3.RedeemRequestInfo memory r, bool found) = _findRequest(requestId, controller);
+        (IRedemptionQueue.RedeemRequestInfo memory r, bool found) = _findRequest(requestId, controller);
         return found ? r.settledShares : 0;
     }
 
     /// @inheritdoc ITrancheVault
     function pendingSwitchRequest(uint256 requestId, address controller) external view returns (uint256) {
-        (IRedemptionQueueV3.RedeemRequestInfo memory r, bool found) = _findRequest(requestId, controller);
+        (IRedemptionQueue.RedeemRequestInfo memory r, bool found) = _findRequest(requestId, controller);
         return found && r.isSwitch ? r.pendingShares : 0;
     }
 
     /// @inheritdoc ITrancheVault
     function cancelRedeemRequest(uint256 requestId) external nonReentrant returns (uint256 sharesReturned) {
-        IRedemptionQueueV3 q = IRedemptionQueueV3(_queue);
+        IRedemptionQueue q = IRedemptionQueue(_queue);
         _checkControllerOrOperator(q.getRequest(requestId).controller);
         address owner;
         (owner, sharesReturned) = q.cancelRedeemRequest(requestId);
@@ -390,7 +390,7 @@ contract TrancheVault is ITrancheVault, ERC20, Nonces, Initializable {
 
     /// @inheritdoc ITrancheVault
     function claimRedeem(uint256 requestId, address receiver) external nonReentrant returns (uint256 assets) {
-        IRedemptionQueueV3 q = IRedemptionQueueV3(_queue);
+        IRedemptionQueue q = IRedemptionQueue(_queue);
         address controller = q.getRequest(requestId).controller;
         _checkClaimer(controller, receiver);
         uint256 shares;
@@ -668,7 +668,7 @@ contract TrancheVault is ITrancheVault, ERC20, Nonces, Initializable {
         ERC20._update(owner, address(this), shares);
         _escrowed[owner] += shares;
 
-        (requestId,) = IRedemptionQueueV3(_queue).requestRedeem(owner, controller, shares, minDelay);
+        (requestId,) = IRedemptionQueue(_queue).requestRedeem(owner, controller, shares, minDelay);
         if (key != bytes32(0)) _requestIdByKey[owner][key] = requestId;
         emit RedeemRequest(controller, owner, requestId, msg.sender, shares);
 
@@ -687,9 +687,9 @@ contract TrancheVault is ITrancheVault, ERC20, Nonces, Initializable {
     function _findRequest(uint256 requestId, address controller)
         private
         view
-        returns (IRedemptionQueueV3.RedeemRequestInfo memory r, bool found)
+        returns (IRedemptionQueue.RedeemRequestInfo memory r, bool found)
     {
-        try IRedemptionQueueV3(_queue).getRequest(requestId) returns (IRedemptionQueueV3.RedeemRequestInfo memory info) {
+        try IRedemptionQueue(_queue).getRequest(requestId) returns (IRedemptionQueue.RedeemRequestInfo memory info) {
             r = info;
             found = info.controller == controller && info.tranche == _tranche;
         } catch {}

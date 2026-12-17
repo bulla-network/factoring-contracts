@@ -29,7 +29,7 @@ contract TestTransferRestrictions is CommonSetup {
         uint256 shares = _depositAs(alice, DEPOSIT_AMOUNT);
 
         vm.startPrank(alice);
-        vm.expectRevert(abi.encodeWithSignature("UnauthorizedTransfer(address)", charlie));
+        _expectRevertUnauthorizedRecipient(charlie);
         _shareToken().transfer(charlie, shares);
         vm.stopPrank();
     }
@@ -41,7 +41,7 @@ contract TestTransferRestrictions is CommonSetup {
         depositPermissions.disallow(alice);
 
         vm.startPrank(alice);
-        vm.expectRevert(abi.encodeWithSignature("UnauthorizedTransfer(address)", alice));
+        _expectRevertUnauthorizedSender(alice);
         _shareToken().transfer(bob, shares);
         vm.stopPrank();
     }
@@ -73,7 +73,7 @@ contract TestTransferRestrictions is CommonSetup {
 
         // bob tries to transfer alice's shares to charlie (unapproved)
         vm.startPrank(bob);
-        vm.expectRevert(abi.encodeWithSignature("UnauthorizedTransfer(address)", charlie));
+        _expectRevertUnauthorizedRecipient(charlie);
         _shareToken().transferFrom(alice, charlie, shares);
         vm.stopPrank();
     }
@@ -111,7 +111,7 @@ contract TestTransferRestrictions is CommonSetup {
     function testDepositToUnapprovedReceiverReverts() public {
         // alice is approved, charlie is not — alice cannot mint shares to charlie
         vm.startPrank(alice);
-        vm.expectRevert(abi.encodeWithSignature("UnauthorizedDeposit(address)", charlie));
+        _expectRevertUnauthorizedDeposit(charlie, charlie);
         _deposit(DEPOSIT_AMOUNT, charlie);
         vm.stopPrank();
     }
@@ -123,7 +123,7 @@ function testRemovedUserCannotTransfer() public {
         depositPermissions.disallow(bob);
 
         vm.startPrank(bob);
-        vm.expectRevert(abi.encodeWithSignature("UnauthorizedTransfer(address)", bob));
+        _expectRevertUnauthorizedSender(bob);
         _shareToken().transfer(alice, shares);
         vm.stopPrank();
     }

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.20;
 
-import "./CommonSetup.t.sol";
+import "../CommonSetup.t.sol";
 import {IRedemptionQueue} from "test/reference/v2_2/interfaces/IRedemptionQueue.sol";
 import {CreateClaimApprovalType} from "bulla-contracts-v2/src/types/Types.sol";
-import {EIP712Helper} from "./utils/EIP712Helper.sol";
+import {EIP712Helper} from "../utils/EIP712Helper.sol";
 
 /**
  * @title TestRedemptionQueueIntegration

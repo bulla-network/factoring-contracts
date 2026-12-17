@@ -36,7 +36,9 @@ contract PoolCore is Initializable, PoolIdle, PoolSettlement, PoolCreditModules 
     /// @param demandBook The pool's demand book.
     /// @param registry The protocol registry.
     /// @param creditModule The credit module ACTIVE from creation: a clone of an implementation
-    ///        the registry allows, whose `poolCore()` is this contract.
+    ///        the registry allows. PoolCore is initialized first and the module right after,
+    ///        reading its wiring from PoolCore, so its `poolCore()` is not read here; a module
+    ///        proposed later (`proposeCreditModule`) must already name this PoolCore.
     /// @param bounds The immutable bounds; `recoveryStartBps` must be 0 until DEV-3252.
     /// @dev The Senior vault and the reward distributor are not fields yet: DEV-3252 adds them
     ///      with the code that uses them.

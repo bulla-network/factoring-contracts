@@ -10,12 +10,6 @@ import {IPoolSettings} from "../interfaces/IPoolSettings.sol";
 import {IV3Errors, PoolRoles} from "../interfaces/IV3Errors.sol";
 import {Permissions} from "../Permissions.sol";
 
-/// @notice The carried V2.2 getter of the invoice module this underwriter module reads its
-///         adapter from. The carve (DEV-3250) merges it into `IInvoiceFactoringModule`.
-interface IInvoiceAdapterSource {
-    function invoiceProviderAdapter() external view returns (IInvoiceProviderAdapterV3);
-}
-
 /// @notice Role ids this module names in `IV3Errors.Unauthorized`.
 library UnderwriterRoles {
     /// @dev The underwriter address of a `StoredApprovalsUnderwriter` (`underwriter()`).
@@ -202,7 +196,7 @@ contract StoredApprovalsUnderwriter is IUnderwriterModule, IV3Errors {
     ///      `block.timestamp + approvalDuration`, over any earlier one, and emits
     ///      `InvoiceApproved`.
     function approveInvoices(ApproveInvoiceParams[] calldata params) external onlyUnderwriter {
-        IInvoiceProviderAdapterV3 adapter = IInvoiceAdapterSource(creditModule).invoiceProviderAdapter();
+        IInvoiceProviderAdapterV3 adapter = IInvoiceFactoringModule(creditModule).invoiceProviderAdapter();
         for (uint256 i = 0; i < params.length; i++) {
             _approveInvoice(params[i], adapter);
         }
@@ -224,9 +218,8 @@ contract StoredApprovalsUnderwriter is IUnderwriterModule, IV3Errors {
         if (invoiceSnapshot.creditor == creditModule) revert InvoiceAlreadyFunded();
         (uint256 invoiceAmount, uint256 paidAmount) = _v2Amounts(invoiceSnapshot);
 
-        uint256 _initialInvoiceValue = params.initialInvoiceValueOverride != 0
-            ? params.initialInvoiceValueOverride
-            : invoiceAmount - paidAmount;
+        uint256 _initialInvoiceValue =
+            params.initialInvoiceValueOverride != 0 ? params.initialInvoiceValueOverride : invoiceAmount - paidAmount;
 
         _approvals[params.invoiceId] = StoredApproval({
             approved: true,
@@ -247,7 +240,7 @@ contract StoredApprovalsUnderwriter is IUnderwriterModule, IV3Errors {
     /// @inheritdoc IUnderwriterModule
     /// @dev Returns the stored terms and deletes the approval. Refusals, in this order (the
     ///      V2.2 order of `fundInvoices`, less the checks that are the credit module's):
-    ///      `UnauthorizedFactoring`, `InvoiceNotApproved` (also for invoice id 0),
+    ///      `UnauthorizedFactoring`, `InvoiceNotApproved`,
     ///      `ApprovalExpired`, `InvoicePaidAmountChanged`, `InvoiceCreditorChanged`,
     ///      `UnauthorizedReceiverAddress`. `data` is not read.
     function underwrite(Request calldata request, bytes calldata) external returns (Terms memory terms) {
@@ -259,8 +252,11 @@ contract StoredApprovalsUnderwriter is IUnderwriterModule, IV3Errors {
     }
 
     /// @inheritdoc IUnderwriterModule
-    /// @dev Makes the decision of `underwrite` with the same code. Answers `allowed == false`
-    ///      (`InvoiceNotApproved`) for invoice id 0.
+    /// @dev Makes the decision of `underwrite` with the same code. Invoice id 0 is an invoice
+    ///      like any other (the first a new BullaClaim issues) and is funded when an approval is
+    ///      stored for it, as in V2.2; so a preview for an invoice not created yet, which also
+    ///      carries id 0, is answered from the approval stored for invoice 0: `allowed == false`
+    ///      (`InvoiceNotApproved`) unless there is one.
     function previewUnderwrite(Request calldata request, bytes calldata)
         external
         view
@@ -279,7 +275,7 @@ contract StoredApprovalsUnderwriter is IUnderwriterModule, IV3Errors {
         }
 
         StoredApproval memory approval = _approvals[request.invoiceId];
-        if (request.invoiceId == 0 || !approval.approved) {
+        if (!approval.approved) {
             return (terms, abi.encodeWithSelector(InvoiceNotApproved.selector));
         }
         if (block.timestamp > approval.validUntil) return (terms, abi.encodeWithSelector(ApprovalExpired.selector));

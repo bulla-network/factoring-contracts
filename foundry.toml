@@ -21,11 +21,35 @@ remappings = [
     'hardhat-deploy/=node_modules/hardhat-deploy/',
     'hardhat/=node_modules/hardhat/',
     'bulla-contracts-v2/=node_modules/@bulla/contracts-v2',
-    'solmate/=lib/solmate/src'
+    'solmate/=lib/solmate/src',
+    # The pool the carried suite (test/foundry/*.t.sol) runs against: V2.2 here, V3 in [profile.v3]
+    'active-pool-fixture/=test/foundry/helpers/active/v2/'
 ]
 
 [profile.test]
 optimizer_runs = 10
+
+# The carried suite against a V3 pool (test/foundry/helpers/V3Fixture.sol): `make test_v3`.
+# Same settings as `test`, its own build folders, and `active-pool-fixture/` mapped to the V3 fixture.
+[profile.v3]
+optimizer_runs = 10
+out = 'artifacts/foundry-v3'
+cache_path = 'cache/foundry-v3'
+remappings = [
+    'contracts/=contracts/',
+    '@ensdomains/=node_modules/@ensdomains/',
+    '@gnosis.pm/=node_modules/@gnosis.pm/',
+    '@openzeppelin/=node_modules/@openzeppelin/',
+    'openzeppelin-contracts/=node_modules/@openzeppelin/',
+    'ds-test/=lib/forge-std/lib/ds-test/src/',
+    'eth-gas-reporter/=node_modules/eth-gas-reporter/',
+    'forge-std/=lib/forge-std/src/',
+    'hardhat-deploy/=node_modules/hardhat-deploy/',
+    'hardhat/=node_modules/hardhat/',
+    'bulla-contracts-v2/=node_modules/@bulla/contracts-v2',
+    'solmate/=lib/solmate/src',
+    'active-pool-fixture/=test/foundry/helpers/active/v3/'
+]
 
 # See more config options https://github.com/foundry-rs/foundry/tree/master/config
 

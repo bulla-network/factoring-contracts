@@ -1,23 +1,24 @@
 // SPDX-License-Identifier: BUSL-1.1
 pragma solidity ^0.8.20;
 
+import {Vm} from "forge-std/Vm.sol";
+import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {IERC20Metadata} from "@openzeppelin/contracts/token/ERC20/extensions/IERC20Metadata.sol";
 import {BullaFactoringV2_2} from "test/reference/v2_2/BullaFactoring.sol";
 import {IBullaFactoringV2_2} from "test/reference/v2_2/interfaces/IBullaFactoring.sol";
 import {IInvoiceProviderAdapterV2} from "contracts/interfaces/IInvoiceProviderAdapter.sol";
-import {IInvoiceProviderAdapterV2 as ReferenceInvoiceProviderAdapterV2} from "test/reference/v2_2/interfaces/IInvoiceProviderAdapter.sol";
 import {IRedemptionQueue} from "test/reference/v2_2/interfaces/IRedemptionQueue.sol";
 import {Permissions} from "contracts/Permissions.sol";
-import {Permissions as ReferencePermissions} from "test/reference/v2_2/Permissions.sol";
 import {PoolFixture} from "./PoolFixture.sol";
+import {V2ReferenceCasts} from "./V2ReferenceCasts.sol";
 import {PoolTypes} from "./PoolTypes.sol";
 
 /// @notice `PoolFixture` on the frozen, byte-identical V2.2 reference copy under `test/reference/v2_2/`: one contract
 ///         is the vault, the credit module and the custodian.
 /// @dev Every function is the direct call it replaced in the test files, so the external call sequence of a test is
 ///      what it was before the seam.
-abstract contract V2Fixture is PoolFixture {
+abstract contract V2Fixture is PoolFixture, V2ReferenceCasts {
     /// @dev The concrete V2.2 pool. Only test files that are V2.2-specific (redemption queue, insurance, fund
     ///      manager, GHO facilitator) may use it; everything else goes through `PoolFixture`.
     BullaFactoringV2_2 public bullaFactoring;
@@ -25,14 +26,96 @@ abstract contract V2Fixture is PoolFixture {
     /// @dev The pool's asset, kept here so the asset helpers below make a single external call.
     IERC20 private _poolAsset;
 
-    /// @notice Reinterprets a `contracts/` adapter handle as the reference copy's adapter type through `address`.
-    function _v2(IInvoiceProviderAdapterV2 adapter) internal pure returns (ReferenceInvoiceProviderAdapterV2) {
-        return ReferenceInvoiceProviderAdapterV2(address(adapter));
+    Vm private constant _cheats = Vm(address(uint160(uint256(keccak256("hevm cheat code")))));
+
+    // ============ Where V3 differs from V2.2 on purpose: the V2.2 side ============
+    // What each function expects of V3 is stated in `PoolFixture` and written in `V3Fixture`.
+
+    /// @dev V2.2 runs every carried test.
+    modifier v2Only(V2Only) override {
+        _;
     }
 
-    /// @notice Reinterprets a `contracts/` permissions handle as the reference copy's permissions type through `address`.
-    function _v2(Permissions permissions) internal pure returns (ReferencePermissions) {
-        return ReferencePermissions(address(permissions));
+    function _expectRevertUnauthorizedDeposit(address refused, address) internal virtual override {
+        _cheats.expectRevert(abi.encodeWithSelector(PoolTypes.UnauthorizedDeposit.selector, refused));
+    }
+
+    function _expectRevertUnauthorizedSender(address account) internal virtual override {
+        _cheats.expectRevert(abi.encodeWithSelector(PoolTypes.UnauthorizedTransfer.selector, account));
+    }
+
+    function _expectRevertUnauthorizedRecipient(address account) internal virtual override {
+        _cheats.expectRevert(abi.encodeWithSelector(PoolTypes.UnauthorizedTransfer.selector, account));
+    }
+
+    function _expectRevertNotUnderwriter(address) internal virtual override {
+        _cheats.expectRevert(abi.encodeWithSelector(PoolTypes.CallerNotUnderwriter.selector));
+    }
+
+    function _expectRevertNotOwner(address caller) internal virtual override {
+        _cheats.expectRevert(abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, caller));
+    }
+
+    function _expectRevertNotBullaDao(address) internal virtual override {
+        _cheats.expectRevert(abi.encodeWithSelector(PoolTypes.CallerNotBullaDao.selector));
+    }
+
+    function _expectRevertInsufficientFunds(uint256 available, uint256 required) internal virtual override {
+        _cheats.expectRevert(abi.encodeWithSelector(PoolTypes.InsufficientFunds.selector, available, required));
+    }
+
+    function _expectRevertZeroUnderwriter() internal virtual override {
+        _cheats.expectRevert(abi.encodeWithSelector(PoolTypes.InvalidAddress.selector));
+    }
+
+    function _expectRevertNoFeesToWithdraw() internal virtual override {
+        _cheats.expectRevert(abi.encodeWithSelector(PoolTypes.NoFeesToWithdraw.selector));
+    }
+
+    function _expectRevertReconcileOfClosedInvoice() internal virtual override {
+        _cheats.expectRevert();
+    }
+
+    function _expectEmitInvoiceApproved(
+        uint256 invoiceId,
+        uint256 validUntil,
+        PoolTypes.FeeParams memory feeParams,
+        uint256
+    ) internal virtual override {
+        _cheats.expectEmit(true, true, true, true, address(bullaFactoring));
+        emit IBullaFactoringV2_2.InvoiceApproved(
+            invoiceId,
+            validUntil,
+            IBullaFactoringV2_2.FeeParams({
+                targetYieldBps: feeParams.targetYieldBps,
+                spreadBps: feeParams.spreadBps,
+                upfrontBps: feeParams.upfrontBps,
+                protocolFeeBps: feeParams.protocolFeeBps,
+                adminFeeBps: feeParams.adminFeeBps,
+                impairmentGrossGainBps: feeParams.impairmentGrossGainBps,
+                recoveryProfitRatioBps: feeParams.recoveryProfitRatioBps
+            })
+        );
+    }
+
+    function _expectEmitProtocolFeesWithdrawn(address recipient, uint256 amount) internal virtual override {
+        _cheats.expectEmit(true, true, true, true, address(bullaFactoring));
+        emit IBullaFactoringV2_2.ProtocolFeesWithdrawn(recipient, amount);
+    }
+
+    function _expectEmitBullaDaoAddressChanged(address oldAddress, address newAddress) internal virtual override {
+        _cheats.expectEmit(true, true, true, true, address(bullaFactoring));
+        emit IBullaFactoringV2_2.BullaDaoAddressChanged(oldAddress, newAddress);
+    }
+
+    function _expectEmitProtocolFeeBpsChanged(uint16 oldBps, uint16 newBps) internal virtual override {
+        _cheats.expectEmit(true, true, true, true, address(bullaFactoring));
+        emit IBullaFactoringV2_2.ProtocolFeeBpsChanged(oldBps, newBps);
+    }
+
+    function _expectEmitDepositPermissionsChanged(address newPermissions) internal virtual override {
+        _cheats.expectEmit(true, true, true, true, address(bullaFactoring));
+        emit IBullaFactoringV2_2.DepositPermissionsChanged(newPermissions);
     }
 
     // ============ Deployment and addresses ============
@@ -414,10 +497,14 @@ abstract contract V2Fixture is PoolFixture {
         bullaFactoring.setFactoringPermissions(newFactoringPermissions);
     }
 
-    // ============ V2.2 only: redemption queue ============
+    // ============ Redemption queue ============
 
-    function _redemptionQueue() internal view virtual override returns (IRedemptionQueue) {
-        return bullaFactoring.getRedemptionQueue();
+    function _redemptionQueue() internal view virtual override returns (address) {
+        return address(bullaFactoring.getRedemptionQueue());
+    }
+
+    function _isRedemptionQueueEmpty() internal view virtual override returns (bool) {
+        return bullaFactoring.getRedemptionQueue().isQueueEmpty();
     }
 
     function _processRedemptionQueue() internal virtual override {

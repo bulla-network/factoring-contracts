@@ -4,7 +4,7 @@ pragma solidity ^0.8.20;
 import {Test} from "forge-std/Test.sol";
 import {Clones} from "@openzeppelin/contracts/proxy/Clones.sol";
 import {NoticeFifoQueue} from "contracts/NoticeFifoQueue.sol";
-import {IRedemptionQueueV3} from "contracts/interfaces/IRedemptionQueueV3.sol";
+import {IRedemptionQueue} from "contracts/interfaces/IRedemptionQueue.sol";
 import {Tranche} from "contracts/interfaces/V3Types.sol";
 import {
     QueueMockAsset, QueueMockSettings, QueueMockVault, QueueMockPoolCore
@@ -83,7 +83,7 @@ abstract contract QueueTestBase is Test {
         asset.mint(address(core), assets);
     }
 
-    function _req(uint256 id) internal view returns (IRedemptionQueueV3.RedeemRequestInfo memory) {
+    function _req(uint256 id) internal view returns (IRedemptionQueue.RedeemRequestInfo memory) {
         return queue.getRequest(id);
     }
 

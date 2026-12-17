@@ -7,7 +7,7 @@ import {IPoolCore} from "../interfaces/IPoolCore.sol";
 import {IPoolSettings} from "../interfaces/IPoolSettings.sol";
 import {IDemandBook} from "../interfaces/IDemandBook.sol";
 import {ITrancheVault} from "../interfaces/ITrancheVault.sol";
-import {IRedemptionQueueV3} from "../interfaces/IRedemptionQueueV3.sol";
+import {IRedemptionQueue} from "../interfaces/IRedemptionQueue.sol";
 import {PoolRoles} from "../interfaces/IV3Errors.sol";
 import {Tranche} from "../interfaces/V3Types.sol";
 import {PoolCoreBase} from "./PoolCoreBase.sol";
@@ -85,7 +85,7 @@ abstract contract PoolCapital is PoolCoreBase {
         uint256 reserved = _maturedUnsettledValue();
         available = available > reserved ? available - reserved : 0;
         if (principal > available) {
-            revert InsufficientLiquidity(principal, available, IRedemptionQueueV3(_queue).nextMaturityDay());
+            revert InsufficientLiquidity(principal, available, IRedemptionQueue(_queue).nextMaturityDay());
         }
 
         uint256 drawnAfter = _drawnCapital + principal;

@@ -3,7 +3,7 @@ pragma solidity 0.8.30;
 
 import {IPoolCore} from "../interfaces/IPoolCore.sol";
 import {IProtocolRegistry} from "../interfaces/IProtocolRegistry.sol";
-import {IRedemptionQueueV3} from "../interfaces/IRedemptionQueueV3.sol";
+import {IRedemptionQueue} from "../interfaces/IRedemptionQueue.sol";
 import {ICreditModule} from "../interfaces/ICreditModule.sol";
 import {PoolCoreBase} from "./PoolCoreBase.sol";
 
@@ -43,9 +43,9 @@ abstract contract PoolCreditModules is PoolCoreBase {
     /// @inheritdoc IPoolCore
     function proposeCreditModule(address module) external lock {
         _onlyOwner();
-        _checkModule(module);
+        _checkModule(module, true);
         uint64 activatableAt =
-            uint64(block.timestamp) + _bounds.changeDelay + IRedemptionQueueV3(_queue).noticePeriod();
+            uint64(block.timestamp) + _bounds.changeDelay + IRedemptionQueue(_queue).noticePeriod();
         _modules[module] = ModuleRecord(CreditModuleStatus.PENDING, activatableAt);
         _moduleList.push(module);
         emit CreditModuleProposed(module, activatableAt);
@@ -104,17 +104,19 @@ abstract contract PoolCreditModules is PoolCoreBase {
     // Internal
     // ------------------------------------------------------------------
 
-    /// @dev Registers the module the pool is created with, ACTIVE from creation.
+    /// @dev Registers the module the pool is created with, ACTIVE from creation. PoolCore is
+    ///      initialized before the module, so the module's `poolCore()` is not read.
     function _registerInitialModule(address module) internal {
-        _checkModule(module);
+        _checkModule(module, false);
         _modules[module] = ModuleRecord(CreditModuleStatus.ACTIVE, uint64(block.timestamp));
         _moduleList.push(module);
         emit CreditModuleStatusChanged(module, CreditModuleStatus.ACTIVE);
     }
 
     /// @dev A module must be new (status NONE; a retired module cannot come back), an EIP-1167
-    ///      clone of an implementation the registry allows, and lend from this PoolCore.
-    function _checkModule(address module) internal view {
+    ///      clone of an implementation the registry allows, and, with `checkPoolCore`, lend from
+    ///      this PoolCore.
+    function _checkModule(address module, bool checkPoolCore) internal view {
         if (module == address(0)) revert ZeroAddress();
         CreditModuleStatus status = _modules[module].status;
         if (status != CreditModuleStatus.NONE) revert CreditModuleNotActive(module, status);
@@ -122,7 +124,7 @@ abstract contract PoolCreditModules is PoolCoreBase {
         if (
             implementation == address(0)
                 || !IProtocolRegistry(_registry).isCreditModuleImplementationAllowed(implementation)
-                || ICreditModule(module).poolCore() != address(this)
+                || (checkPoolCore && ICreditModule(module).poolCore() != address(this))
         ) revert NotAllowlisted(module);
     }
 }

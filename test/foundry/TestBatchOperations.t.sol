@@ -162,7 +162,7 @@ contract TestBatchOperations is CommonSetup {
 
         // alice is not the underwriter
         vm.prank(alice);
-        vm.expectRevert(abi.encodeWithSignature("CallerNotUnderwriter()"));
+        _expectRevertNotUnderwriter(alice);
         _approveInvoices(params);
     }
 

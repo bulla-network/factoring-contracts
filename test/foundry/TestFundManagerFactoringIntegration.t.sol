@@ -145,7 +145,7 @@ contract TestFundManagerFactoringIntegration is CommonSetup {
         
         vm.prank(bob);
         // fundedAmountGross now includes protocol fee: 80000 * 1e6 * 8000 / 10000 = 64000 * 1e6
-        vm.expectRevert(abi.encodeWithSelector(PoolTypes.InsufficientFunds.selector, 0, 64000000000));
+        _expectRevertInsufficientFunds(0, 64000000000);
         _fundInvoiceExpectRevert(invoiceId, 8000, address(0));
         
         // Capital call to fund the pool
@@ -363,7 +363,7 @@ contract TestFundManagerFactoringIntegration is CommonSetup {
         
         // Capital call should fail due to lack of permissions
         vm.prank(capitalCaller);
-        vm.expectRevert(abi.encodeWithSelector(PoolTypes.UnauthorizedDeposit.selector, address(fundManager))); // Should revert due to unauthorized deposit
+        _expectRevertUnauthorizedDeposit(address(fundManager), investor1);
         fundManager.capitalCall(INVESTOR1_COMMITMENT);
         
         // Re-enable permissions

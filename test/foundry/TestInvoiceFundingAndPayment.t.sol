@@ -103,7 +103,7 @@ contract TestInvoiceFundingAndPayment is CommonSetup {
     }
 
 
-    function testDisperseKickbackAmount() public {
+    function testDisperseKickbackAmount() public v2Only(V2Only.KickbackIsOwedNotPaid) {
         uint256 initialDeposit = 900;
         vm.startPrank(alice);
         _deposit(initialDeposit, alice);
@@ -477,7 +477,7 @@ contract TestInvoiceFundingAndPayment is CommonSetup {
         assertEq(realizedSpread2, 0, "Realized spread should be 0 for 0% spread");
     }
 
-    function testDepositAndRedeemPermissionsAreDifferent() public {
+    function testDepositAndRedeemPermissionsAreDifferent() public v2Only(V2Only.NoRedeemPermissions) {
         address depositor = makeAddr("depositor");
         address redeemer = makeAddr("redeemer");
         uint256 depositAmount = 100000;
@@ -543,7 +543,7 @@ contract TestInvoiceFundingAndPayment is CommonSetup {
         assertEq(asset.balanceOf(redeemer), depositAmount, "Redeemer should receive the deposited amount back");
     }
 
-    function testCanChangeDepositAndRedeemPermissionsIndependently() public {
+    function testCanChangeDepositAndRedeemPermissionsIndependently() public v2Only(V2Only.NoRedeemPermissions) {
         address user = makeAddr("user");
         uint256 depositAmount = 100000;
 
@@ -631,7 +631,7 @@ contract TestInvoiceFundingAndPayment is CommonSetup {
         assertEq(asset.balanceOf(user), depositAmount, "User should receive full deposit amount back");
     }
 
-    function testRedeemPermissionsDoNotAffectDeposit() public {
+    function testRedeemPermissionsDoNotAffectDeposit() public v2Only(V2Only.NoRedeemPermissions) {
         address user = makeAddr("user");
         uint256 depositAmount = 100000;
 
@@ -782,7 +782,7 @@ contract TestInvoiceFundingAndPayment is CommonSetup {
         assertEq(asset.balanceOf(charlie), charlieInitialBalance + fundedAmount2, "Charlie should have received funds from second invoice");
     }
 
-    function testKickbackGoesToCorrectReceiver() public {
+    function testKickbackGoesToCorrectReceiver() public v2Only(V2Only.KickbackIsOwedNotPaid) {
         uint256 invoiceAmount = 100000;
         upfrontBps = 8000;
 
@@ -836,7 +836,7 @@ contract TestInvoiceFundingAndPayment is CommonSetup {
         assertEq(asset.balanceOf(charlie), charlieBalanceBeforePayment + expectedKickback, "Charlie should have received the kickback amount");
     }
 
-    function testKickbackGoesToMsgSenderWhenReceiverIsZero() public {
+    function testKickbackGoesToMsgSenderWhenReceiverIsZero() public v2Only(V2Only.KickbackIsOwedNotPaid) {
         uint256 invoiceAmount = 100000;
         upfrontBps = 8000;
 

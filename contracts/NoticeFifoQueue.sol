@@ -5,7 +5,7 @@ import {Initializable} from "@openzeppelin/contracts/proxy/utils/Initializable.s
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 import {SafeCast} from "@openzeppelin/contracts/utils/math/SafeCast.sol";
-import {IRedemptionQueueV3} from "./interfaces/IRedemptionQueueV3.sol";
+import {IRedemptionQueue} from "./interfaces/IRedemptionQueue.sol";
 import {IPoolCore} from "./interfaces/IPoolCore.sol";
 import {IPoolSettings} from "./interfaces/IPoolSettings.sol";
 import {PoolRoles} from "./interfaces/IV3Errors.sol";
@@ -31,7 +31,7 @@ import {Tranche} from "./interfaces/V3Types.sol";
 ///      bitmap a word (256 days) at a time between `firstDay` and `lastDay`. `claimShares` and
 ///      `claimAssets` walk the controller's own active requests, oldest first, and stop when the
 ///      amount is reached.
-contract NoticeFifoQueue is IRedemptionQueueV3, Initializable, ReentrancyGuard {
+contract NoticeFifoQueue is IRedemptionQueue, Initializable, ReentrancyGuard {
     using SafeCast for uint256;
 
     // ------------------------------------------------------------------
@@ -187,7 +187,7 @@ contract NoticeFifoQueue is IRedemptionQueueV3, Initializable, ReentrancyGuard {
     // TrancheVault calls
     // ------------------------------------------------------------------
 
-    /// @inheritdoc IRedemptionQueueV3
+    /// @inheritdoc IRedemptionQueue
     function requestRedeem(address owner, address controller, uint256 shares, uint64 minDelay)
         external
         nonReentrant
@@ -196,7 +196,7 @@ contract NoticeFifoQueue is IRedemptionQueueV3, Initializable, ReentrancyGuard {
         return _record(_callerTranche(), owner, controller, shares, minDelay, false);
     }
 
-    /// @inheritdoc IRedemptionQueueV3
+    /// @inheritdoc IRedemptionQueue
     function requestSwitch(address owner, address controller, uint256 shares, uint64 minDelay)
         external
         nonReentrant
@@ -208,7 +208,7 @@ contract NoticeFifoQueue is IRedemptionQueueV3, Initializable, ReentrancyGuard {
         return _record(Tranche.JUNIOR, owner, controller, shares, minDelay, true);
     }
 
-    /// @inheritdoc IRedemptionQueueV3
+    /// @inheritdoc IRedemptionQueue
     function cancelRedeemRequest(uint256 requestId)
         external
         nonReentrant
@@ -219,7 +219,7 @@ contract NoticeFifoQueue is IRedemptionQueueV3, Initializable, ReentrancyGuard {
         return (r.owner, _cancel(requestId, r));
     }
 
-    /// @inheritdoc IRedemptionQueueV3
+    /// @inheritdoc IRedemptionQueue
     function claim(uint256 requestId, address receiver) external nonReentrant returns (uint256 shares, uint256 assets) {
         Request storage r = _callerRequest(requestId);
         if (receiver == address(0)) revert ZeroAddress();
@@ -233,7 +233,7 @@ contract NoticeFifoQueue is IRedemptionQueueV3, Initializable, ReentrancyGuard {
         if (assets != 0) IPoolCore(_poolCore).payClaim(requestId, receiver, assets);
     }
 
-    /// @inheritdoc IRedemptionQueueV3
+    /// @inheritdoc IRedemptionQueue
     function claimShares(address controller, address receiver, uint256 shares)
         external
         nonReentrant
@@ -261,7 +261,7 @@ contract NoticeFifoQueue is IRedemptionQueueV3, Initializable, ReentrancyGuard {
         }
     }
 
-    /// @inheritdoc IRedemptionQueueV3
+    /// @inheritdoc IRedemptionQueue
     function claimAssets(address controller, address receiver, uint256 assets)
         external
         nonReentrant
@@ -300,7 +300,7 @@ contract NoticeFifoQueue is IRedemptionQueueV3, Initializable, ReentrancyGuard {
     // PoolCore calls
     // ------------------------------------------------------------------
 
-    /// @inheritdoc IRedemptionQueueV3
+    /// @inheritdoc IRedemptionQueue
     function settleMatured(uint256 maxAssetsAvailable, uint256 maxRequests)
         external
         nonReentrant
@@ -400,7 +400,7 @@ contract NoticeFifoQueue is IRedemptionQueueV3, Initializable, ReentrancyGuard {
     // Configuration
     // ------------------------------------------------------------------
 
-    /// @inheritdoc IRedemptionQueueV3
+    /// @inheritdoc IRedemptionQueue
     function proposeNoticePeriod(uint64 newNoticePeriod) external {
         _onlyOwner();
         if (newNoticePeriod > _maxNoticePeriod) {
@@ -417,7 +417,7 @@ contract NoticeFifoQueue is IRedemptionQueueV3, Initializable, ReentrancyGuard {
         emit NoticePeriodChangeProposed(newNoticePeriod, applicableAt);
     }
 
-    /// @inheritdoc IRedemptionQueueV3
+    /// @inheritdoc IRedemptionQueue
     function applyNoticePeriod() external {
         uint64 applicableAt = _pendingApplicableAt;
         if (applicableAt == 0) revert NoPendingChange(NOTICE_PERIOD);
@@ -436,17 +436,17 @@ contract NoticeFifoQueue is IRedemptionQueueV3, Initializable, ReentrancyGuard {
     // Views
     // ------------------------------------------------------------------
 
-    /// @inheritdoc IRedemptionQueueV3
+    /// @inheritdoc IRedemptionQueue
     function poolCore() external view returns (address) {
         return _poolCore;
     }
 
-    /// @inheritdoc IRedemptionQueueV3
+    /// @inheritdoc IRedemptionQueue
     function noticePeriod() external view returns (uint64) {
         return _noticePeriod;
     }
 
-    /// @inheritdoc IRedemptionQueueV3
+    /// @inheritdoc IRedemptionQueue
     function noticeHorizon() external view returns (uint64) {
         uint64 nowTs = uint64(block.timestamp);
         uint64 horizon = nowTs + _noticePeriod;
@@ -458,22 +458,22 @@ contract NoticeFifoQueue is IRedemptionQueueV3, Initializable, ReentrancyGuard {
         return horizon;
     }
 
-    /// @inheritdoc IRedemptionQueueV3
+    /// @inheritdoc IRedemptionQueue
     function pendingNoticePeriod() external view returns (uint64 newNoticePeriod, uint64 applicableAt) {
         return (_pendingNoticePeriod, _pendingApplicableAt);
     }
 
-    /// @inheritdoc IRedemptionQueueV3
+    /// @inheritdoc IRedemptionQueue
     function maxNoticePeriod() external view returns (uint64) {
         return _maxNoticePeriod;
     }
 
-    /// @inheritdoc IRedemptionQueueV3
+    /// @inheritdoc IRedemptionQueue
     function maxUnlockHorizon() external view returns (uint64) {
         return _maxUnlockHorizon;
     }
 
-    /// @inheritdoc IRedemptionQueueV3
+    /// @inheritdoc IRedemptionQueue
     function getRequest(uint256 requestId) external view returns (RedeemRequestInfo memory info) {
         if (requestId == 0 || requestId > _lastRequestId) revert RequestNotFound(requestId);
         Request storage r = _requests[requestId];
@@ -489,17 +489,17 @@ contract NoticeFifoQueue is IRedemptionQueueV3, Initializable, ReentrancyGuard {
         });
     }
 
-    /// @inheritdoc IRedemptionQueueV3
+    /// @inheritdoc IRedemptionQueue
     function activeRequestCount(address owner) external view returns (uint256) {
         return _ownerIds[owner].length;
     }
 
-    /// @inheritdoc IRedemptionQueueV3
+    /// @inheritdoc IRedemptionQueue
     function controlledRequestCount(address controller) external view returns (uint256) {
         return _controlledCount[controller];
     }
 
-    /// @inheritdoc IRedemptionQueueV3
+    /// @inheritdoc IRedemptionQueue
     /// @dev Walks the controller's list: O(offset + limit).
     function controlledRequestIds(address controller, uint256 offset, uint256 limit)
         external
@@ -520,17 +520,17 @@ contract NoticeFifoQueue is IRedemptionQueueV3, Initializable, ReentrancyGuard {
         }
     }
 
-    /// @inheritdoc IRedemptionQueueV3
+    /// @inheritdoc IRedemptionQueue
     function claimableShares(Tranche tranche, address controller) external view returns (uint256 shares) {
         return _claimableShares[uint8(tranche)][controller];
     }
 
-    /// @inheritdoc IRedemptionQueueV3
+    /// @inheritdoc IRedemptionQueue
     function claimableAssets(Tranche tranche, address controller) external view returns (uint256 assets) {
         return _claimableAssets[uint8(tranche)][controller];
     }
 
-    /// @inheritdoc IRedemptionQueueV3
+    /// @inheritdoc IRedemptionQueue
     /// @dev O(limit).
     function activeRequestIds(address owner, uint256 offset, uint256 limit)
         external
@@ -547,7 +547,7 @@ contract NoticeFifoQueue is IRedemptionQueueV3, Initializable, ReentrancyGuard {
         }
     }
 
-    /// @inheritdoc IRedemptionQueueV3
+    /// @inheritdoc IRedemptionQueue
     /// @dev Counts whole day buckets: a bucket of a day up to the day of `targetTimestamp`
     ///      counts in full. Exact for every `targetTimestamp` at or after `block.timestamp`;
     ///      for an earlier one, a request with no wait submitted later on the same day also
@@ -562,7 +562,7 @@ contract NoticeFifoQueue is IRedemptionQueueV3, Initializable, ReentrancyGuard {
         return _sumDays(book, endDay, false);
     }
 
-    /// @inheritdoc IRedemptionQueueV3
+    /// @inheritdoc IRedemptionQueue
     /// @dev Bounded as `pendingSharesMaturingBy`.
     function pendingSwitchSharesMaturingBy(uint64 targetTimestamp) external view returns (uint256 shares) {
         if (_totalSwitchPending == 0) return 0;
@@ -573,17 +573,17 @@ contract NoticeFifoQueue is IRedemptionQueueV3, Initializable, ReentrancyGuard {
         return _sumDays(book, endDay, true);
     }
 
-    /// @inheritdoc IRedemptionQueueV3
+    /// @inheritdoc IRedemptionQueue
     function scheduledSharesByDay(Tranche tranche, uint256 day) external view returns (uint256 shares) {
         return _books[uint8(tranche)].buckets[day].shares;
     }
 
-    /// @inheritdoc IRedemptionQueueV3
+    /// @inheritdoc IRedemptionQueue
     function totalPendingShares(Tranche tranche) external view returns (uint256 shares) {
         return _books[uint8(tranche)].totalPending;
     }
 
-    /// @inheritdoc IRedemptionQueueV3
+    /// @inheritdoc IRedemptionQueue
     function nextMaturityDay() external view returns (uint256 day) {
         Book storage senior = _books[uint8(Tranche.SENIOR)];
         Book storage junior = _books[uint8(Tranche.JUNIOR)];

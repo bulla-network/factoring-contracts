@@ -63,7 +63,7 @@ contract TestPermissionsAndAccessControl is CommonSetup {
         uint256 initialDeposit = 200000;
         vm.startPrank(alice);
         _approveAssetToPool(1000 ether);
-        vm.expectRevert(abi.encodeWithSignature("UnauthorizedDeposit(address)", alice));
+        _expectRevertUnauthorizedDeposit(alice, alice);
         _deposit(initialDeposit, alice);
         vm.stopPrank();
     }
@@ -88,7 +88,7 @@ contract TestPermissionsAndAccessControl is CommonSetup {
         uint256 initialDeposit = 200000;
         vm.startPrank(bob);
         _approveAssetToPool(1000 ether);
-        vm.expectRevert(abi.encodeWithSignature("UnauthorizedDeposit(address)", bob));
+        _expectRevertUnauthorizedDeposit(bob, bob);
         _deposit(initialDeposit, bob);
         vm.stopPrank();
     }

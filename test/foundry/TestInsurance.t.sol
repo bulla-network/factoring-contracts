@@ -2,11 +2,12 @@
 pragma solidity ^0.8.20;
 
 import "./CommonSetup.t.sol";
+import {V2ReferenceCasts} from "./helpers/V2ReferenceCasts.sol";
 import {BullaFactoringV2_2} from "test/reference/v2_2/BullaFactoring.sol";
 import {IBullaFactoringV2_2} from "test/reference/v2_2/interfaces/IBullaFactoring.sol";
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 
-contract TestInsurance is CommonSetup {
+contract TestInsurance is V2ReferenceCasts, CommonSetup {
     address insurerAddr = address(0x1999);
 
     // CommonSetup params:
@@ -65,29 +66,29 @@ contract TestInsurance is CommonSetup {
 
     function testSetInsuranceParamsRevertsInsuranceFeeBpsOver10000() public {
         vm.expectRevert();
-        bullaFactoring.setInsuranceParams(10001, 500, 5000);
+        _setInsuranceParams(10001, 500, 5000);
     }
 
     function testSetInsuranceParamsRevertsImpairmentGrossGainBpsOver10000() public {
         vm.expectRevert();
-        bullaFactoring.setInsuranceParams(100, 10001, 5000);
+        _setInsuranceParams(100, 10001, 5000);
     }
 
     function testSetInsuranceParamsRevertsRecoveryProfitRatioBpsOver10000() public {
         vm.expectRevert();
-        bullaFactoring.setInsuranceParams(100, 500, 10001);
+        _setInsuranceParams(100, 500, 10001);
     }
 
     function testSetInsuranceParamsRevertsImpairmentGrossGainBpsZero() public {
         vm.expectRevert();
-        bullaFactoring.setInsuranceParams(100, 0, 5000);
+        _setInsuranceParams(100, 0, 5000);
     }
 
     function testSetInsuranceParamsAcceptsMaxValues() public {
-        bullaFactoring.setInsuranceParams(10000, 10000, 10000);
-        assertEq(bullaFactoring.insuranceFeeBps(), 10000);
-        assertEq(bullaFactoring.impairmentGrossGainBps(), 10000);
-        assertEq(bullaFactoring.recoveryProfitRatioBps(), 10000);
+        _setInsuranceParams(10000, 10000, 10000);
+        assertEq(_insuranceFeeBps(), 10000);
+        assertEq(_impairmentGrossGainBps(), 10000);
+        assertEq(_recoveryProfitRatioBps(), 10000);
     }
 
     // ============================================
@@ -97,7 +98,7 @@ contract TestInsurance is CommonSetup {
     function testInsurancePremiumCollectedOnFunding() public {
         uint256 depositAmount = 200000;
         vm.prank(alice);
-        bullaFactoring.deposit(depositAmount, alice);
+        _deposit(depositAmount, alice);
 
         // invoiceAmount = 100000, insuranceFeeBps = 100 (1%)
         // expected premium = 100000 * 100 / 10000 = 1000
@@ -109,20 +110,20 @@ contract TestInsurance is CommonSetup {
         vm.prank(underwriter);
         _approveInvoice(invoiceId, interestApr, spreadBps, upfrontBps, 0);
 
-        uint256 insuranceBalanceBefore = bullaFactoring.insuranceBalance();
+        uint256 insuranceBalanceBefore = _insuranceBalance();
 
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId);
         _fundInvoice(invoiceId, upfrontBps, address(0));
         vm.stopPrank();
 
-        assertEq(bullaFactoring.insuranceBalance() - insuranceBalanceBefore, 1000, "Premium should be 1% of 100000 = 1000");
+        assertEq(_insuranceBalance() - insuranceBalanceBefore, 1000, "Premium should be 1% of 100000 = 1000");
     }
 
     function testInsurancePremiumHalfPaidInvoice() public {
         uint256 depositAmount = 200000;
         vm.prank(alice);
-        bullaFactoring.deposit(depositAmount, alice);
+        _deposit(depositAmount, alice);
 
         uint256 invoiceAmount = 50000;
 
@@ -144,8 +145,8 @@ contract TestInsurance is CommonSetup {
         _approveInvoice(invoiceId2, interestApr, spreadBps, upfrontBps, 0);
         vm.stopPrank();
 
-        (, , , , , uint256 insurancePremium1, ) = bullaFactoring.calculateTargetFees(invoiceId1, upfrontBps);
-        (, , , , , uint256 insurancePremium2, ) = bullaFactoring.calculateTargetFees(invoiceId2, upfrontBps);
+        (, , , , , uint256 insurancePremium1, ) = _calculateTargetFees(invoiceId1, upfrontBps);
+        (, , , , , uint256 insurancePremium2, ) = _calculateTargetFees(invoiceId2, upfrontBps);
 
         // 50000 * 1% = 500, 25000 * 1% = 250
         assertEq(insurancePremium1, 500, "Full invoice premium = 500");
@@ -155,7 +156,7 @@ contract TestInsurance is CommonSetup {
     function testInsuranceBalanceAccumulatesAcrossMultipleFundings() public {
         uint256 depositAmount = 500000;
         vm.prank(alice);
-        bullaFactoring.deposit(depositAmount, alice);
+        _deposit(depositAmount, alice);
 
         // Fund 3 invoices of 50000 each. Each premium = 50000 * 1% = 500
         // Total expected = 1500
@@ -167,12 +168,12 @@ contract TestInsurance is CommonSetup {
             vm.prank(underwriter);
             _approveInvoice(invoiceId, interestApr, spreadBps, upfrontBps, 0);
             vm.startPrank(bob);
-            bullaClaim.approve(address(bullaFactoring), invoiceId);
+            bullaClaim.approve(_creditModuleAddress(), invoiceId);
             _fundInvoice(invoiceId, upfrontBps, address(0));
             vm.stopPrank();
         }
 
-        assertEq(bullaFactoring.insuranceBalance(), 1500, "3 x 500 premium = 1500");
+        assertEq(_insuranceBalance(), 1500, "3 x 500 premium = 1500");
     }
 
     // ============================================
@@ -185,31 +186,31 @@ contract TestInsurance is CommonSetup {
 
         vm.prank(alice);
         vm.expectRevert(abi.encodeWithSignature("CallerNotInsurer()"));
-        bullaFactoring.impairInvoice(invoiceId);
+        _impairInvoice(invoiceId);
     }
 
-    function testOnlyInsurerCanWithdraw() public {
+    function testOnlyInsurerCanWithdraw() public v2Only(V2Only.FeeClaimsAreOpenToAnyCaller) {
         vm.prank(alice);
         vm.expectRevert(abi.encodeWithSignature("CallerNotInsurer()"));
-        bullaFactoring.withdrawInsuranceBalance();
+        _withdrawInsuranceBalance();
     }
 
     function testOnlyOwnerCanSetInsurer() public {
         vm.prank(alice);
         vm.expectRevert();
-        bullaFactoring.setInsurer(alice);
+        _setInsurer(alice);
     }
 
     function testOnlyOwnerCanSetInsuranceParams() public {
         vm.prank(alice);
         vm.expectRevert();
-        bullaFactoring.setInsuranceParams(200, 600, 6000);
+        _setInsuranceParams(200, 600, 6000);
     }
 
     function testSetInsurerUpdatesInsurer() public {
         address newInsurer = address(0x9999);
-        bullaFactoring.setInsurer(newInsurer);
-        assertEq(bullaFactoring.insurer(), newInsurer, "Insurer should be updated");
+        _setInsurer(newInsurer);
+        assertEq(_insurer(), newInsurer, "Insurer should be updated");
     }
 
     // ============================================
@@ -220,21 +221,21 @@ contract TestInsurance is CommonSetup {
         // Fund a 100000 invoice → premium = 1000
         _fundSingleInvoice(100000);
 
-        assertEq(bullaFactoring.insuranceBalance(), 1000, "Insurance balance should be 1000 after funding");
+        assertEq(_insuranceBalance(), 1000, "Insurance balance should be 1000 after funding");
 
         uint256 insurerBalanceBefore = asset.balanceOf(insurerAddr);
 
         vm.prank(insurerAddr);
-        bullaFactoring.withdrawInsuranceBalance();
+        _withdrawInsuranceBalance();
 
-        assertEq(bullaFactoring.insuranceBalance(), 0, "Insurance balance should be zero after withdrawal");
+        assertEq(_insuranceBalance(), 0, "Insurance balance should be zero after withdrawal");
         assertEq(asset.balanceOf(insurerAddr) - insurerBalanceBefore, 1000, "Insurer should receive 1000");
     }
 
     function testWithdrawInsuranceBalanceZero() public {
         vm.prank(insurerAddr);
-        bullaFactoring.withdrawInsuranceBalance();
-        assertEq(bullaFactoring.insuranceBalance(), 0);
+        _withdrawInsuranceBalance();
+        assertEq(_insuranceBalance(), 0);
     }
 
     // ============================================
@@ -248,19 +249,19 @@ contract TestInsurance is CommonSetup {
         uint256 invoiceId = _fundAndBuildInsurance(100000);
         vm.warp(block.timestamp + 91 days);
 
-        uint256 insuranceBalanceBefore = bullaFactoring.insuranceBalance();
-        uint256 paidInvoicesGainBefore = bullaFactoring.paidInvoicesGain();
-        uint256 adminFeeBalanceBefore = bullaFactoring.adminFeeBalance();
+        uint256 insuranceBalanceBefore = _insuranceBalance();
+        uint256 paidInvoicesGainBefore = _paidInvoicesGain();
+        uint256 adminFeeBalanceBefore = _adminFeeBalance();
 
         // Compute pool-owned withheld (target interest + admin + spread held in pool cash)
         uint256 poolOwnedWithheld;
         {
-            (, , , , , , uint256 fag, uint256 fan, , , uint256 pAndI, , , ) = bullaFactoring.approvedInvoices(invoiceId);
+            (, , , , , , uint256 fag, uint256 fan, , , uint256 pAndI, , , ) = _approvedInvoices(invoiceId);
             poolOwnedWithheld = fag - fan - (pAndI & type(uint128).max) - (pAndI >> 128);
         }
 
         // Get expected values from preview
-        (uint256 outstandingBalance, uint256 impairmentGrossGain, uint256 adminFeeOwed, uint256 outOfPocketCost, uint256 currentPaidAmount, uint256 spreadOwed) = bullaFactoring.previewImpair(invoiceId);
+        (uint256 outstandingBalance, uint256 impairmentGrossGain, uint256 adminFeeOwed, uint256 outOfPocketCost, uint256 currentPaidAmount, uint256 spreadOwed) = _previewImpair(invoiceId);
 
         // Verify preview values
         assertEq(outstandingBalance, 100000, "Outstanding = full invoice amount");
@@ -271,17 +272,17 @@ contract TestInsurance is CommonSetup {
 
         // Execute impairment
         vm.prank(insurerAddr);
-        bullaFactoring.impairInvoice(invoiceId);
+        _impairInvoice(invoiceId);
 
         // Verify balances changed exactly as preview predicted
-        assertEq(bullaFactoring.insuranceBalance(), insuranceBalanceBefore - impairmentGrossGain, "Insurance decreased by grossGain");
+        assertEq(_insuranceBalance(), insuranceBalanceBefore - impairmentGrossGain, "Insurance decreased by grossGain");
         // paidInvoicesGain is NOT touched at impairment — it tracks only realised interest.
         // The insurance net gain and withheld fees reduce impairmentLosses instead.
-        assertEq(bullaFactoring.paidInvoicesGain() - paidInvoicesGainBefore, 0, "paidInvoicesGain unchanged at impairment - interest only");
-        assertEq(bullaFactoring.adminFeeBalance() - adminFeeBalanceBefore, adminFeeOwed + spreadOwed, "Admin fee increased by adminFeeOwed + spreadOwed");
+        assertEq(_paidInvoicesGain() - paidInvoicesGainBefore, 0, "paidInvoicesGain unchanged at impairment - interest only");
+        assertEq(_adminFeeBalance() - adminFeeBalanceBefore, adminFeeOwed + spreadOwed, "Admin fee increased by adminFeeOwed + spreadOwed");
 
         // Verify impairment info
-        (bool isImpaired, uint256 purchasePrice, uint256 paidAmountAtImpairment, ) = bullaFactoring.impairmentInfo(invoiceId);
+        (bool isImpaired, uint256 purchasePrice, uint256 paidAmountAtImpairment, ) = _impairmentInfo(invoiceId);
         assertTrue(isImpaired, "Invoice should be impaired");
         assertEq(purchasePrice, 5000, "Purchase price = grossGain = 5000");
         assertEq(paidAmountAtImpairment, 0, "No payment at impairment");
@@ -297,7 +298,7 @@ contract TestInsurance is CommonSetup {
         // outOfPocketCost = 10000 - 2000 = 8000
         uint256 depositAmount = 500000;
         vm.prank(alice);
-        bullaFactoring.deposit(depositAmount, alice);
+        _deposit(depositAmount, alice);
 
         uint256 invoiceAmount = 200000;
         vm.prank(bob);
@@ -305,32 +306,32 @@ contract TestInsurance is CommonSetup {
         vm.prank(underwriter);
         _approveInvoice(invoiceId, interestApr, spreadBps, upfrontBps, 0);
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId);
         _fundInvoice(invoiceId, upfrontBps, address(0));
         vm.stopPrank();
 
-        assertEq(bullaFactoring.insuranceBalance(), 2000, "Premium = 200000 * 1% = 2000");
+        assertEq(_insuranceBalance(), 2000, "Premium = 200000 * 1% = 2000");
 
         vm.warp(block.timestamp + 91 days);
 
-        (, uint256 impairmentGrossGain, , uint256 outOfPocketCost, , ) = bullaFactoring.previewImpair(invoiceId);
+        (, uint256 impairmentGrossGain, , uint256 outOfPocketCost, , ) = _previewImpair(invoiceId);
         assertEq(impairmentGrossGain, 10000, "Gross gain = 200000 * 5% = 10000");
         assertEq(outOfPocketCost, 8000, "Out-of-pocket = 10000 - 2000 = 8000");
 
         // Give insurer tokens for out-of-pocket
         asset.mint(insurerAddr, 8000);
         vm.prank(insurerAddr);
-        asset.approve(address(bullaFactoring), 8000);
+        _approveAssetToPool(8000);
 
         uint256 insurerBalanceBefore = asset.balanceOf(insurerAddr);
 
         vm.prank(insurerAddr);
-        bullaFactoring.impairInvoice(invoiceId);
+        _impairInvoice(invoiceId);
 
-        assertEq(bullaFactoring.insuranceBalance(), 0, "Insurance fully depleted");
+        assertEq(_insuranceBalance(), 0, "Insurance fully depleted");
         assertEq(insurerBalanceBefore - asset.balanceOf(insurerAddr), 8000, "Insurer paid 8000 out-of-pocket");
 
-        (bool isImpaired, , , ) = bullaFactoring.impairmentInfo(invoiceId);
+        (bool isImpaired, , , ) = _impairmentInfo(invoiceId);
         assertTrue(isImpaired, "Invoice should be impaired");
     }
 
@@ -343,11 +344,11 @@ contract TestInsurance is CommonSetup {
         vm.warp(block.timestamp + 91 days);
 
         vm.prank(insurerAddr);
-        bullaFactoring.impairInvoice(invoiceId);
+        _impairInvoice(invoiceId);
 
         vm.prank(insurerAddr);
         vm.expectRevert(abi.encodeWithSignature("InvoiceAlreadyImpaired()"));
-        bullaFactoring.impairInvoice(invoiceId);
+        _impairInvoice(invoiceId);
     }
 
     // ============================================
@@ -366,10 +367,10 @@ contract TestInsurance is CommonSetup {
         vm.warp(block.timestamp + 91 days);
 
         vm.prank(insurerAddr);
-        bullaFactoring.impairInvoice(invoiceId);
+        _impairInvoice(invoiceId);
 
-        uint256 insuranceBalanceAfterImpair = bullaFactoring.insuranceBalance();
-        uint256 paidInvoicesGainAfterImpair = bullaFactoring.paidInvoicesGain();
+        uint256 insuranceBalanceAfterImpair = _insuranceBalance();
+        uint256 paidInvoicesGainAfterImpair = _paidInvoicesGain();
 
         // Pay the full invoice
         vm.startPrank(alice);
@@ -379,8 +380,8 @@ contract TestInsurance is CommonSetup {
 
         // recoveredAmount = 100000, purchasePrice = 5000
         // excess = 95000, investorShare = 47500, insuranceShare = 52500
-        uint256 insuranceGain = bullaFactoring.insuranceBalance() - insuranceBalanceAfterImpair;
-        uint256 investorGain = bullaFactoring.paidInvoicesGain() - paidInvoicesGainAfterImpair;
+        uint256 insuranceGain = _insuranceBalance() - insuranceBalanceAfterImpair;
+        uint256 investorGain = _paidInvoicesGain() - paidInvoicesGainAfterImpair;
 
         assertEq(insuranceGain, 52500, "Insurance recovers 52500");
         assertEq(investorGain, 47500, "Investors receive 47500");
@@ -397,7 +398,7 @@ contract TestInsurance is CommonSetup {
         // currentPaidAmount = 40000
         uint256 depositAmount = 200000;
         vm.prank(alice);
-        bullaFactoring.deposit(depositAmount, alice);
+        _deposit(depositAmount, alice);
 
         uint256 invoiceAmount = 100000;
         vm.prank(bob);
@@ -405,7 +406,7 @@ contract TestInsurance is CommonSetup {
         vm.prank(underwriter);
         _approveInvoice(invoiceId, interestApr, spreadBps, upfrontBps, 0);
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId);
         _fundInvoice(invoiceId, upfrontBps, address(0));
         vm.stopPrank();
 
@@ -416,7 +417,7 @@ contract TestInsurance is CommonSetup {
 
         vm.warp(block.timestamp + 91 days);
 
-        (uint256 outstandingBalance, uint256 impairmentGrossGain, , , uint256 currentPaidAmount, ) = bullaFactoring.previewImpair(invoiceId);
+        (uint256 outstandingBalance, uint256 impairmentGrossGain, , , uint256 currentPaidAmount, ) = _previewImpair(invoiceId);
 
         assertEq(currentPaidAmount, 40000, "Paid amount = 40000");
         assertEq(outstandingBalance, 60000, "Outstanding = 100000 - 40000 = 60000");
@@ -441,20 +442,20 @@ contract TestInsurance is CommonSetup {
 
         vm.warp(block.timestamp + 91 days);
 
-        uint256 insuranceBalanceBefore = bullaFactoring.insuranceBalance();
+        uint256 insuranceBalanceBefore = _insuranceBalance();
 
-        (, uint256 impairmentGrossGain, , uint256 outOfPocketCost, uint256 currentPaidAmount, ) = bullaFactoring.previewImpair(invoiceId);
+        (, uint256 impairmentGrossGain, , uint256 outOfPocketCost, uint256 currentPaidAmount, ) = _previewImpair(invoiceId);
 
         assertEq(currentPaidAmount, 60000, "Paid amount = 60000");
         assertEq(impairmentGrossGain, 2000, "Gross gain = 40000 * 5% = 2000");
         assertEq(outOfPocketCost, 0, "No out-of-pocket, insurance 6000 >= 2000");
 
         vm.prank(insurerAddr);
-        bullaFactoring.impairInvoice(invoiceId);
+        _impairInvoice(invoiceId);
 
-        assertEq(bullaFactoring.insuranceBalance(), insuranceBalanceBefore - 2000, "Insurance decreased by 2000");
+        assertEq(_insuranceBalance(), insuranceBalanceBefore - 2000, "Insurance decreased by 2000");
 
-        (, uint256 purchasePrice, uint256 paidAmountAtImpairment, ) = bullaFactoring.impairmentInfo(invoiceId);
+        (, uint256 purchasePrice, uint256 paidAmountAtImpairment, ) = _impairmentInfo(invoiceId);
         assertEq(purchasePrice, 2000, "Purchase price = 2000");
         assertEq(paidAmountAtImpairment, 60000, "Paid at impairment = 60000");
     }
@@ -480,10 +481,10 @@ contract TestInsurance is CommonSetup {
         vm.warp(block.timestamp + 91 days);
 
         vm.prank(insurerAddr);
-        bullaFactoring.impairInvoice(invoiceId);
+        _impairInvoice(invoiceId);
 
-        uint256 insuranceBalanceAfterImpair = bullaFactoring.insuranceBalance();
-        uint256 paidInvoicesGainAfterImpair = bullaFactoring.paidInvoicesGain();
+        uint256 insuranceBalanceAfterImpair = _insuranceBalance();
+        uint256 paidInvoicesGainAfterImpair = _paidInvoicesGain();
 
         // Pay remaining 40000
         vm.startPrank(alice);
@@ -491,8 +492,8 @@ contract TestInsurance is CommonSetup {
         bullaClaim.payClaim(invoiceId, 40000);
         vm.stopPrank();
 
-        uint256 insuranceGain = bullaFactoring.insuranceBalance() - insuranceBalanceAfterImpair;
-        uint256 investorGain = bullaFactoring.paidInvoicesGain() - paidInvoicesGainAfterImpair;
+        uint256 insuranceGain = _insuranceBalance() - insuranceBalanceAfterImpair;
+        uint256 investorGain = _paidInvoicesGain() - paidInvoicesGainAfterImpair;
 
         assertEq(insuranceGain, 21000, "Insurance recovers 21000");
         assertEq(investorGain, 19000, "Investors receive 19000");
@@ -507,9 +508,9 @@ contract TestInsurance is CommonSetup {
         vm.warp(block.timestamp + 91 days);
 
         vm.prank(insurerAddr);
-        bullaFactoring.impairInvoice(invoiceId);
+        _impairInvoice(invoiceId);
 
-        assertEq(bullaFactoring.impairedInvoices(0), invoiceId, "Impaired invoice should be in array");
+        assertEq(_impairedInvoices(0), invoiceId, "Impaired invoice should be in array");
     }
 
     // ============================================
@@ -522,9 +523,9 @@ contract TestInsurance is CommonSetup {
         vm.warp(block.timestamp + 91 days);
 
         vm.prank(insurerAddr);
-        bullaFactoring.impairInvoice(invoiceId);
+        _impairInvoice(invoiceId);
 
-        assertEq(bullaFactoring.impairedInvoices(0), invoiceId);
+        assertEq(_impairedInvoices(0), invoiceId);
 
         vm.startPrank(alice);
         asset.approve(address(bullaClaim), invoiceAmount);
@@ -532,7 +533,7 @@ contract TestInsurance is CommonSetup {
         vm.stopPrank();
 
         vm.expectRevert();
-        bullaFactoring.impairedInvoices(0);
+        _impairedInvoices(0);
     }
 
     // ============================================
@@ -545,7 +546,7 @@ contract TestInsurance is CommonSetup {
         // Insurance balance just covers all 3
         uint256 depositAmount = 1000000;
         vm.prank(alice);
-        bullaFactoring.deposit(depositAmount, alice);
+        _deposit(depositAmount, alice);
 
         uint256 invoiceAmount = 50000;
         uint256[] memory invoiceIds = new uint256[](15);
@@ -556,25 +557,25 @@ contract TestInsurance is CommonSetup {
             vm.prank(underwriter);
             _approveInvoice(invoiceIds[i], interestApr, spreadBps, upfrontBps, 0);
             vm.startPrank(bob);
-            bullaClaim.approve(address(bullaFactoring), invoiceIds[i]);
+            bullaClaim.approve(_creditModuleAddress(), invoiceIds[i]);
             _fundInvoice(invoiceIds[i], upfrontBps, address(0));
             vm.stopPrank();
         }
 
-        assertEq(bullaFactoring.insuranceBalance(), 7500, "15 * 500 = 7500");
+        assertEq(_insuranceBalance(), 7500, "15 * 500 = 7500");
 
         vm.warp(block.timestamp + 91 days);
 
         for (uint256 i = 0; i < 3; i++) {
             vm.prank(insurerAddr);
-            bullaFactoring.impairInvoice(invoiceIds[i]);
+            _impairInvoice(invoiceIds[i]);
         }
 
         // 7500 - 3 * 2500 = 0
-        assertEq(bullaFactoring.insuranceBalance(), 0, "All insurance consumed by 3 impairments");
+        assertEq(_insuranceBalance(), 0, "All insurance consumed by 3 impairments");
 
         for (uint256 i = 0; i < 3; i++) {
-            (bool isImpaired, , , ) = bullaFactoring.impairmentInfo(invoiceIds[i]);
+            (bool isImpaired, , , ) = _impairmentInfo(invoiceIds[i]);
             assertTrue(isImpaired, "Invoice should be impaired");
         }
     }
@@ -583,10 +584,10 @@ contract TestInsurance is CommonSetup {
     // 15. Insurance premium reduces net funded amount
     // ============================================
 
-    function testInsurancePremiumReducesNetFunding() public {
+    function testInsurancePremiumReducesNetFunding() public v2Only(V2Only.ProtocolFeeIsAnAnnualRate) {
         uint256 depositAmount = 200000;
         vm.prank(alice);
-        bullaFactoring.deposit(depositAmount, alice);
+        _deposit(depositAmount, alice);
 
         uint256 invoiceAmount = 100000;
         vm.prank(bob);
@@ -594,7 +595,7 @@ contract TestInsurance is CommonSetup {
         vm.prank(underwriter);
         _approveInvoice(invoiceId, interestApr, spreadBps, upfrontBps, 0);
 
-        (, , , , , uint256 insurancePremium, uint256 netFundedAmount) = bullaFactoring.calculateTargetFees(invoiceId, upfrontBps);
+        (, , , , , uint256 insurancePremium, uint256 netFundedAmount) = _calculateTargetFees(invoiceId, upfrontBps);
 
         // Create pool with 0% insurance fee to compare
         BullaFactoringV2_2 noInsurancePool = new BullaFactoringV2_2(
@@ -639,7 +640,7 @@ contract TestInsurance is CommonSetup {
     function _fundSingleInvoice(uint256 invoiceAmount) internal returns (uint256 invoiceId) {
         uint256 depositAmount = invoiceAmount * 3;
         vm.prank(alice);
-        bullaFactoring.deposit(depositAmount, alice);
+        _deposit(depositAmount, alice);
 
         vm.prank(bob);
         invoiceId = createClaim(bob, alice, invoiceAmount, dueBy);
@@ -648,7 +649,7 @@ contract TestInsurance is CommonSetup {
         _approveInvoice(invoiceId, interestApr, spreadBps, upfrontBps, 0);
 
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId);
         _fundInvoice(invoiceId, upfrontBps, address(0));
         vm.stopPrank();
     }
@@ -685,7 +686,7 @@ contract TestInsurance is CommonSetup {
         uint256 poolOwnedWithheld;
         {
             // Packed field at position 10: upper 128 bits = insurancePremium, lower 128 = protocolFee.
-            (, , , , , , uint256 _fundedAmountGross, uint256 _fundedAmountNet, , , uint256 _protocolAndInsurance, , , ) = bullaFactoring.approvedInvoices(invoiceId);
+            (, , , , , , uint256 _fundedAmountGross, uint256 _fundedAmountNet, , , uint256 _protocolAndInsurance, , , ) = _approvedInvoices(invoiceId);
             uint256 _protocolFee = _protocolAndInsurance & type(uint128).max;
             uint256 _insurancePremium = _protocolAndInsurance >> 128;
             poolOwnedWithheld = _fundedAmountGross - _fundedAmountNet - _protocolFee - _insurancePremium;
@@ -694,19 +695,19 @@ contract TestInsurance is CommonSetup {
 
         vm.warp(block.timestamp + 91 days);
 
-        uint256 adminFeeBalanceBefore = bullaFactoring.adminFeeBalance();
-        uint256 paidInvoicesGainBefore = bullaFactoring.paidInvoicesGain();
+        uint256 adminFeeBalanceBefore = _adminFeeBalance();
+        uint256 paidInvoicesGainBefore = _paidInvoicesGain();
 
-        (, uint256 impairmentGrossGain, uint256 adminFeeOwed, , , uint256 spreadOwed) = bullaFactoring.previewImpair(invoiceId);
+        (, uint256 impairmentGrossGain, uint256 adminFeeOwed, , , uint256 spreadOwed) = _previewImpair(invoiceId);
         assertEq(impairmentGrossGain, expectedImpairmentGrossGain, "grossGain = invoiceAmount * 5%");
         assertEq(adminFeeOwed, expectedAdminFeeOwed, "adminFeeOwed = 62");
         assertEq(spreadOwed, expectedSpreadAccrued, "spreadOwed = 2492");
 
         vm.prank(insurerAddr);
-        bullaFactoring.impairInvoice(invoiceId);
+        _impairInvoice(invoiceId);
 
-        uint256 adminFeeBalanceDelta = bullaFactoring.adminFeeBalance() - adminFeeBalanceBefore;
-        uint256 paidInvoicesGainDelta = bullaFactoring.paidInvoicesGain() - paidInvoicesGainBefore;
+        uint256 adminFeeBalanceDelta = _adminFeeBalance() - adminFeeBalanceBefore;
+        uint256 paidInvoicesGainDelta = _paidInvoicesGain() - paidInvoicesGainBefore;
 
         // adminFeeBalance captures BOTH admin fee and spread, matching
         // incrementProfitAndFeeBalances() in the normal reconciliation path.
@@ -731,7 +732,7 @@ contract TestInsurance is CommonSetup {
         uint256 totalInvoices = 6;
         uint256 depositAmount = invoiceAmount * totalInvoices * 2;
         vm.prank(alice);
-        bullaFactoring.deposit(depositAmount, alice);
+        _deposit(depositAmount, alice);
 
         for (uint256 i = 0; i < totalInvoices - 1; i++) {
             vm.prank(bob);
@@ -739,7 +740,7 @@ contract TestInsurance is CommonSetup {
             vm.prank(underwriter);
             _approveInvoice(extraId, interestApr, spreadBps, upfrontBps, 0);
             vm.startPrank(bob);
-            bullaClaim.approve(address(bullaFactoring), extraId);
+            bullaClaim.approve(_creditModuleAddress(), extraId);
             _fundInvoice(extraId, upfrontBps, address(0));
             vm.stopPrank();
         }
@@ -749,7 +750,7 @@ contract TestInsurance is CommonSetup {
         vm.prank(underwriter);
         _approveInvoice(targetInvoiceId, interestApr, spreadBps, upfrontBps, 0);
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), targetInvoiceId);
+        bullaClaim.approve(_creditModuleAddress(), targetInvoiceId);
         _fundInvoice(targetInvoiceId, upfrontBps, address(0));
         vm.stopPrank();
     }
@@ -761,7 +762,7 @@ contract TestInsurance is CommonSetup {
     // Without the fix, the cap on kickback only subtracted protocolFee, so the premium
     // silently flowed back to the factorer as kickback (LP-funded gift).
     // ============================================
-    function testReconciliationKickbackExcludesInsurancePremium() public {
+    function testReconciliationKickbackExcludesInsurancePremium() public v2Only(V2Only.ProtocolFeeIsAnAnnualRate) {
         // CommonSetup defaults: interestApr=730, spreadBps=1000, adminFeeBps=25,
         //   protocolFeeBps=25, insuranceFeeBps=100, upfrontBps=8000, dueBy=+30d.
         // Invoice = 100_000, paid in full exactly at dueBy (secondsOfInterest = 30d).
@@ -798,15 +799,15 @@ contract TestInsurance is CommonSetup {
         uint256 bobReceivedAtFunding = asset.balanceOf(bob) - bobBalanceBeforeFunding;
         assertEq(bobReceivedAtFunding, expectedFundedNet, "fundedAmountNet matches expected");
         assertEq(
-            bullaFactoring.insuranceBalance(),
+            _insuranceBalance(),
             expectedInsurancePremium,
             "insuranceBalance holds funding-time premium"
         );
 
-        uint256 insuranceBalanceBefore = bullaFactoring.insuranceBalance();
-        uint256 protocolFeeBalanceBefore = bullaFactoring.protocolFeeBalance();
-        uint256 adminFeeBalanceBefore = bullaFactoring.adminFeeBalance();
-        uint256 paidInvoicesGainBefore = bullaFactoring.paidInvoicesGain();
+        uint256 insuranceBalanceBefore = _insuranceBalance();
+        uint256 protocolFeeBalanceBefore = _protocolFeeBalance();
+        uint256 adminFeeBalanceBefore = _adminFeeBalance();
+        uint256 paidInvoicesGainBefore = _paidInvoicesGain();
         uint256 bobBalanceBeforePayment = asset.balanceOf(bob);
 
         // Pay invoice in full exactly at dueBy. Triggers reconcileSingleInvoice via the
@@ -827,24 +828,24 @@ contract TestInsurance is CommonSetup {
 
         // Insurance balance unchanged at reconciliation — premium stays earmarked for insurer.
         assertEq(
-            bullaFactoring.insuranceBalance() - insuranceBalanceBefore,
+            _insuranceBalance() - insuranceBalanceBefore,
             0,
             "insuranceBalance unchanged at reconciliation"
         );
         // Protocol fee balance unchanged at reconciliation (already collected at funding).
         assertEq(
-            bullaFactoring.protocolFeeBalance() - protocolFeeBalanceBefore,
+            _protocolFeeBalance() - protocolFeeBalanceBefore,
             0,
             "protocolFeeBalance unchanged at reconciliation"
         );
         // Admin + spread credited to adminFeeBalance, interest credited to paidInvoicesGain.
         assertEq(
-            bullaFactoring.adminFeeBalance() - adminFeeBalanceBefore,
+            _adminFeeBalance() - adminFeeBalanceBefore,
             expectedAdminPlusSpread,
             "adminFeeBalance += admin + spread"
         );
         assertEq(
-            bullaFactoring.paidInvoicesGain() - paidInvoicesGainBefore,
+            _paidInvoicesGain() - paidInvoicesGainBefore,
             expectedInterest,
             "paidInvoicesGain += interest"
         );
@@ -881,9 +882,9 @@ contract TestInsurance is CommonSetup {
         uint256 invoiceAmount = 100_000;
 
         vm.prank(alice);
-        bullaFactoring.deposit(depositAmount, alice);
+        _deposit(depositAmount, alice);
 
-        uint256 sharesAfterDeposit = bullaFactoring.balanceOf(alice);
+        uint256 sharesAfterDeposit = _shareToken().balanceOf(alice);
         assertEq(sharesAfterDeposit, depositAmount, "1:1 share ratio on first deposit");
 
         // ---- Fund 6 invoices to build insurance balance ----
@@ -896,16 +897,16 @@ contract TestInsurance is CommonSetup {
             vm.prank(underwriter);
             _approveInvoice(invoiceIds[i], interestApr, spreadBps, upfrontBps, 0);
             vm.startPrank(bob);
-            bullaClaim.approve(address(bullaFactoring), invoiceIds[i]);
+            bullaClaim.approve(_creditModuleAddress(), invoiceIds[i]);
             _fundInvoice(invoiceIds[i], upfrontBps, address(0));
             vm.stopPrank();
         }
 
-        assertEq(bullaFactoring.insuranceBalance(), 6_000, "6 invoices * 1,000 premium = 6,000");
+        assertEq(_insuranceBalance(), 6_000, "6 invoices * 1,000 premium = 6,000");
 
         // ---- Snapshot state before impairment ----
-        uint256 capitalAccountBefore = bullaFactoring.calculateCapitalAccount();
-        uint256 pricePerShareBefore = bullaFactoring.pricePerShare();
+        uint256 capitalAccountBefore = _capitalAccount();
+        uint256 pricePerShareBefore = _pricePerShare();
 
         // capitalAccount = totalDeposits + paidInvoicesGain - totalWithdrawals = 1,200,000 + 0 - 0
         assertEq(capitalAccountBefore, depositAmount, "Capital account equals deposit before any gains/losses");
@@ -919,7 +920,7 @@ contract TestInsurance is CommonSetup {
         uint256 fundedAmountGross;
         uint256 fundedAmountNet;
         {
-            (, , , , , , uint256 fag, uint256 fan, , , , , , ) = bullaFactoring.approvedInvoices(targetInvoiceId);
+            (, , , , , , uint256 fag, uint256 fan, , , , , , ) = _approvedInvoices(targetInvoiceId);
             fundedAmountGross = fag;
             fundedAmountNet = fan;
         }
@@ -931,7 +932,7 @@ contract TestInsurance is CommonSetup {
             ,
             uint256 outOfPocketCost,
             ,
-        ) = bullaFactoring.previewImpair(targetInvoiceId);
+        ) = _previewImpair(targetInvoiceId);
 
         assertEq(outstandingBalance, 100_000, "Full invoice outstanding");
         assertEq(impairmentGrossGain, 5_000, "5% of 100,000");
@@ -939,11 +940,11 @@ contract TestInsurance is CommonSetup {
 
         // ---- Execute impairment ----
         vm.prank(insurerAddr);
-        bullaFactoring.impairInvoice(targetInvoiceId);
+        _impairInvoice(targetInvoiceId);
 
         // ---- PHASE 1: Verify state after impairment ----
-        uint256 capitalAccountAfterImpair = bullaFactoring.calculateCapitalAccount();
-        uint256 pricePerShareAfterImpair = bullaFactoring.pricePerShare();
+        uint256 capitalAccountAfterImpair = _capitalAccount();
+        uint256 pricePerShareAfterImpair = _pricePerShare();
 
         emit log_named_uint("depositAmount", depositAmount);
         emit log_named_uint("fundedAmountGross", fundedAmountGross);
@@ -953,11 +954,11 @@ contract TestInsurance is CommonSetup {
         emit log_named_uint("capitalAccountAfterImpair", capitalAccountAfterImpair);
         emit log_named_uint("pricePerShareBefore", pricePerShareBefore);
         emit log_named_uint("pricePerShareAfterImpair", pricePerShareAfterImpair);
-        emit log_named_uint("paidInvoicesGain after impair", bullaFactoring.paidInvoicesGain());
-        emit log_named_uint("impairmentLosses after impair", bullaFactoring.impairmentLosses());
+        emit log_named_uint("paidInvoicesGain after impair", _paidInvoicesGain());
+        emit log_named_uint("impairmentLosses after impair", _impairmentLosses());
 
         // paidInvoicesGain should remain 0 - it only tracks realised interest
-        assertEq(bullaFactoring.paidInvoicesGain(), 0, "paidInvoicesGain unchanged at impairment - interest only");
+        assertEq(_paidInvoicesGain(), 0, "paidInvoicesGain unchanged at impairment - interest only");
 
         // The pool funded this invoice and will not get paid back (it's impaired).
         // Insurance covers 5,000 of the 100,000 outstanding.
@@ -985,17 +986,17 @@ contract TestInsurance is CommonSetup {
         //   paidInvoicesGain += investorShare (47,500)
         //   insuranceBalance += insuranceShare (52,500)
 
-        uint256 capitalAccountBeforeRepay = bullaFactoring.calculateCapitalAccount();
-        uint256 paidInvoicesGainBeforeRepay = bullaFactoring.paidInvoicesGain();
+        uint256 capitalAccountBeforeRepay = _capitalAccount();
+        uint256 paidInvoicesGainBeforeRepay = _paidInvoicesGain();
 
         vm.startPrank(alice);
         asset.approve(address(bullaClaim), invoiceAmount);
         bullaClaim.payClaim(targetInvoiceId, invoiceAmount);
         vm.stopPrank();
 
-        uint256 capitalAccountAfterRepay = bullaFactoring.calculateCapitalAccount();
-        uint256 pricePerShareAfterRepay = bullaFactoring.pricePerShare();
-        uint256 paidInvoicesGainAfterRepay = bullaFactoring.paidInvoicesGain();
+        uint256 capitalAccountAfterRepay = _capitalAccount();
+        uint256 pricePerShareAfterRepay = _pricePerShare();
+        uint256 paidInvoicesGainAfterRepay = _paidInvoicesGain();
 
         emit log_named_uint("capitalAccountAfterRepay", capitalAccountAfterRepay);
         emit log_named_uint("pricePerShareAfterRepay", pricePerShareAfterRepay);
@@ -1046,16 +1047,16 @@ contract TestInsurance is CommonSetup {
         uint256 invoiceId = _fundAndBuildInsurance(invoiceAmount);
 
         // Record state before impairment
-        uint256 capitalAccountBefore = bullaFactoring.calculateCapitalAccount();
-        uint256 paidInvoicesGainBefore = bullaFactoring.paidInvoicesGain();
-        uint256 adminFeeBalanceBefore = bullaFactoring.adminFeeBalance();
+        uint256 capitalAccountBefore = _capitalAccount();
+        uint256 paidInvoicesGainBefore = _paidInvoicesGain();
+        uint256 adminFeeBalanceBefore = _adminFeeBalance();
 
         // Get the funded amounts and pool-owned withheld for this invoice
         uint256 fundedAmountGross;
         uint256 fundedAmountNet;
         uint256 poolOwnedWithheld;
         {
-            (, , , , , , uint256 fag, uint256 fan, , , uint256 pAndI, , , ) = bullaFactoring.approvedInvoices(invoiceId);
+            (, , , , , , uint256 fag, uint256 fan, , , uint256 pAndI, , , ) = _approvedInvoices(invoiceId);
             fundedAmountGross = fag;
             fundedAmountNet = fan;
             poolOwnedWithheld = fag - fan - (pAndI & type(uint128).max) - (pAndI >> 128);
@@ -1073,7 +1074,7 @@ contract TestInsurance is CommonSetup {
             ,
             ,
             uint256 spreadOwed
-        ) = bullaFactoring.previewImpair(invoiceId);
+        ) = _previewImpair(invoiceId);
 
         uint256 totalFeesOwed = adminFeeOwed + spreadOwed;
 
@@ -1095,11 +1096,11 @@ contract TestInsurance is CommonSetup {
 
         // ---- Execute impairment ----
         vm.prank(insurerAddr);
-        bullaFactoring.impairInvoice(invoiceId);
+        _impairInvoice(invoiceId);
 
-        uint256 capitalAccountAfter = bullaFactoring.calculateCapitalAccount();
-        uint256 paidInvoicesGainAfter = bullaFactoring.paidInvoicesGain();
-        uint256 adminFeeBalanceAfter = bullaFactoring.adminFeeBalance();
+        uint256 capitalAccountAfter = _capitalAccount();
+        uint256 paidInvoicesGainAfter = _paidInvoicesGain();
+        uint256 adminFeeBalanceAfter = _adminFeeBalance();
 
         uint256 paidInvoicesGainDelta = paidInvoicesGainAfter - paidInvoicesGainBefore;
         uint256 adminFeeBalanceDelta = adminFeeBalanceAfter - adminFeeBalanceBefore;
@@ -1118,7 +1119,7 @@ contract TestInsurance is CommonSetup {
 
         emit log_named_uint("expected LP credit (reduces impairmentLosses)", expectedLPCredit);
         emit log_named_uint("expected principalLoss", expectedPrincipalLoss);
-        emit log_named_uint("actual impairmentLosses", bullaFactoring.impairmentLosses());
+        emit log_named_uint("actual impairmentLosses", _impairmentLosses());
 
         assertEq(
             paidInvoicesGainDelta,
@@ -1127,7 +1128,7 @@ contract TestInsurance is CommonSetup {
         );
 
         assertEq(
-            bullaFactoring.impairmentLosses(),
+            _impairmentLosses(),
             expectedPrincipalLoss,
             "impairmentLosses = fundedAmountGross - LP credit (gross principal loss)"
         );
@@ -1165,7 +1166,7 @@ contract TestInsurance is CommonSetup {
         uint256 fundedAmountNet;
         uint256 poolOwnedWithheld;
         {
-            (, , , , , , uint256 fag, uint256 fan, , , uint256 pAndI, , , ) = bullaFactoring.approvedInvoices(invoiceId);
+            (, , , , , , uint256 fag, uint256 fan, , , uint256 pAndI, , , ) = _approvedInvoices(invoiceId);
             fundedAmountGross = fag;
             fundedAmountNet = fan;
             poolOwnedWithheld = fag - fan - (pAndI & type(uint128).max) - (pAndI >> 128);
@@ -1177,7 +1178,7 @@ contract TestInsurance is CommonSetup {
         bullaClaim.payClaim(invoiceId, partialPayment);
         vm.stopPrank();
 
-        uint256 capitalAccountBefore = bullaFactoring.calculateCapitalAccount();
+        uint256 capitalAccountBefore = _capitalAccount();
 
         // Warp past impairment grace period
         vm.warp(block.timestamp + 91 days);
@@ -1190,7 +1191,7 @@ contract TestInsurance is CommonSetup {
             ,
             uint256 currentPaidAmount,
             uint256 spreadOwed
-        ) = bullaFactoring.previewImpair(invoiceId);
+        ) = _previewImpair(invoiceId);
 
         assertEq(currentPaidAmount, partialPayment, "Paid amount = 40,000");
         assertEq(outstandingBalance, invoiceAmount - partialPayment, "Outstanding = 60,000");
@@ -1206,10 +1207,10 @@ contract TestInsurance is CommonSetup {
 
         // ---- Execute impairment ----
         vm.prank(insurerAddr);
-        bullaFactoring.impairInvoice(invoiceId);
+        _impairInvoice(invoiceId);
 
-        uint256 capitalAccountAfter = bullaFactoring.calculateCapitalAccount();
-        uint256 impairmentLosses = bullaFactoring.impairmentLosses();
+        uint256 capitalAccountAfter = _capitalAccount();
+        uint256 impairmentLosses = _impairmentLosses();
 
         emit log_named_uint("capitalAccountBefore", capitalAccountBefore);
         emit log_named_uint("capitalAccountAfter", capitalAccountAfter);
@@ -1240,7 +1241,7 @@ contract TestInsurance is CommonSetup {
         );
 
         // paidInvoicesGain should still be 0 (interest only)
-        assertEq(bullaFactoring.paidInvoicesGain(), 0, "paidInvoicesGain unchanged - interest only");
+        assertEq(_paidInvoicesGain(), 0, "paidInvoicesGain unchanged - interest only");
 
         // Capital account should decrease but less than if no partial payment
         assertTrue(
@@ -1267,7 +1268,7 @@ contract TestInsurance is CommonSetup {
 
         uint256 fundedAmountNet;
         {
-            (, , , , , , , uint256 fan, , , , , , ) = bullaFactoring.approvedInvoices(invoiceId);
+            (, , , , , , , uint256 fan, , , , , , ) = _approvedInvoices(invoiceId);
             fundedAmountNet = fan;
         }
 
@@ -1279,7 +1280,7 @@ contract TestInsurance is CommonSetup {
 
         assertTrue(largePayment > fundedAmountNet, "Payment must exceed fundedAmountNet for this test");
 
-        uint256 capitalAccountBefore = bullaFactoring.calculateCapitalAccount();
+        uint256 capitalAccountBefore = _capitalAccount();
 
         vm.warp(block.timestamp + 91 days);
 
@@ -1289,7 +1290,7 @@ contract TestInsurance is CommonSetup {
             ,
             ,
             uint256 currentPaidAmount,
-        ) = bullaFactoring.previewImpair(invoiceId);
+        ) = _previewImpair(invoiceId);
 
         assertEq(outstandingBalance, invoiceAmount - largePayment, "Outstanding = 10,000");
         assertEq(currentPaidAmount, largePayment, "Paid = 90,000");
@@ -1299,10 +1300,10 @@ contract TestInsurance is CommonSetup {
         emit log_named_uint("outstandingBalance", outstandingBalance);
 
         vm.prank(insurerAddr);
-        bullaFactoring.impairInvoice(invoiceId);
+        _impairInvoice(invoiceId);
 
-        uint256 impairmentLosses = bullaFactoring.impairmentLosses();
-        uint256 capitalAccountAfter = bullaFactoring.calculateCapitalAccount();
+        uint256 impairmentLosses = _impairmentLosses();
+        uint256 capitalAccountAfter = _capitalAccount();
 
         emit log_named_uint("impairmentLosses", impairmentLosses);
         emit log_named_uint("capitalAccountBefore", capitalAccountBefore);
@@ -1314,7 +1315,7 @@ contract TestInsurance is CommonSetup {
 
         // Payments exceed fundedAmountGross, so the surplus is recognised as LP gain
         // rather than being silently dropped (stranded).
-        assertTrue(bullaFactoring.paidInvoicesGain() > 0, "surplus credited to paidInvoicesGain");
+        assertTrue(_paidInvoicesGain() > 0, "surplus credited to paidInvoicesGain");
 
         // Capital account should not decrease — pool is fully repaid
         assertTrue(
@@ -1329,11 +1330,11 @@ contract TestInsurance is CommonSetup {
         uint256 invoiceId = _fundAndBuildInsurance(invoiceAmount);
 
         // Owner doubles the payout ratio AFTER funding, before impairment
-        bullaFactoring.setInsuranceParams(100, 1000, 5000); // 500 → 1000 bps
+        _setInsuranceParams(100, 1000, 5000); // 500 → 1000 bps
 
         vm.warp(block.timestamp + 91 days);
 
-        (, uint256 impairmentGrossGain, , , , ) = bullaFactoring.previewImpair(invoiceId);
+        (, uint256 impairmentGrossGain, , , , ) = _previewImpair(invoiceId);
 
         assertEq(
             impairmentGrossGain,
@@ -1349,15 +1350,15 @@ contract TestInsurance is CommonSetup {
         vm.warp(block.timestamp + 91 days);
 
         vm.prank(insurerAddr);
-        bullaFactoring.impairInvoice(invoiceId);
+        _impairInvoice(invoiceId);
 
         // Owner zeroes the investor share AFTER funding+impairment but before recovery,
         // so the insurer takes 100% of the excess instead of the 50/50 split the LPs
         // signed up for at funding.
-        bullaFactoring.setInsuranceParams(100, 500, 0); // 5000 → 0 bps
+        _setInsuranceParams(100, 500, 0); // 5000 → 0 bps
 
-        uint256 insuranceBalanceAfterImpair = bullaFactoring.insuranceBalance();
-        uint256 paidInvoicesGainAfterImpair = bullaFactoring.paidInvoicesGain();
+        uint256 insuranceBalanceAfterImpair = _insuranceBalance();
+        uint256 paidInvoicesGainAfterImpair = _paidInvoicesGain();
 
         // Pay the invoice in full → reconcileSingleInvoice recovery branch
         vm.startPrank(alice);
@@ -1365,8 +1366,8 @@ contract TestInsurance is CommonSetup {
         bullaClaim.payClaim(invoiceId, invoiceAmount);
         vm.stopPrank();
 
-        uint256 insuranceGain = bullaFactoring.insuranceBalance() - insuranceBalanceAfterImpair;
-        uint256 investorGain = bullaFactoring.paidInvoicesGain() - paidInvoicesGainAfterImpair;
+        uint256 insuranceGain = _insuranceBalance() - insuranceBalanceAfterImpair;
+        uint256 investorGain = _paidInvoicesGain() - paidInvoicesGainAfterImpair;
 
         assertEq(investorGain, 47_500, "investorShare must use funding-time recoveryProfitRatioBps");
         assertEq(insuranceGain, 52_500, "insuranceShare must use funding-time recoveryProfitRatioBps");
@@ -1390,12 +1391,12 @@ contract TestInsurance is CommonSetup {
         vm.warp(block.timestamp + 91 days);
 
         vm.prank(insurerAddr);
-        bullaFactoring.impairInvoice(invoiceId);
+        _impairInvoice(invoiceId);
 
-        assertEq(bullaFactoring.impairmentLosses(), 0, "setup requires zero principalLoss");
+        assertEq(_impairmentLosses(), 0, "setup requires zero principalLoss");
 
-        uint256 insuranceBalanceBeforeRecovery = bullaFactoring.insuranceBalance();
-        uint256 paidInvoicesGainBeforeRecovery = bullaFactoring.paidInvoicesGain();
+        uint256 insuranceBalanceBeforeRecovery = _insuranceBalance();
+        uint256 paidInvoicesGainBeforeRecovery = _paidInvoicesGain();
 
         // Full repayment triggers the first recovery via the registered paid callback.
         vm.startPrank(alice);
@@ -1404,27 +1405,27 @@ contract TestInsurance is CommonSetup {
         vm.stopPrank();
 
         uint256 firstInsuranceCredit =
-            bullaFactoring.insuranceBalance() - insuranceBalanceBeforeRecovery;
+            _insuranceBalance() - insuranceBalanceBeforeRecovery;
         uint256 firstInvestorCredit =
-            bullaFactoring.paidInvoicesGain() - paidInvoicesGainBeforeRecovery;
+            _paidInvoicesGain() - paidInvoicesGainBeforeRecovery;
 
         assertGt(firstInsuranceCredit, 0, "first recovery should credit insurance");
         assertGt(firstInvestorCredit, 0, "first recovery should credit LP gains");
 
-        (bool isImpaired, , , ) = bullaFactoring.impairmentInfo(invoiceId);
+        (bool isImpaired, , , ) = _impairmentInfo(invoiceId);
         assertFalse(isImpaired, "impairmentInfo must be cleared after recovery");
 
         vm.prank(userWithoutPermissions);
-        vm.expectRevert();
-        bullaFactoring.reconcileSingleInvoice(invoiceId);
+        _expectRevertReconcileOfClosedInvoice();
+        _reconcile(invoiceId);
 
         assertEq(
-            bullaFactoring.insuranceBalance() - insuranceBalanceBeforeRecovery,
+            _insuranceBalance() - insuranceBalanceBeforeRecovery,
             firstInsuranceCredit,
             "replay must not duplicate the insurance credit"
         );
         assertEq(
-            bullaFactoring.paidInvoicesGain() - paidInvoicesGainBeforeRecovery,
+            _paidInvoicesGain() - paidInvoicesGainBeforeRecovery,
             firstInvestorCredit,
             "replay must not duplicate LP gains"
         );
@@ -1432,21 +1433,21 @@ contract TestInsurance is CommonSetup {
 
     /// @dev Every asset the pool owes: LP capital account + the fee/insurance buckets.
     function _totalClaims() internal view returns (uint256) {
-        return bullaFactoring.calculateCapitalAccount()
-            + bullaFactoring.protocolFeeBalance()
-            + bullaFactoring.adminFeeBalance()
-            + bullaFactoring.insuranceBalance();
+        return _capitalAccount()
+            + _protocolFeeBalance()
+            + _adminFeeBalance()
+            + _insuranceBalance();
     }
 
     function testImpairThenRecoveryKeepsPoolSolvent() public {
         // Fund the insurer so it can cover the out-of-pocket impairment cost.
         asset.mint(insurerAddr, 1_000_000);
         vm.prank(insurerAddr);
-        asset.approve(address(bullaFactoring), type(uint256).max);
+        _approveAssetToPool(type(uint256).max);
 
         // 1. Alice (LP) deposits.
         vm.prank(alice);
-        bullaFactoring.deposit(1_000_000, alice);
+        _deposit(1_000_000, alice);
 
         // 2. Fund a single invoice (creditor=bob, debtor=charlie).
         vm.prank(bob);
@@ -1454,14 +1455,14 @@ contract TestInsurance is CommonSetup {
         vm.prank(underwriter);
         _approveInvoice(invoiceId, interestApr, spreadBps, upfrontBps, 0);
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId);
         _fundInvoice(invoiceId, upfrontBps, address(0));
         vm.stopPrank();
 
         // 3. Warp past the impairment grace period and impair.
         vm.warp(block.timestamp + 91 days);
         vm.prank(insurerAddr);
-        bullaFactoring.impairInvoice(invoiceId);
+        _impairInvoice(invoiceId);
 
         // 4. Debtor later pays in full -> reconcileSingleInvoice recovery branch
         //    runs automatically via the paid callback.
@@ -1472,7 +1473,7 @@ contract TestInsurance is CommonSetup {
 
         // The invoice is fully resolved, so no capital is deployed:
         assertEq(
-            bullaFactoring.calculateCapitalAccount() - bullaFactoring.totalAssets(),
+            _capitalAccount() - _totalAssets(),
             0,
             "no capital should be deployed after full resolution"
         );
@@ -1482,7 +1483,7 @@ contract TestInsurance is CommonSetup {
         //    exactly fundedAmountGross - fundedAmountNet: the withheld fees were
         //    credited to LPs at impairment while the protocol/admin fee claims they
         //    back were left outstanding.)
-        uint256 poolCash = asset.balanceOf(address(bullaFactoring));
+        uint256 poolCash = _poolAssetBalance();
         uint256 claims = _totalClaims();
         emit log_named_uint("pool token balance", poolCash);
         emit log_named_uint("sum of outstanding claims", claims);
@@ -1491,21 +1492,21 @@ contract TestInsurance is CommonSetup {
         // 6. Concrete impact: the insurer exits first, the LP redeems in full, and the
         //    remaining fee claims are still fully backed by cash.
         vm.prank(insurerAddr);
-        bullaFactoring.withdrawInsuranceBalance();
+        _withdrawInsuranceBalance();
 
-        uint256 shares = bullaFactoring.maxRedeem(alice);
+        uint256 shares = _maxRedeem(alice);
         vm.prank(alice);
-        bullaFactoring.redeem(shares, alice, alice);
+        _redeem(shares, alice, alice);
 
         // Diagnostics: after the LP exits, every remaining claim must be payable.
         emit log_named_uint("alice shares redeemed", shares);
-        emit log_named_uint("pool token balance after redeem", asset.balanceOf(address(bullaFactoring)));
-        emit log_named_uint("capitalAccount after redeem", bullaFactoring.calculateCapitalAccount());
-        emit log_named_uint("protocolFeeBalance after redeem", bullaFactoring.protocolFeeBalance());
-        emit log_named_uint("adminFeeBalance after redeem", bullaFactoring.adminFeeBalance());
-        emit log_named_uint("insuranceBalance after redeem", bullaFactoring.insuranceBalance());
+        emit log_named_uint("pool token balance after redeem", _poolAssetBalance());
+        emit log_named_uint("capitalAccount after redeem", _capitalAccount());
+        emit log_named_uint("protocolFeeBalance after redeem", _protocolFeeBalance());
+        emit log_named_uint("adminFeeBalance after redeem", _adminFeeBalance());
+        emit log_named_uint("insuranceBalance after redeem", _insuranceBalance());
         uint256 remainingClaims = _totalClaims();
-        uint256 remainingCash = asset.balanceOf(address(bullaFactoring));
+        uint256 remainingCash = _poolAssetBalance();
         emit log_named_uint("remaining claims after redeem", remainingClaims);
         assertGe(remainingCash, remainingClaims, "fee claims must remain fully backed after LP exit");
 
@@ -1513,22 +1514,22 @@ contract TestInsurance is CommonSetup {
         //    their fee balances. Every claimant has now exited, so the pool must be
         //    completely empty — any residual balance would mean someone was shorted
         //    or value was stranded.
-        bullaFactoring.withdrawProtocolFees();
-        bullaFactoring.withdrawAdminFeesAndSpreadGains();
+        _withdrawProtocolFees();
+        _withdrawAdminFeesAndSpreadGains();
 
-        assertEq(bullaFactoring.calculateCapitalAccount(), 0, "capital account should be zero after full wind-down");
-        assertEq(asset.balanceOf(address(bullaFactoring)), 0, "pool token balance should be zero after full wind-down");
+        assertEq(_capitalAccount(), 0, "capital account should be zero after full wind-down");
+        assertEq(_poolAssetBalance(), 0, "pool token balance should be zero after full wind-down");
     }
 
     function testFullRedemptionAfterImpairmentBeforeRecoveryIsSolvent() public {
         // Fund the insurer so it can cover the out-of-pocket impairment cost.
         asset.mint(insurerAddr, 1_000_000);
         vm.prank(insurerAddr);
-        asset.approve(address(bullaFactoring), type(uint256).max);
+        _approveAssetToPool(type(uint256).max);
 
         // 1. Alice (LP) deposits.
         vm.prank(alice);
-        bullaFactoring.deposit(1_000_000, alice);
+        _deposit(1_000_000, alice);
 
         // 2. Fund a single invoice (creditor=bob, debtor=charlie).
         vm.prank(bob);
@@ -1536,44 +1537,44 @@ contract TestInsurance is CommonSetup {
         vm.prank(underwriter);
         _approveInvoice(invoiceId, interestApr, spreadBps, upfrontBps, 0);
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), invoiceId);
+        bullaClaim.approve(_creditModuleAddress(), invoiceId);
         _fundInvoice(invoiceId, upfrontBps, address(0));
         vm.stopPrank();
 
         // 3. Warp past the impairment grace period and impair. The debtor never pays.
         vm.warp(block.timestamp + 91 days);
         vm.prank(insurerAddr);
-        bullaFactoring.impairInvoice(invoiceId);
+        _impairInvoice(invoiceId);
 
         // 4. SOLVENCY: the loss is recognised at impairment time, so claims must be
         //    exactly backed by cash immediately — no recovery required.
-        uint256 poolCash = asset.balanceOf(address(bullaFactoring));
+        uint256 poolCash = _poolAssetBalance();
         uint256 claims = _totalClaims();
         emit log_named_uint("pool token balance after impair", poolCash);
         emit log_named_uint("sum of outstanding claims after impair", claims);
         assertEq(claims, poolCash, "claims should be exactly backed by pool cash right after impairment");
 
         // insuranceBalance was fully consumed by the impairment payout.
-        assertEq(bullaFactoring.insuranceBalance(), 0, "insurance balance consumed by impairment payout");
+        assertEq(_insuranceBalance(), 0, "insurance balance consumed by impairment payout");
 
         // 5. Full wind-down between impairment and (never-happening) recovery:
         //    the LP redeems everything, then the DAO and pool owner (both this test
         //    contract) collect their fee balances.
-        uint256 shares = bullaFactoring.maxRedeem(alice);
+        uint256 shares = _maxRedeem(alice);
         vm.prank(alice);
-        bullaFactoring.redeem(shares, alice, alice);
+        _redeem(shares, alice, alice);
 
         emit log_named_uint("alice shares redeemed", shares);
-        emit log_named_uint("pool token balance after redeem", asset.balanceOf(address(bullaFactoring)));
-        emit log_named_uint("capitalAccount after redeem", bullaFactoring.calculateCapitalAccount());
-        emit log_named_uint("protocolFeeBalance after redeem", bullaFactoring.protocolFeeBalance());
-        emit log_named_uint("adminFeeBalance after redeem", bullaFactoring.adminFeeBalance());
+        emit log_named_uint("pool token balance after redeem", _poolAssetBalance());
+        emit log_named_uint("capitalAccount after redeem", _capitalAccount());
+        emit log_named_uint("protocolFeeBalance after redeem", _protocolFeeBalance());
+        emit log_named_uint("adminFeeBalance after redeem", _adminFeeBalance());
 
-        bullaFactoring.withdrawProtocolFees();
-        bullaFactoring.withdrawAdminFeesAndSpreadGains();
+        _withdrawProtocolFees();
+        _withdrawAdminFeesAndSpreadGains();
 
-        assertEq(bullaFactoring.calculateCapitalAccount(), 0, "capital account should be zero after full wind-down");
-        assertEq(asset.balanceOf(address(bullaFactoring)), 0, "pool token balance should be zero after full wind-down");
+        assertEq(_capitalAccount(), 0, "capital account should be zero after full wind-down");
+        assertEq(_poolAssetBalance(), 0, "pool token balance should be zero after full wind-down");
     }
 }
 
@@ -1581,39 +1582,39 @@ contract TestImpairmentSurplusRegression is CommonSetup {
     address insurerAddr = address(0x1999);
 
     function _windDownAndAssertEmpty(string memory tag) internal {
-        if (bullaFactoring.insuranceBalance() > 0) { vm.prank(insurerAddr); bullaFactoring.withdrawInsuranceBalance(); }
-        uint256 shares = bullaFactoring.maxRedeem(alice);
-        if (shares > 0) { vm.prank(alice); bullaFactoring.redeem(shares, alice, alice); }
-        if (bullaFactoring.protocolFeeBalance() > 0) bullaFactoring.withdrawProtocolFees();
-        if (bullaFactoring.adminFeeBalance() > 0) { vm.prank(bullaFactoring.owner()); bullaFactoring.withdrawAdminFeesAndSpreadGains(); }
-        assertEq(bullaFactoring.balanceOf(alice), 0, string.concat(tag, ": alice fully redeemed"));
-        assertEq(bullaFactoring.calculateCapitalAccount(), 0, string.concat(tag, ": capital account zero"));
-        assertEq(asset.balanceOf(address(bullaFactoring)), 0, string.concat(tag, ": no stranded cash"));
+        if (_insuranceBalance() > 0) { vm.prank(insurerAddr); _withdrawInsuranceBalance(); }
+        uint256 shares = _maxRedeem(alice);
+        if (shares > 0) { vm.prank(alice); _redeem(shares, alice, alice); }
+        if (_protocolFeeBalance() > 0) _withdrawProtocolFees();
+        if (_adminFeeBalance() > 0) { vm.prank(_poolOwner()); _withdrawAdminFeesAndSpreadGains(); }
+        assertEq(_shareToken().balanceOf(alice), 0, string.concat(tag, ": alice fully redeemed"));
+        assertEq(_capitalAccount(), 0, string.concat(tag, ": capital account zero"));
+        assertEq(_poolAssetBalance(), 0, string.concat(tag, ": no stranded cash"));
     }
 
     // Default insurance params. Invoice paid 90k (> ~80k gross) then impaired -> surplus.
     function testMostlyPaidThenImpairedCreditsSurplus() public {
-        asset.mint(insurerAddr, 1_000_000); vm.prank(insurerAddr); asset.approve(address(bullaFactoring), type(uint256).max);
-        vm.prank(alice); bullaFactoring.deposit(1_000_000, alice);
+        asset.mint(insurerAddr, 1_000_000); vm.prank(insurerAddr); _approveAssetToPool(type(uint256).max);
+        vm.prank(alice); _deposit(1_000_000, alice);
         vm.prank(bob); uint256 id = createClaim(bob, charlie, 100_000, dueBy);
         vm.prank(underwriter); _approveInvoice(id, interestApr, spreadBps, upfrontBps, 0);
-        vm.startPrank(bob); bullaClaim.approve(address(bullaFactoring), id); _fundInvoice(id, upfrontBps, address(0)); vm.stopPrank();
+        vm.startPrank(bob); bullaClaim.approve(_creditModuleAddress(), id); _fundInvoice(id, upfrontBps, address(0)); vm.stopPrank();
         vm.startPrank(charlie); asset.approve(address(bullaClaim), 90_000); bullaClaim.payClaim(id, 90_000); vm.stopPrank();
         vm.warp(block.timestamp + 91 days);
-        vm.prank(insurerAddr); bullaFactoring.impairInvoice(id);
+        vm.prank(insurerAddr); _impairInvoice(id);
         _windDownAndAssertEmpty("mostly-paid");
     }
 
     // High impairmentGrossGainBps (100%), impaired unpaid then fully recovered.
     function testHighGrossGainImpairThenRecoverStaysClean() public {
-        asset.mint(insurerAddr, 10_000_000); vm.prank(insurerAddr); asset.approve(address(bullaFactoring), type(uint256).max);
-        bullaFactoring.setInsuranceParams(uint16(100), uint16(10000), uint16(5000));
-        vm.prank(alice); bullaFactoring.deposit(1_000_000, alice);
+        asset.mint(insurerAddr, 10_000_000); vm.prank(insurerAddr); _approveAssetToPool(type(uint256).max);
+        _setInsuranceParams(uint16(100), uint16(10000), uint16(5000));
+        vm.prank(alice); _deposit(1_000_000, alice);
         vm.prank(bob); uint256 id = createClaim(bob, charlie, 100_000, dueBy);
         vm.prank(underwriter); _approveInvoice(id, interestApr, spreadBps, upfrontBps, 0);
-        vm.startPrank(bob); bullaClaim.approve(address(bullaFactoring), id); _fundInvoice(id, upfrontBps, address(0)); vm.stopPrank();
+        vm.startPrank(bob); bullaClaim.approve(_creditModuleAddress(), id); _fundInvoice(id, upfrontBps, address(0)); vm.stopPrank();
         vm.warp(block.timestamp + 91 days);
-        vm.prank(insurerAddr); bullaFactoring.impairInvoice(id);
+        vm.prank(insurerAddr); _impairInvoice(id);
         // full recovery
         vm.startPrank(charlie); asset.approve(address(bullaClaim), 100_000); bullaClaim.payClaim(id, 100_000); vm.stopPrank();
         _windDownAndAssertEmpty("high-grossgain-recover");
@@ -1621,14 +1622,14 @@ contract TestImpairmentSurplusRegression is CommonSetup {
 
     // High impairmentGrossGainBps (100%), impaired unpaid, never recovers.
     function testHighGrossGainImpairNoRecoveryStaysClean() public {
-        asset.mint(insurerAddr, 10_000_000); vm.prank(insurerAddr); asset.approve(address(bullaFactoring), type(uint256).max);
-        bullaFactoring.setInsuranceParams(uint16(100), uint16(10000), uint16(5000));
-        vm.prank(alice); bullaFactoring.deposit(1_000_000, alice);
+        asset.mint(insurerAddr, 10_000_000); vm.prank(insurerAddr); _approveAssetToPool(type(uint256).max);
+        _setInsuranceParams(uint16(100), uint16(10000), uint16(5000));
+        vm.prank(alice); _deposit(1_000_000, alice);
         vm.prank(bob); uint256 id = createClaim(bob, charlie, 100_000, dueBy);
         vm.prank(underwriter); _approveInvoice(id, interestApr, spreadBps, upfrontBps, 0);
-        vm.startPrank(bob); bullaClaim.approve(address(bullaFactoring), id); _fundInvoice(id, upfrontBps, address(0)); vm.stopPrank();
+        vm.startPrank(bob); bullaClaim.approve(_creditModuleAddress(), id); _fundInvoice(id, upfrontBps, address(0)); vm.stopPrank();
         vm.warp(block.timestamp + 91 days);
-        vm.prank(insurerAddr); bullaFactoring.impairInvoice(id);
+        vm.prank(insurerAddr); _impairInvoice(id);
         _windDownAndAssertEmpty("high-grossgain-norecover");
     }
 }
@@ -1636,38 +1637,38 @@ contract TestImpairmentSurplusRegression is CommonSetup {
 contract TestFeesExceedFundedAmount is CommonSetup {
 
     // upfrontBps (300) < protocolFeeBps (200) + insuranceFeeBps (200) = 400 → revert
-    function testRevertWhenUpfrontBpsLessThanProtocolPlusInsurance() public {
+    function testRevertWhenUpfrontBpsLessThanProtocolPlusInsurance() public v2Only(V2Only.ProtocolFeeIsAnAnnualRate) {
         // Raise protocol + insurance fees so they exceed a low upfrontBps
-        bullaFactoring.setProtocolFeeBps(uint16(200));
-        bullaFactoring.setInsuranceParams(uint16(200), uint16(500), uint16(5000));
+        _setProtocolFeeBps(uint16(200));
+        _setInsuranceParams(uint16(200), uint16(500), uint16(5000));
 
-        vm.prank(alice); bullaFactoring.deposit(1_000_000, alice);
+        vm.prank(alice); _deposit(1_000_000, alice);
         vm.prank(bob); uint256 id = createClaim(bob, charlie, 100_000, dueBy);
 
         uint16 lowUpfront = 300; // 3% — less than protocol (2%) + insurance (2%)
         vm.prank(underwriter); _approveInvoice(id, interestApr, spreadBps, lowUpfront, 0);
 
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), id);
+        bullaClaim.approve(_creditModuleAddress(), id);
         vm.expectRevert(abi.encodeWithSignature("FeesExceedFundedAmount()"));
         _fundInvoiceExpectRevert(id, lowUpfront, address(0));
         vm.stopPrank();
     }
 
     // upfrontBps exactly equals protocolFeeBps + insuranceFeeBps → revert (boundary case)
-    function testRevertWhenUpfrontBpsEqualsProtocolPlusInsurance() public {
+    function testRevertWhenUpfrontBpsEqualsProtocolPlusInsurance() public v2Only(V2Only.ProtocolFeeIsAnAnnualRate) {
         // Set protocol=200, insurance=200 so their sum (400) exactly equals upfrontBps
-        bullaFactoring.setProtocolFeeBps(uint16(200));
-        bullaFactoring.setInsuranceParams(uint16(200), uint16(500), uint16(5000));
+        _setProtocolFeeBps(uint16(200));
+        _setInsuranceParams(uint16(200), uint16(500), uint16(5000));
 
-        vm.prank(alice); bullaFactoring.deposit(1_000_000, alice);
+        vm.prank(alice); _deposit(1_000_000, alice);
         vm.prank(bob); uint256 id = createClaim(bob, charlie, 100_000, dueBy);
 
         uint16 exactUpfront = 400; // 4% = protocolFeeBps (2%) + insuranceFeeBps (2%)
         vm.prank(underwriter); _approveInvoice(id, interestApr, spreadBps, exactUpfront, 0);
 
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), id);
+        bullaClaim.approve(_creditModuleAddress(), id);
         vm.expectRevert(abi.encodeWithSignature("FeesExceedFundedAmount()"));
         _fundInvoiceExpectRevert(id, exactUpfront, address(0));
         vm.stopPrank();
@@ -1675,12 +1676,12 @@ contract TestFeesExceedFundedAmount is CommonSetup {
 
     // Normal upfrontBps (8000) with default fees still works
     function testNormalUpfrontBpsSucceeds() public {
-        vm.prank(alice); bullaFactoring.deposit(1_000_000, alice);
+        vm.prank(alice); _deposit(1_000_000, alice);
         vm.prank(bob); uint256 id = createClaim(bob, charlie, 100_000, dueBy);
         vm.prank(underwriter); _approveInvoice(id, interestApr, spreadBps, upfrontBps, 0);
 
         vm.startPrank(bob);
-        bullaClaim.approve(address(bullaFactoring), id);
+        bullaClaim.approve(_creditModuleAddress(), id);
         uint256 funded = _fundInvoice(id, upfrontBps, address(0));
         vm.stopPrank();
 

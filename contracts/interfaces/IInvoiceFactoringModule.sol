@@ -595,6 +595,32 @@ interface IInvoiceFactoringModule is ICreditModule, IV3Errors {
     /// @notice Status of an invoice; NONE for an invoice the module never funded.
     function invoiceStatus(uint256 invoiceId) external view returns (InvoiceStatus);
 
+    /// @notice The invoice provider adapter the module reads invoices through. Immutable.
+    ///         Carried from V2.2 (`invoiceProviderAdapter`), with the V3 adapter type.
+    function invoiceProviderAdapter() external view returns (IInvoiceProviderAdapterV3);
+
+    /// @notice The record of an invoice (`InvoiceApproval`), written whole at funding; all zero
+    ///         for an invoice the module never funded. Carried from V2.2 (`approvedInvoices`).
+    function approvedInvoices(uint256 invoiceId)
+        external
+        view
+        returns (
+            bool approved,
+            address creditor,
+            uint256 validUntil,
+            uint256 invoiceDueDate,
+            uint256 impairmentDate,
+            uint256 fundedTimestamp,
+            uint256 fundedAmountGross,
+            uint256 fundedAmountNet,
+            uint256 initialInvoiceValue,
+            uint256 initialPaidAmount,
+            uint256 protocolFeeAndInsurancePremium,
+            address receiverAddress,
+            FeeParams memory feeParams,
+            uint256 perSecondInterestRateRay
+        );
+
     /// @notice Bounds the module clamps the rate model's quote to before using it as an invoice's
     ///         interest rate, in bps a year. Immutable.
     function rateBounds() external view returns (uint16 minRateBps, uint16 maxRateBps);

@@ -1023,7 +1023,7 @@
         "to": [
           "NoticeFifoQueue"
         ],
-        "v3": "IRedemptionQueueV3.poolCore()",
+        "v3": "IRedemptionQueue.poolCore()",
         "note": "Immutable instead of owner-settable."
       },
       "maxQueueSize": {
@@ -1067,7 +1067,7 @@
         "to": [
           "NoticeFifoQueue"
         ],
-        "v3": "IRedemptionQueueV3.requestRedeem(owner, controller, shares, minDelay)",
+        "v3": "IRedemptionQueue.requestRedeem(owner, controller, shares, minDelay)",
         "note": "Shares only; no receiver (chosen at claim); a new request no longer cancels the owner's earlier ones."
       },
       "cancelQueuedRedemption(uint256)": {
@@ -1075,7 +1075,7 @@
           "TrancheVault",
           "NoticeFifoQueue"
         ],
-        "v3": "ITrancheVault.cancelRedeemRequest(requestId), then IRedemptionQueueV3.cancelRedeemRequest",
+        "v3": "ITrancheVault.cancelRedeemRequest(requestId), then IRedemptionQueue.cancelRedeemRequest",
         "note": "By request id, through the vault; the shares go back to their owner at once."
       },
       "removeAmountFromFirstOwner(uint256)": {
@@ -1083,7 +1083,7 @@
           "NoticeFifoQueue",
           "PoolCore"
         ],
-        "v3": "IRedemptionQueueV3.settleMatured, then IPoolCore.settleRequest",
+        "v3": "IRedemptionQueue.settleMatured, then IPoolCore.settleRequest",
         "note": "Partial settlement of the request at the front is kept."
       },
       "clearQueue()": {
@@ -1097,7 +1097,7 @@
         "to": [
           "NoticeFifoQueue"
         ],
-        "v3": "IRedemptionQueueV3.nextMaturityDay() == 0",
+        "v3": "IRedemptionQueue.nextMaturityDay() == 0",
         "note": ""
       },
       "getQueueLength()": {
@@ -1111,14 +1111,14 @@
         "to": [
           "NoticeFifoQueue"
         ],
-        "v3": "IRedemptionQueueV3.getRequest(requestId)",
+        "v3": "IRedemptionQueue.getRequest(requestId)",
         "note": ""
       },
       "getQueuedRedemptionsForOwner(address)": {
         "to": [
           "NoticeFifoQueue"
         ],
-        "v3": "IRedemptionQueueV3.activeRequestIds(owner, offset, limit)",
+        "v3": "IRedemptionQueue.activeRequestIds(owner, offset, limit)",
         "note": "Paged, from a per-owner set instead of a scan of the whole queue."
       },
       "getTotalQueuedForOwner(address)": {
@@ -1139,7 +1139,7 @@
         "to": [
           "NoticeFifoQueue"
         ],
-        "v3": "IRedemptionQueueV3.totalPendingShares(tranche)",
+        "v3": "IRedemptionQueue.totalPendingShares(tranche)",
         "note": "O(1) instead of a scan."
       },
       "compactQueue()": {
@@ -1197,7 +1197,7 @@
         "to": [
           "NoticeFifoQueue"
         ],
-        "v3": "IRedemptionQueueV3.RedeemRequestCancelled",
+        "v3": "IRedemptionQueue.RedeemRequestCancelled",
         "note": ""
       },
       "RedemptionProcessed": {
@@ -1212,7 +1212,7 @@
           "TrancheVault",
           "NoticeFifoQueue"
         ],
-        "v3": "ITrancheVault.RedeemRequest, IRedemptionQueueV3.RedeemRequestQueued",
+        "v3": "ITrancheVault.RedeemRequest, IRedemptionQueue.RedeemRequestQueued",
         "note": "Requests are in shares only and have no receiver until the claim."
       }
     }

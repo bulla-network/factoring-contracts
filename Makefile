@@ -1,4 +1,4 @@
-.PHONY: test test_invariant test_fork validate_pools
+.PHONY: test test_v3 test_v3_check test_invariant test_fork validate_pools
 
 # include .env file and export its env vars
 # (-include to ignore error if it does not exist)
@@ -21,6 +21,14 @@ sizes  :; forge build --via-ir --sizes
 validate_pools :; yarn --silent validate:pools
 test   : validate_pools
 	forge test -vv --via-ir --no-match-path "**/Invariant.t.sol" --no-match-contract "Fork" --optimizer-runs 10 $(ARGS)
+# The carried suite (test/foundry/*.t.sol) against a V3 pool in the V2-equivalence configuration
+# (test/foundry/helpers/V3Fixture.sol), selected by the `v3` profile. Tests of the V2.2 pool's own contracts
+# (test/foundry/v2) call it directly and are not built here. A test of something V3 does not do is marked
+# `v2Only(reason)` in the test and skipped; test/foundry/helpers/PoolFixture.sol states every intended difference.
+V3_TEST := forge test --via-ir --profile v3 --match-path "test/foundry/*.t.sol" --no-match-path "test/foundry/*/*" --optimizer-runs 10 --skip test/foundry/v2 test/foundry/v3 test/foundry/predeploy test/foundry/fork test/foundry/FundManager test/foundry/utils
+test_v3 :; $(V3_TEST) -vv $(ARGS)
+# Green when no test fails on V3 and every `v2Only` test fails on V3 when it is run there
+test_v3_check :; node_modules/.bin/ts-node test/foundry/tools/check-v3-suite.ts $(V3_TEST)
 test_fork :; forge test -vv --via-ir --match-path "**/fork/**" --fork-url $(ETH_RPC_URL) --optimizer-runs 10 $(ARGS)
 test_invariant :; forge test -vvv --via-ir --match-path "**/Invariant.t.sol" --optimizer-runs 10 $(ARGS)
 test-s   :; forge test --match-test "testFuzz_OfferLoanNeverFailsNorGeneratesKickback" -vv --via-ir

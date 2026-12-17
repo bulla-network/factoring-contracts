@@ -282,14 +282,14 @@ contract TestWithdraw is CommonSetup {
 
     }
 
-    function testOnlyAuthorizedDepositorsCanWithdraw() public {
+    function testOnlyAuthorizedDepositorsCanWithdraw() public v2Only(V2Only.NoRedeemPermissions) {
         vm.startPrank(userWithoutPermissions);
         vm.expectRevert(abi.encodeWithSignature("UnauthorizedWithdrawal(address)", userWithoutPermissions));
         _withdraw(1 ether, userWithoutPermissions, alice);
         vm.stopPrank();
     }
 
-    function testOnlyAuthorizedOwnersCanWithdraw() public {
+    function testOnlyAuthorizedOwnersCanWithdraw() public v2Only(V2Only.NoRedeemPermissions) {
         uint256 initialDeposit = 20000000;
 
         // Alice deposits

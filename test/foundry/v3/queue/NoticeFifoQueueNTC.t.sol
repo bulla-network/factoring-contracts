@@ -3,7 +3,7 @@ pragma solidity ^0.8.20;
 
 import {Vm} from "forge-std/Vm.sol";
 import {QueueTestBase} from "./QueueTestBase.sol";
-import {IRedemptionQueueV3} from "contracts/interfaces/IRedemptionQueueV3.sol";
+import {IRedemptionQueue} from "contracts/interfaces/IRedemptionQueue.sol";
 import {IV3Errors, PoolRoles} from "contracts/interfaces/IV3Errors.sol";
 import {Tranche} from "contracts/interfaces/V3Types.sol";
 
@@ -88,7 +88,7 @@ contract NoticeFifoQueueNTCTest is QueueTestBase {
     /// the delay, and changes no existing request.
     function test_NTC_7_noticePeriodChangesOnlyByApplyAfterDelay() public {
         uint256 id = _redeem(Tranche.SENIOR, alice, SHARES);
-        IRedemptionQueueV3.RedeemRequestInfo memory before = _req(id);
+        IRedemptionQueue.RedeemRequestInfo memory before = _req(id);
         vm.prank(poolOwner);
         queue.proposeNoticePeriod(MAX_NOTICE);
         assertEq(queue.noticePeriod(), NOTICE, "a proposal changes nothing");
@@ -157,11 +157,11 @@ contract NoticeFifoQueueNTCTest is QueueTestBase {
         assertEq(a, 1);
         assertEq(b, 2);
         assertEq(c, 3);
-        IRedemptionQueueV3.RedeemRequestInfo memory before = _req(a);
+        IRedemptionQueue.RedeemRequestInfo memory before = _req(a);
         senior.cancelRedeemRequest(a);
         uint256 d = _redeem(Tranche.SENIOR, alice, SHARES);
         assertEq(d, 4, "a closed id is not reused");
-        IRedemptionQueueV3.RedeemRequestInfo memory afterwards = _req(a);
+        IRedemptionQueue.RedeemRequestInfo memory afterwards = _req(a);
         assertEq(afterwards.owner, before.owner);
         assertEq(afterwards.controller, before.controller);
         assertEq(uint8(afterwards.tranche), uint8(before.tranche));
@@ -178,13 +178,13 @@ contract NoticeFifoQueueNTCTest is QueueTestBase {
         _warpToMaturity(id);
         core.processRedemptions(10);
         uint256 cancelled = junior.cancelRedeemRequest(id);
-        IRedemptionQueueV3.RedeemRequestInfo memory r = _req(id);
+        IRedemptionQueue.RedeemRequestInfo memory r = _req(id);
         assertEq(SHARES, r.pendingShares + core.settledOf(id) + cancelled);
         assertEq(core.settledOf(id), r.settledShares);
         junior.claimShares(alice, alice, r.settledShares / 2);
         r = _req(id);
         assertEq(core.settledOf(id), r.settledShares + r.settledShares, "half claimed");
-        IRedemptionQueueV3.RedeemRequestInfo memory s = _req(sw);
+        IRedemptionQueue.RedeemRequestInfo memory s = _req(sw);
         assertEq(SHARES, s.pendingShares + core.settledOf(sw));
         assertEq(s.settledShares, 0);
         assertEq(core.pendingClaims(sw), 0);
@@ -334,7 +334,7 @@ contract NoticeFifoQueueNTCTest is QueueTestBase {
         vm.expectRevert(abi.encodeWithSelector(IV3Errors.Unauthorized.selector, attacker, PoolRoles.POOL_CORE));
         queue.settleMatured(0, 1);
         vm.stopPrank();
-        vm.expectRevert(abi.encodeWithSelector(IRedemptionQueueV3.RequestNotFound.selector, id));
+        vm.expectRevert(abi.encodeWithSelector(IRedemptionQueue.RequestNotFound.selector, id));
         senior.cancelRedeemRequest(id);
         vm.expectRevert(abi.encodeWithSelector(IV3Errors.Unauthorized.selector, address(senior), PoolRoles.TRANCHE_VAULT));
         senior.requestSwitch(alice, alice, 1, 0);
@@ -381,7 +381,7 @@ contract NoticeFifoQueueNTCTest is QueueTestBase {
         } else if (kind == 3) {
             if (lastId == 0) return;
             uint256 id = 1 + (arg % lastId);
-            IRedemptionQueueV3.RedeemRequestInfo memory r = _req(id);
+            IRedemptionQueue.RedeemRequestInfo memory r = _req(id);
             if (r.pendingShares == 0) return;
             ghostCancelled[id] += _vault(r.tranche).cancelRedeemRequest(id);
         } else if (kind == 4) {
@@ -414,7 +414,7 @@ contract NoticeFifoQueueNTCTest is QueueTestBase {
         uint256 nowTs = block.timestamp;
         uint256[2] memory dueSum; // maturing by now + 10 days
         for (uint256 id = 1; id <= lastId; ++id) {
-            IRedemptionQueueV3.RedeemRequestInfo memory r = _req(id);
+            IRedemptionQueue.RedeemRequestInfo memory r = _req(id);
             uint8 t = uint8(r.tranche);
             // NTC-12
             assertEq(ghostRequested[id], r.pendingShares + core.settledOf(id) + ghostCancelled[id] + core.cancelledOf(id));
@@ -453,7 +453,7 @@ contract NoticeFifoQueueNTCTest is QueueTestBase {
         uint256[] memory seen = new uint256[](lastId);
         uint256 n;
         for (uint256 id = 1; id <= lastId; ++id) {
-            IRedemptionQueueV3.RedeemRequestInfo memory r = _req(id);
+            IRedemptionQueue.RedeemRequestInfo memory r = _req(id);
             if (r.tranche != t || r.pendingShares == 0) continue;
             uint256 day = r.matureAt / 1 days;
             bool dup;
@@ -473,7 +473,7 @@ contract NoticeFifoQueueNTCTest is QueueTestBase {
         uint256 owned;
         uint256 controlled;
         for (uint256 id = 1; id <= lastId; ++id) {
-            IRedemptionQueueV3.RedeemRequestInfo memory r = _req(id);
+            IRedemptionQueue.RedeemRequestInfo memory r = _req(id);
             bool active = r.pendingShares != 0 || r.settledShares != 0 || core.pendingClaims(id) != 0;
             if (r.controller == who) {
                 shares[uint8(r.tranche)] += r.settledShares;

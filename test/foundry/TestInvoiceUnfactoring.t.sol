@@ -472,7 +472,7 @@ contract TestInvoiceUnfactoring is CommonSetup {
         _unfactor(invoiceId);
     }
 
-    function testPoolOwnerUnfactoringPaysKickbackToOriginalCreditor() public {
+    function testPoolOwnerUnfactoringPaysKickbackToOriginalCreditor() public v2Only(V2Only.KickbackIsOwedNotPaid) {
         // Alice deposits into the fund
         uint256 initialDeposit = 1000;
         vm.startPrank(alice);

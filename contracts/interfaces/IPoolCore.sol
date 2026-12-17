@@ -77,7 +77,7 @@ interface IPoolCore is IV3Errors {
     ///        applies. The delayed changes: a new credit module (`proposeCreditModule`),
     ///        `IPoolSettings.riskTransferBps`, a raise of `IPoolSettings.minJuniorRatioBps`, the
     ///        opening of the Senior tranche and the notice period itself
-    ///        (`IRedemptionQueueV3.proposeNoticePeriod`). A pool can promise more than 3 days,
+    ///        (`IRedemptionQueue.proposeNoticePeriod`). A pool can promise more than 3 days,
     ///        never less, and what it promised holds for its whole life.
     /// @param maxFeeBps Upper bound of every bps fee of this pool (entry, exit, idle performance).
     /// @param minJuniorRatioFloor Lower bound of `IPoolSettings.minJuniorRatioBps`.

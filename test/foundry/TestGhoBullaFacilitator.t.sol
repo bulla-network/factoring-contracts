@@ -152,7 +152,7 @@ contract TestGhoBullaFacilitator is CommonSetup {
         facilitator.redeem(1);
     }
 
-    function testRedeemBurnsAllMintedGho() public {
+    function testRedeemBurnsAllMintedGho() public v2Only(V2Only.GhoFacilitatorNotPorted) {
         uint256 shares = facilitator.deposit(DEPOSIT_AMOUNT);
         uint256 assets = facilitator.redeem(shares);
 
@@ -164,7 +164,7 @@ contract TestGhoBullaFacilitator is CommonSetup {
         assertEq(level, 0, "Bucket level should return to zero");
     }
 
-    function testRedeemWithYieldSendsExcessToTreasury() public {
+    function testRedeemWithYieldSendsExcessToTreasury() public v2Only(V2Only.GhoFacilitatorNotPorted) {
         uint256 shares = facilitator.deposit(DEPOSIT_AMOUNT);
 
         // generate yield: fund a GHO invoice and have the debtor pay it after 30 days
@@ -184,7 +184,7 @@ contract TestGhoBullaFacilitator is CommonSetup {
         assertEq(gho.balanceOf(address(facilitator)), 0, "No GHO should be left in the facilitator");
     }
 
-    function testQueuedRedemptionSettlesAfterPayout() public {
+    function testQueuedRedemptionSettlesAfterPayout() public v2Only(V2Only.GhoFacilitatorNotPorted) {
         uint256 shares = facilitator.deposit(DEPOSIT_AMOUNT);
 
         // deploy capital so the pool lacks liquidity for a full redemption
@@ -194,7 +194,7 @@ contract TestGhoBullaFacilitator is CommonSetup {
         uint256 immediateAssets = facilitator.redeem(shares);
 
         assertLt(immediateAssets, DEPOSIT_AMOUNT, "Only part of the redemption should fill immediately");
-        assertFalse(_redemptionQueue().isQueueEmpty(), "Remainder should be queued");
+        assertFalse(_isRedemptionQueueEmpty(), "Remainder should be queued");
 
         (, uint256 levelAfterPartial) = gho.getFacilitatorBucket(address(facilitator));
         assertEq(levelAfterPartial, DEPOSIT_AMOUNT - immediateAssets, "Immediate proceeds should already be burned");
@@ -217,7 +217,7 @@ contract TestGhoBullaFacilitator is CommonSetup {
         assertGt(gho.balanceOf(ghoTreasury), 0, "Yield should have been forwarded to the treasury");
     }
 
-    function testSettleGhoHarvestsSurplusToTreasuryWithoutMinting() public {
+    function testSettleGhoHarvestsSurplusToTreasuryWithoutMinting() public v2Only(V2Only.GhoFacilitatorNotPorted) {
         facilitator.deposit(DEPOSIT_AMOUNT);
 
         // generate yield: fund a GHO invoice and have the debtor pay it after 30 days
@@ -251,14 +251,14 @@ contract TestGhoBullaFacilitator is CommonSetup {
         assertEq(burned + yieldToTreasury, 0, "Nothing should be harvested without new yield");
     }
 
-    function testSettleGhoDoesNothingWithoutYield() public {
+    function testSettleGhoDoesNothingWithoutYield() public v2Only(V2Only.GhoFacilitatorNotPorted) {
         facilitator.deposit(DEPOSIT_AMOUNT);
         (uint256 burned, uint256 yieldToTreasury) = facilitator.settleGho();
         assertEq(burned + yieldToTreasury, 0, "No yield to harvest at par");
         assertEq(gho.balanceOf(ghoTreasury), 0, "Treasury should receive nothing");
     }
 
-    function testSettleGhoSkipsHarvestWhileRedemptionQueueIsNonEmpty() public {
+    function testSettleGhoSkipsHarvestWhileRedemptionQueueIsNonEmpty() public v2Only(V2Only.GhoFacilitatorNotPorted) {
         facilitator.deposit(DEPOSIT_AMOUNT);
 
         // alice invests alongside the facilitator
@@ -279,7 +279,7 @@ contract TestGhoBullaFacilitator is CommonSetup {
         vm.startPrank(alice);
         _redeem(_shareToken().balanceOf(alice), alice, alice);
         vm.stopPrank();
-        assertFalse(_redemptionQueue().isQueueEmpty(), "Alice's redemption should be queued");
+        assertFalse(_isRedemptionQueueEmpty(), "Alice's redemption should be queued");
 
         uint256 backing = _previewRedeem(_shareToken().balanceOf(address(facilitator)));
         assertGt(backing, DEPOSIT_AMOUNT, "Facilitator should have a surplus to harvest");
@@ -289,7 +289,7 @@ contract TestGhoBullaFacilitator is CommonSetup {
         assertEq(gho.balanceOf(ghoTreasury), 0, "Treasury should receive nothing");
     }
 
-    function testSettleGhoByNonOwnerBurnsButDoesNotHarvest() public {
+    function testSettleGhoByNonOwnerBurnsButDoesNotHarvest() public v2Only(V2Only.GhoFacilitatorNotPorted) {
         facilitator.deposit(DEPOSIT_AMOUNT);
 
         // generate yield: fund a GHO invoice and have the debtor pay it after 30 days
@@ -324,7 +324,7 @@ contract TestGhoBullaFacilitator is CommonSetup {
         assertEq(gho.balanceOf(address(facilitator)), 0, "No GHO should be left in the facilitator");
     }
 
-    function testSettleGhoSweepsDonationsAboveLevelToTreasury() public {
+    function testSettleGhoSweepsDonationsAboveLevelToTreasury() public v2Only(V2Only.GhoFacilitatorNotPorted) {
         // a donation with no outstanding bucket level is pure excess
         gho.mint(address(facilitator), 1_000e18);
         facilitator.settleGho();
@@ -388,7 +388,7 @@ contract TestGhoBullaFacilitator is CommonSetup {
         facilitator.rescueTokens(address(asset), alice, 1);
     }
 
-    function testDepositAndRedeemRevertIfFacilitatorNotAllowedByPool() public {
+    function testDepositAndRedeemRevertIfFacilitatorNotAllowedByPool() public v2Only(V2Only.GhoFacilitatorNotPorted) {
         depositPermissions.disallow(address(facilitator));
         vm.expectRevert(abi.encodeWithSignature("UnauthorizedDeposit(address)", address(facilitator)));
         facilitator.deposit(DEPOSIT_AMOUNT);
@@ -401,7 +401,7 @@ contract TestGhoBullaFacilitator is CommonSetup {
         facilitator.redeem(shares);
     }
 
-    function testDepositAndRedeemEmitEvents() public {
+    function testDepositAndRedeemEmitEvents() public v2Only(V2Only.GhoFacilitatorNotPorted) {
         uint256 expectedShares = _previewDeposit(DEPOSIT_AMOUNT);
 
         vm.expectEmit();
@@ -415,7 +415,7 @@ contract TestGhoBullaFacilitator is CommonSetup {
         facilitator.redeem(expectedShares);
     }
 
-    function testPartialRedeemWithYieldStaysFullyBackedAndHarvests() public {
+    function testPartialRedeemWithYieldStaysFullyBackedAndHarvests() public v2Only(V2Only.GhoFacilitatorNotPorted) {
         facilitator.deposit(DEPOSIT_AMOUNT);
 
         uint256 invoiceId = _setupFundedGhoInvoice(50_000e18);
@@ -442,7 +442,7 @@ contract TestGhoBullaFacilitator is CommonSetup {
         );
     }
 
-    function testDepositRecyclesHeldGhoBeforeMinting() public {
+    function testDepositRecyclesHeldGhoBeforeMinting() public v2Only(V2Only.GhoFacilitatorNotPorted) {
         uint256 shares = facilitator.deposit(DEPOSIT_AMOUNT);
 
         // deploy capital, then redeem everything so the unfilled remainder gets queued
@@ -482,7 +482,7 @@ contract TestGhoBullaFacilitator is CommonSetup {
         assertEq(_poolAssetBalance(), 1_000e18, "Pool should hold the deposit");
     }
 
-    function testSettleGhoHarvestCappedByPoolLiquidity() public {
+    function testSettleGhoHarvestCappedByPoolLiquidity() public v2Only(V2Only.GhoFacilitatorNotPorted) {
         facilitator.deposit(DEPOSIT_AMOUNT);
 
         // crank up the yield so the surplus comfortably exceeds the funding fees below

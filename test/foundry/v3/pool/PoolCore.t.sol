@@ -14,6 +14,7 @@ import {PoolCore} from "contracts/pool/PoolCore.sol";
 import {TrancheVault} from "contracts/pool/TrancheVault.sol";
 import {PoolTestSetup} from "./PoolTestSetup.sol";
 import {PoolMockIdleVault} from "./mocks/PoolMockIdleVault.sol";
+import {PoolMockCreditModule} from "./mocks/PoolMockCreditModule.sol";
 
 /// @notice Unit tests of the pool side of the walking skeleton against the mock credit module.
 contract PoolCoreTest is PoolTestSetup {
@@ -81,7 +82,7 @@ contract PoolCoreTest is PoolTestSetup {
         assertEq(core.immutableBounds().changeDelay, 5 days);
     }
 
-    function test_initialize_moduleMustBeAnAllowedCloneOfThisPool() public {
+    function test_initialize_moduleMustBeAnAllowedClone() public {
         PoolCore c = PoolCore(Clones.clone(address(poolCoreImpl)));
         PoolMockIdleVault idleOfC = PoolMockIdleVault(Clones.clone(address(idleVaultImpl)));
         idleOfC.initialize(address(c));
@@ -92,9 +93,30 @@ contract PoolCoreTest is PoolTestSetup {
         vm.expectRevert(abi.encodeWithSelector(IPoolCore.NotAllowlisted.selector, address(moduleImpl)));
         c.initialize(p);
 
-        p.creditModule = address(module); // a clone, but of another PoolCore
-        vm.expectRevert(abi.encodeWithSelector(IPoolCore.NotAllowlisted.selector, address(module)));
+        PoolMockCreditModule otherImpl = new PoolMockCreditModule();
+        address ofOtherCode = Clones.clone(address(otherImpl)); // a clone of an implementation not allowed
+        p.creditModule = ofOtherCode;
+        vm.expectRevert(abi.encodeWithSelector(IPoolCore.NotAllowlisted.selector, ofOtherCode));
         c.initialize(p);
+    }
+
+    /// @dev PoolCore is initialized before its first module, so the module's `poolCore()` is not
+    ///      read: a clone not initialized yet is accepted, and is initialized right after.
+    function test_initialize_firstModuleIsInitializedAfterPoolCore() public {
+        PoolCore c = PoolCore(Clones.clone(address(poolCoreImpl)));
+        PoolMockIdleVault idleOfC = PoolMockIdleVault(Clones.clone(address(idleVaultImpl)));
+        idleOfC.initialize(address(c));
+        PoolMockCreditModule fresh = PoolMockCreditModule(Clones.clone(address(moduleImpl)));
+
+        PoolCore.InitParams memory p = _coreParams();
+        p.idleVault = address(idleOfC);
+        p.creditModule = address(fresh);
+        c.initialize(p);
+        fresh.initialize(address(c), address(usdc));
+
+        (IPoolCore.CreditModuleStatus status,) = c.creditModuleStatus(address(fresh));
+        assertEq(uint8(status), uint8(IPoolCore.CreditModuleStatus.ACTIVE));
+        assertEq(fresh.poolCore(), address(c));
     }
 
     // ------------------------------------------------------------------

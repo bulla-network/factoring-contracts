@@ -6,7 +6,7 @@ import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol
 import {IPoolCore} from "../interfaces/IPoolCore.sol";
 import {IPoolSettings} from "../interfaces/IPoolSettings.sol";
 import {ITrancheVault} from "../interfaces/ITrancheVault.sol";
-import {IRedemptionQueueV3} from "../interfaces/IRedemptionQueueV3.sol";
+import {IRedemptionQueue} from "../interfaces/IRedemptionQueue.sol";
 import {PoolRoles} from "../interfaces/IV3Errors.sol";
 import {Tranche} from "../interfaces/V3Types.sol";
 import {PoolCoreBase} from "./PoolCoreBase.sol";
@@ -138,7 +138,7 @@ abstract contract PoolSettlement is PoolCoreBase {
     {
         uint8 phase = _phase;
         _phase = PHASE_SETTLING;
-        IRedemptionQueueV3 queue = IRedemptionQueueV3(_queue);
+        IRedemptionQueue queue = IRedemptionQueue(_queue);
         uint256 available = _committableLiquidity();
         if (tolerant) {
             try queue.settleMatured(available, maxRequests) returns (uint256 a, uint256 s) {
