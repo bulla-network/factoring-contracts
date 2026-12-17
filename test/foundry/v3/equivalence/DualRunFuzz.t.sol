@@ -3,7 +3,7 @@ pragma solidity 0.8.30;
 
 import {Test, console} from "forge-std/Test.sol";
 import {StdInvariant} from "forge-std/StdInvariant.sol";
-import {DualRunHandler} from "./DualRunHandler.sol";
+import {DualRunHandler} from "./DualRunHandler.t.sol";
 
 /// @notice Stateful dual run (DEV-3251): Foundry invariant campaign over `DualRunHandler`. Every handler action
 ///         asserts EQV-1 to EQV-7 and EQV-10 after it, and `checkpoint` EQV-8 and EQV-9; the invariant functions

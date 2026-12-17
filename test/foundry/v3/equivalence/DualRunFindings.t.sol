@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 pragma solidity 0.8.30;
 
-import {DualRunBase} from "./DualRunBase.sol";
+import {DualRunBase} from "./DualRunBase.t.sol";
 
 /// @notice FINDINGS of the dual run (DEV-3251): the divergences between V2.2 and V3 in the exit queue that the dual
 ///         run found. Group 8 of docs/v3/invariants.md now states them as its conditions 5 (FINDING 1), 6

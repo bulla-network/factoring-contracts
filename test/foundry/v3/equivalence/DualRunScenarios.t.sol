@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 pragma solidity 0.8.30;
 
-import {DualRunBase} from "./DualRunBase.sol";
+import {DualRunBase} from "./DualRunBase.t.sol";
 
 /// @notice Scripted dual-run scenarios (DEV-3251): each runs one readable sequence on the V2.2 world and the V3 world
 ///         and asserts EQV-1 to EQV-7 and EQV-10 after every step (`DualRunBase._assertStep`), and EQV-8 / EQV-9 at

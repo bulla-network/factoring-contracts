@@ -2,7 +2,7 @@
 pragma solidity 0.8.30;
 
 import {Test} from "forge-std/Test.sol";
-import {EqvWorld, V2World, V3World, WorldConfig} from "./EqvWorlds.sol";
+import {EqvWorld, V2World, V3World, WorldConfig} from "./EqvWorlds.t.sol";
 
 /// @notice The V2.2 / V3 dual run (DEV-3251): one V2.2 world and one V3 world in the V2-equivalence configuration
 ///         (docs/v3/invariants.md, group 8), the same actors, every action applied to both with the same arguments,

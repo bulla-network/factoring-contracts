@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 pragma solidity 0.8.30;
 
-import {DualRunBase} from "./DualRunBase.sol";
+import {DualRunBase} from "./DualRunBase.t.sol";
 
 /// @notice Bounded actions for the stateful dual run. Every action is applied to both worlds with the same
 ///         arguments and is followed by the EQV assertions of `DualRunBase` (EQV-8 / EQV-9 in `checkpoint`).
