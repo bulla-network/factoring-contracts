@@ -1,4 +1,5 @@
 .PHONY: test test_v3 test_v3_check test_invariant test_eqv check_v2_reference test_fork validate_pools halmos lemmas
+.PHONY: lemmas_model lemmas_model_check
 
 # include .env file and export its env vars
 # (-include to ignore error if it does not exist)
@@ -19,7 +20,7 @@ build  :; forge build --via-ir --skip test --sizes
 sizes  :; forge build --via-ir --sizes
 # Pool config (bulla_registry_export/pools.json) against its schema; part of `make test` so CI checks it
 validate_pools :; yarn --silent validate:pools
-test   : validate_pools
+test   : validate_pools lemmas_model_check
 	forge test -vv --via-ir --no-match-path "**/Invariant.t.sol" --no-match-contract "Fork" --optimizer-runs 10 $(ARGS)
 # The carried suite (test/foundry/*.t.sol) against a V3 pool in the V2-equivalence configuration
 # (test/foundry/helpers/V3Fixture.sol), selected by the `v3` profile. Tests of the V2.2 pool's own contracts
@@ -41,6 +42,11 @@ halmos : export FOUNDRY_PROFILE = halmos
 halmos :; halmos --forge-build-out artifacts/halmos --loop 8 $(ARGS)
 # Arithmetic lemmas of test/lemmas/, proved by z3 over the integers (the properties that rest on a division)
 lemmas :; node_modules/.bin/ts-node test/lemmas/check.ts $(ARGS)
+# The integer model the lemmas are proved on (test/lemmas/model.generated.smt2) and the test of that model
+# (test/foundry/v3/math/WaterfallMathModel.generated.t.sol), both generated from contracts/libraries/WaterfallMath.sol.
+# Run lemmas_model after a change of the library; lemmas_model_check is part of `make test`, so CI fails on a stale file.
+lemmas_model :; node_modules/.bin/ts-node test/lemmas/generate-model.ts
+lemmas_model_check :; node_modules/.bin/ts-node test/lemmas/generate-model.ts --check
 test_invariant :; forge test -vvv --via-ir --match-path "**/Invariant.t.sol" --optimizer-runs 10 $(ARGS)
 test-s   :; forge test --match-test "testFuzz_OfferLoanNeverFailsNorGeneratesKickback" -vv --via-ir
 trace   :; forge test -vvvv --via-ir

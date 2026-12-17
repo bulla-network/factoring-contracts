@@ -14,7 +14,8 @@
 (assert (and (>= bps 0) (< bps W16) (> H 0) (< H W64) (>= r 0) (< r H)))
 (echo "expect sat: the hypotheses can hold") (check-sat)
 
-; ---- a product of two amounts: interest * S, shares * capital, value * supply, shares * depositValue
+; ---- a product of two amounts: interest * S, shares * capital, value * supply,
+;      shares * depositPriceNumerator
 (echo "expect unsat: step, a * b <= (2**128 - 1) * b")
 (push) (assert (not (<= (* a b) (* (- W128 1) b)))) (check-sat) (pop)
 (assert (<= (* a b) (* (- W128 1) b)))
@@ -37,7 +38,7 @@
 (echo "expect unsat: the product of the fade is below 2**256, and 2H does not overflow")
 (push) (assert (not (and (< (* a (- (* 2 H) r)) W256) (< (* 2 H) W256)))) (check-sat) (pop)
 
-; ---- sums of up to three amounts: S + J, a loss added to a loss, depositValue. Where a sum
+; ---- sums of up to three amounts: S + J, a loss added to a loss, depositPriceNumerator. Where a sum
 ;      is then multiplied (a switch splits the accrued interest on the capitals after the move,
 ;      and prices `capitalMoved + accruedMoved`), the library's bound is on the sum: the capital,
 ;      accrued interest and expected recovery of the pool together are below 2**128, so the

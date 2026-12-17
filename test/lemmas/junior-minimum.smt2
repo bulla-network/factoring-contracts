@@ -13,7 +13,8 @@
 ; ---- juniorCoverHeadroom, for m > 0
 (push)
 (assert (> m 0))
-(define-fun cov () Int (coverable j m))
+; `cov` is the local variable `coverable` of juniorCoverHeadroom, written out for the steps.
+(define-fun cov () Int (div (* j BPS) m))
 (define-fun h () Int (juniorCoverHeadroom j d m))
 (echo "expect unsat: step, cov * m <= J * 10_000 < (cov + 1) * m")
 (push) (assert (not (and (<= (* cov m) (* j BPS)) (< (* j BPS) (* (+ cov 1) m))))) (check-sat) (pop)
@@ -41,7 +42,8 @@
 (pop)
 
 ; ---- juniorReleasable
-(define-fun kept () Int (juniorKept d m))
+; `kept` is the local variable of juniorReleasable, written out for the steps.
+(define-fun kept () Int (+ (div (* m d) BPS) (ite (= (mod (* m d) BPS) 0) 0 1)))
 (define-fun r () Int (juniorReleasable j d m))
 (echo "expect unsat: step, kept is the smallest capital that meets the minimum: (kept - 1) * 10_000 < m * D <= kept * 10_000")
 (push) (assert (not (and (< (* (- kept 1) BPS) (* m d)) (<= (* m d) (* kept BPS))))) (check-sat) (pop)

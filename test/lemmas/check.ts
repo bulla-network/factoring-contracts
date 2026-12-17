@@ -7,10 +7,13 @@
  * properties are short: a division rounded down is defined by `q * d <= n < q * d + d`, and z3 proves each
  * lemma from that in milliseconds, for every integer, with no bound on the inputs.
  *
- * What is proved, and what is read. model.smt2 states the formulas of WaterfallMath.sol as integer formulas,
- * one function for one function; that transcription is read against the Solidity, and the fuzz tests of
- * test/foundry/v3/math/ check the Solidity against the same properties. Each other file states its hypotheses
- * and then a chain of claims. Every claim is proved before it is used: `(push) (assert (not claim)) (check-sat)
+ * What is generated, and what is written. model.generated.smt2 states the formulas of WaterfallMath.sol as
+ * integer formulas. generate-model.ts writes it from the Solidity source, nobody edits it, and this script
+ * refuses to run when it is stale. The lemma files are written by hand: a lemma is a property and the steps of
+ * its proof, which no tool can derive from the code. Its claims are stated on the generated functions, so a
+ * change of the Solidity changes what the lemmas are proved on, and a lemma that no longer holds fails.
+ *
+ * Each lemma file states its hypotheses and then a chain of claims. Every claim is proved before it is used: `(push) (assert (not claim)) (check-sat)
  * (pop)` must answer `unsat`, and only then is the claim asserted for the next ones. A file starts and ends
  * with a `(check-sat)` that must answer `sat`: its hypotheses, and its hypotheses with every proved step, can
  * hold, so nothing is proved from a contradiction.
@@ -26,10 +29,11 @@ import { spawnSync } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { MODEL as MODEL_PATH, stale } from './generate-model';
 
 const DIR = __dirname;
-const MODEL = 'model.smt2';
-// Seconds z3 may spend on one file. Every file takes well under a second.
+const MODEL = path.basename(MODEL_PATH);
+// Seconds z3 may spend on one file. Every file takes a few seconds at most.
 const TIMEOUT_SECONDS = 120;
 
 interface Outcome {
@@ -89,6 +93,12 @@ function run(z3: string, file: string): Outcome {
 }
 
 function main(): void {
+    const outdated = stale();
+    if (outdated.length > 0) {
+        for (const file of outdated) console.error(`stale: ${file}`);
+        console.error('The Solidity source changed since these files were generated. Run: make lemmas_model');
+        process.exit(1);
+    }
     const z3 = process.env.Z3 || 'z3';
     const wanted = process.argv.slice(2).map(name => (name.endsWith('.smt2') ? name : `${name}.smt2`));
     const files = fs

@@ -14,8 +14,8 @@ pragma solidity 0.8.30;
 /// @dev Input bounds. Every function is total on these bounds: it never reverts and never
 ///      overflows (WTF-16).
 ///      - amounts (capital, losses, interest, shares, supplies, expected recovery) `< 2**128`, and
-///        so is a deposit value: the capital, accrued interest and expected recovery of the pool
-///        together stay below `2**128` (3.4e20 tokens of 18 decimals);
+///        so is the numerator of a deposit price: the capital, accrued interest and expected
+///        recovery of the pool together stay below `2**128` (3.4e20 tokens of 18 decimals);
 ///      - `halfLife < 2**64` and every timestamp `< 2**64`;
 ///      - bps arguments `< 2**16` (they are `uint16` settings): `riskTransferBps` and
 ///        `recoveryStartBps` are read as at most 10_000, and `minJuniorRatioBps` is used as given.
@@ -33,7 +33,11 @@ pragma solidity 0.8.30;
 ///        split and of the two prices, a deposit redeemed at once, the switch, the Junior
 ///        minimum, the fade's halving, monotonicity and two-step bound, the INV-3 bound and
 ///        the absence of overflow within the bounds above. It works on the formulas of this
-///        file written as integer formulas (`test/lemmas/model.smt2`), not on the bytecode.
+///        file written as integer formulas, not on the bytecode. That file,
+///        `test/lemmas/model.generated.smt2`, is generated from this one by
+///        `test/lemmas/generate-model.ts` (`make lemmas_model`) and committed; `make test`
+///        fails when it is stale, and `WaterfallMathModel.generated.t.sol` checks on the
+///        compiled library the values the generated formulas compute.
 ///      - `test/foundry/v3/math/` fuzzes all of them on the Solidity, at the bounds. One
 ///        property is fuzzed only: `FeeCalculations.calculateTargetFees` equals its V2.2
 ///        copy.
@@ -360,17 +364,20 @@ library WaterfallMath {
     // The two prices (WTF-19)
     // ------------------------------------------------------------------
 
-    /// @notice Realized value of `shares` of a tranche: `shares * capital / supply`, rounded
-    ///         down. The exit price (`settleRequest`, `capitalMoved`). 0 when `supply == 0`.
+    /// @notice Realized value of `shares` of a tranche, the value of a holding at the realized
+    ///         share price: `shares * capital / supply`, rounded down. What an exit pays
+    ///         (`settleRequest`, `capitalMoved`). 0 when `supply == 0`.
     function realizedValue(uint256 shares, uint256 supply, uint256 capital) internal pure returns (uint256) {
         if (supply == 0) return 0;
         return shares * capital / supply;
     }
 
-    /// @notice The numerator of the deposit price: `trancheCapital + trancheAccruedProfits +
-    ///         expectedRecovery`. Never below `capital`, so the deposit price is never below the
-    ///         realized share price.
-    function depositValue(uint256 capital, uint256 accruedProfits, uint256 expectedRecovery)
+    /// @notice The numerator of a tranche's deposit price, a total of the whole tranche and not
+    ///         the value of a holding: `trancheCapital + trancheAccruedProfits + expectedRecovery`.
+    ///         The deposit price is this figure over the supply, as the realized share price is
+    ///         `capital` over the supply. Never below `capital`, so the deposit price is never
+    ///         below the realized share price. `sharesForValue` and `valueForShares` take it.
+    function depositPriceNumerator(uint256 capital, uint256 accruedProfits, uint256 expectedRecovery)
         internal
         pure
         returns (uint256)
@@ -379,33 +386,36 @@ library WaterfallMath {
     }
 
     /// @notice Shares a deposit, a switch or a cover of `value` mints at the deposit price:
-    ///         `value * supply / depositValue_`, rounded down; one share per unit of value when
-    ///         the tranche has no shares.
+    ///         `value * supply / depositPriceNumerator_`, rounded down; one share per unit of
+    ///         value when the tranche has no shares.
+    /// @param depositPriceNumerator_ `depositPriceNumerator` of the tranche, before the mint.
     /// @return shares Shares to mint.
-    /// @return priced False when the tranche has shares and a deposit value of zero: PoolCore
+    /// @return priced False when the tranche has shares and a deposit price of zero: PoolCore
     ///         reverts `TrancheHasNoValue`, and `shares` is 0.
-    function sharesForValue(uint256 value, uint256 supply, uint256 depositValue_)
+    function sharesForValue(uint256 value, uint256 supply, uint256 depositPriceNumerator_)
         internal
         pure
         returns (uint256 shares, bool priced)
     {
         if (supply == 0) return (value, true);
-        if (depositValue_ == 0) return (0, false);
-        return (value * supply / depositValue_, true);
+        if (depositPriceNumerator_ == 0) return (0, false);
+        return (value * supply / depositPriceNumerator_, true);
     }
 
-    /// @notice Value `shares` cost at the deposit price (`previewMint`): `shares * depositValue_ /
-    ///         supply`, rounded up; one unit of value per share when the tranche has no shares.
+    /// @notice Value `shares` cost at the deposit price (`previewMint`):
+    ///         `shares * depositPriceNumerator_ / supply`, rounded up; one unit of value per share
+    ///         when the tranche has no shares.
+    /// @param depositPriceNumerator_ `depositPriceNumerator` of the tranche, before the mint.
     /// @return value Assets, before any entry fee.
     /// @return priced As in `sharesForValue`.
-    function valueForShares(uint256 shares, uint256 supply, uint256 depositValue_)
+    function valueForShares(uint256 shares, uint256 supply, uint256 depositPriceNumerator_)
         internal
         pure
         returns (uint256 value, bool priced)
     {
         if (supply == 0) return (shares, true);
-        if (depositValue_ == 0) return (0, false);
-        uint256 product = shares * depositValue_;
+        if (depositPriceNumerator_ == 0) return (0, false);
+        uint256 product = shares * depositPriceNumerator_;
         return (product / supply + (product % supply == 0 ? 0 : 1), true);
     }
 
@@ -456,7 +466,7 @@ library WaterfallMath {
         (result.sharesMinted, result.priced) = sharesForValue(
             result.capitalMoved + result.accruedMoved,
             input.destinationSupply,
-            depositValue(destinationCapital, destinationAccrued, input.destinationExpectedRecovery)
+            depositPriceNumerator(destinationCapital, destinationAccrued, input.destinationExpectedRecovery)
         );
     }
 

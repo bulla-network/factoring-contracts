@@ -251,7 +251,7 @@ contract TestWaterfallMath is Test {
             WaterfallMath.switchTranche(_switchRaw(false, 100, 200, 800, 800, 200, 50, 2_000, 0));
         assertEq(r.capitalMoved, 100);
         assertEq(r.accruedMoved, 4);
-        // Senior's deposit value is 800 + 32 for 800 shares: 104 of value buys 104 * 800 / 832 = 100 shares
+        // Senior's deposit price is (800 + 32) / 800: 104 of value buys 104 * 800 / 832 = 100 shares
         assertEq(r.sharesMinted, 100);
         assertTrue(r.priced);
     }
@@ -268,7 +268,7 @@ contract TestWaterfallMath is Test {
         accrued = bound(accrued, 0, 2 ** 120);
         expected = bound(expected, 0, 2 ** 120);
         value = bound(value, 0, 2 ** 120);
-        uint256 dv = WaterfallMath.depositValue(capital, accrued, expected);
+        uint256 dv = WaterfallMath.depositPriceNumerator(capital, accrued, expected);
         assertGe(dv, capital);
         (uint256 shares, bool priced) = WaterfallMath.sharesForValue(value, supply, dv);
         if (dv == 0) {

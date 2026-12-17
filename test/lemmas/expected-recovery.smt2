@@ -2,24 +2,34 @@
 ;   fadeExpectedRecovery(figure, fixedAt, at, creation, H)
 ;     = floor(figure * (2H - toEnd mod H) / (2H - fromStart mod H)) >> (toEnd div H - fromStart div H)
 ; with fromStart and toEnd the two times on the pool's clock, which starts at `creation`.
-; A right shift by n is the division by 2**n rounded down; `pow2 n` stands for 2**n, and the
-; lemmas use of it only that 2**0 == 1, 2**1 == 2, and 2**(n + 1) == 2 * 2**n >= 2 for n >= 0.
+; The model writes a right shift by n as the division by `pow2 n`, which stands for 2**n and
+; has no definition. The lemmas use only the facts about powers of two that this file asserts
+; where it needs them: 2**0 == 1, 2**1 == 2, 2**n >= 1 for n >= 0, 2**n >= 2 for n >= 1, and
+; 2**n >= 2 * 2**m for n > m >= 0.
 (declare-const loss Int) (declare-const bps Int)
 (declare-const figure Int) (declare-const H Int)
+(declare-const fixedAt Int) (declare-const at Int) (declare-const creation Int)
 (declare-const fromStart Int) (declare-const toEnd Int)
-(declare-fun pow2 (Int) Int)
-(assert (and (>= loss 0) (>= bps 0) (>= figure 0) (> H 0) (>= fromStart 0) (<= fromStart toEnd)))
+(assert (and (>= loss 0) (>= bps 0) (>= figure 0) (> H 0)))
+(assert (and (>= fixedAt 0) (>= creation 0) (<= fixedAt at)))
+; the two times on the pool's clock, as fadeExpectedRecovery computes them
+(assert (= fromStart (ite (> fixedAt creation) (- fixedAt creation) 0)))
+(assert (= toEnd (ite (> at creation) (- at creation) 0)))
 (echo "expect sat: the hypotheses can hold") (check-sat)
 
+; ---- what a loss adds. `capped` is the local variable `bps` of expectedRecoveryOfLoss.
+(define-fun capped () Int (ite (< bps BPS) bps BPS))
 (echo "expect unsat: step, loss * min(bps, 10_000) <= loss * 10_000")
-(push) (assert (not (<= (* loss (min2 bps BPS)) (* loss BPS)))) (check-sat) (pop)
-(assert (<= (* loss (min2 bps BPS)) (* loss BPS)))
+(push) (assert (not (<= (* loss capped) (* loss BPS)))) (check-sat) (pop)
+(assert (<= (* loss capped) (* loss BPS)))
 (echo "expect unsat: a loss adds at most itself to the expected recovery")
 (push) (assert (not (<= (expectedRecoveryOfLoss loss bps) loss))) (check-sat) (pop)
 (echo "expect unsat: recoveryStartBps == 0 adds nothing")
 (push) (assert (not (= (expectedRecoveryOfLoss loss 0) 0))) (check-sat) (pop)
 
-; ---- the fade
+; ---- the fade. `fade` is the function of the library. The steps are on its parts, written out
+;      here on the pool's clock; z3 proves below that `result`, built from them, is `fade`.
+(define-fun fade () Int (fadeExpectedRecovery figure fixedAt at creation H))
 (define-fun qs () Int (div fromStart H))
 (define-fun rs () Int (mod fromStart H))
 (define-fun qe () Int (div toEnd H))
@@ -30,6 +40,15 @@
 (define-fun periods () Int (- qe qs))
 (define-fun result () Int (div faded (pow2 periods)))
 
+(echo "expect unsat: no half-life gives 0 (the figure is switched off)")
+(push) (assert (not (= (fadeExpectedRecovery figure fixedAt at creation 0) 0))) (check-sat) (pop)
+(echo "expect unsat: a time at or before the time the figure was fixed gives the figure back")
+(declare-const before Int)
+(push) (assert (not (=> (<= before fixedAt) (= (fadeExpectedRecovery figure fixedAt before creation H) figure)))) (check-sat) (pop)
+
+(echo "expect unsat: step, on the pool's clock the first time is not negative and the second is not before it")
+(push) (assert (not (and (>= fromStart 0) (<= fromStart toEnd)))) (check-sat) (pop)
+(assert (and (>= fromStart 0) (<= fromStart toEnd)))
 (echo "expect unsat: step, the two times split into whole periods and a rest below H")
 (push) (assert (not (and (= fromStart (+ (* qs H) rs)) (>= rs 0) (< rs H)
                          (= toEnd (+ (* qe H) re)) (>= re 0) (< re H)))) (check-sat) (pop)
@@ -45,10 +64,25 @@
 (push) (assert (not (=> (= periods 0) (>= re rs)))) (check-sat) (pop)
 (assert (=> (= periods 0) (>= re rs)))
 
-; exactly H seconds later
+; powers of two, for a number of periods that is not negative
+(assert (= (pow2 0) 1))
+(assert (>= (pow2 periods) 1))
+(assert (=> (>= periods 1) (>= (pow2 periods) 2)))
+
+(echo "expect unsat: step, with no time passed the parts give the figure back")
+(push) (assert (not (=> (= toEnd fromStart) (= result figure)))) (check-sat) (pop)
+(assert (=> (= toEnd fromStart) (= result figure)))
+(echo "expect unsat: step, fadeExpectedRecovery is `result`")
+(push) (assert (not (= fade result))) (check-sat) (pop)
+(assert (= fade result))
+
+; exactly H seconds later, from a time on the pool's clock
 (push)
-(assert (= toEnd (+ fromStart H)))
+(assert (and (>= fixedAt creation) (= at (+ fixedAt H))))
 (assert (= (pow2 1) 2))
+(echo "expect unsat: step, H seconds later on the pool's clock")
+(push) (assert (not (= toEnd (+ fromStart H)))) (check-sat) (pop)
+(assert (= toEnd (+ fromStart H)))
 (echo "expect unsat: step, H seconds later is one period later with the same rest")
 (push) (assert (not (and (= qe (+ qs 1)) (= re rs)))) (check-sat) (pop)
 (assert (and (= qe (+ qs 1)) (= re rs)))
@@ -56,12 +90,10 @@
 (push) (assert (not (= faded figure))) (check-sat) (pop)
 (assert (= faded figure))
 (echo "expect unsat: after any H seconds the figure is exactly floor(figure / 2)")
-(push) (assert (not (= result (div figure 2)))) (check-sat) (pop)
+(push) (assert (not (= fade (div figure 2)))) (check-sat) (pop)
 (pop)
 
 ; never above the figure
-(assert (= (pow2 0) 1))
-(assert (=> (>= periods 1) (>= (pow2 periods) 2)))
 (echo "expect unsat: step, faded is not negative")
 (push) (assert (not (>= faded 0))) (check-sat) (pop)
 (assert (>= faded 0))
@@ -81,21 +113,25 @@
 (push) (assert (not (<= faded (* 2 figure)))) (check-sat) (pop)
 (assert (<= faded (* 2 figure)))
 (echo "expect unsat: the fade never returns more than the figure")
-(push) (assert (not (<= result figure))) (check-sat) (pop)
+(push) (assert (not (<= fade figure))) (check-sat) (pop)
 
-; ---- the fade never rises with time: a later time `later >= toEnd` gives at most the same
-(declare-const later Int)
-(assert (>= later toEnd))
+; ---- the fade never rises with time: a later time `atLater >= at` gives at most the same
+(declare-const atLater Int) (declare-const later Int)
+(assert (>= atLater at))
+(assert (= later (ite (> atLater creation) (- atLater creation) 0)))
+(define-fun fadeL () Int (fadeExpectedRecovery figure fixedAt atLater creation H))
 (define-fun ql () Int (div later H))
 (define-fun rl () Int (mod later H))
 (define-fun numL () Int (- (* 2 H) rl))
 (define-fun fadedL () Int (div (* figure numL) den))
 (define-fun periodsL () Int (- ql qs))
 (define-fun resultL () Int (div fadedL (pow2 periodsL)))
-; powers of two: positive, and at least doubled by one period more
-(assert (>= (pow2 periods) 1))
+; powers of two: at least doubled by one period more
 (assert (=> (> periodsL periods) (>= (pow2 periodsL) (* 2 (pow2 periods)))))
 
+(echo "expect unsat: step, on the pool's clock the later time is not before the earlier one")
+(push) (assert (not (>= later toEnd))) (check-sat) (pop)
+(assert (>= later toEnd))
 (echo "expect unsat: step, the later time splits into whole periods and a rest below H")
 (push) (assert (not (and (= later (+ (* ql H) rl)) (>= rl 0) (< rl H)))) (check-sat) (pop)
 (assert (and (= later (+ (* ql H) rl)) (>= rl 0) (< rl H)))
@@ -105,6 +141,12 @@
 (echo "expect unsat: step, in the same period the rest does not fall")
 (push) (assert (not (=> (= ql qe) (>= rl re)))) (check-sat) (pop)
 (assert (=> (= ql qe) (>= rl re)))
+(echo "expect unsat: step, with no time passed the parts of the later fade give the figure back")
+(push) (assert (not (=> (= later fromStart) (= resultL figure)))) (check-sat) (pop)
+(assert (=> (= later fromStart) (= resultL figure)))
+(echo "expect unsat: step, fadeExpectedRecovery at the later time is `resultL`")
+(push) (assert (not (= fadeL resultL))) (check-sat) (pop)
+(assert (= fadeL resultL))
 (echo "expect unsat: step, fadedL is not negative and fadedL * den <= figure * numL")
 (push) (assert (not (and (>= fadedL 0) (<= (* fadedL den) (* figure numL))))) (check-sat) (pop)
 (assert (and (>= fadedL 0) (<= (* fadedL den) (* figure numL))))
@@ -123,7 +165,7 @@
 (push) (assert (not (=> (= ql qe) (<= fadedL faded)))) (check-sat) (pop)
 (assert (=> (= ql qe) (<= fadedL faded)))
 (echo "expect unsat: in the same period the later figure is at most the earlier one")
-(push) (assert (not (=> (= ql qe) (<= resultL result)))) (check-sat) (pop)
+(push) (assert (not (=> (= ql qe) (<= fadeL fade)))) (check-sat) (pop)
 
 ; a later period
 (echo "expect unsat: step, numL <= 2 * num, so figure * numL <= 2 * figure * num")
@@ -153,7 +195,7 @@
 (push) (assert (not (=> (> ql qe) (< (* resultL P) (* (+ result 1) P))))) (check-sat) (pop)
 (assert (=> (> ql qe) (< (* resultL P) (* (+ result 1) P))))
 (echo "expect unsat: in a later period the later figure is at most the earlier one")
-(push) (assert (not (=> (> ql qe) (<= resultL result)))) (check-sat) (pop)
+(push) (assert (not (=> (> ql qe) (<= fadeL fade)))) (check-sat) (pop)
 (echo "expect unsat: the fade never rises with time")
-(push) (assert (not (<= resultL result))) (check-sat) (pop)
+(push) (assert (not (<= fadeL fade))) (check-sat) (pop)
 (echo "expect sat: the hypotheses and the steps are consistent") (check-sat)
