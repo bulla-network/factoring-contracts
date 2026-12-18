@@ -45,7 +45,8 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 TARGETS_FILE = REPO / "test" / "mutation" / "targets.json"
 # What a scratch copy needs: the sources, the V3 tests, the config. lib and node_modules are linked.
-COPY_DIRS = ["contracts", "test/foundry/v3"]
+# test/foundry/v3/math compares the carried fee math with the frozen V2.2 copy through the Halmos harnesses.
+COPY_DIRS = ["contracts", "test/foundry/v3", "test/halmos/harness", "test/reference/v2_2"]
 COPY_FILES = ["foundry.toml", "remappings.txt"]
 LINK_DIRS = ["lib", "node_modules"]
 COMPILE_FAILURE = re.compile(r"Compiler run failed|^Error(?: \(\d+\))?:", re.MULTILINE)

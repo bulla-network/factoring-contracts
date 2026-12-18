@@ -3,7 +3,7 @@
     "targets": [
         { "file": "contracts/pool/PoolCapital.sol", "priority": 1, "tests": ["test/foundry/v3/pool"] },
         { "file": "contracts/pool/PoolSettlement.sol", "priority": 1, "tests": ["test/foundry/v3/pool"] },
-        { "file": "contracts/pool/PoolWaterfall.sol", "priority": 1, "tests": ["test/foundry/v3/pool"] },
+        { "file": "contracts/libraries/WaterfallMath.sol", "priority": 1, "tests": ["test/foundry/v3/math", "test/foundry/v3/pool"] },
         { "file": "contracts/pool/PoolCoreBase.sol", "priority": 1, "tests": ["test/foundry/v3/pool"] },
         { "file": "contracts/InvoiceFactoringModule.sol", "priority": 2, "tests": ["test/foundry/v3/credit"] },
         { "file": "contracts/libraries/FeeCalculations.sol", "priority": 2, "tests": ["test/foundry/v3/credit"] },
