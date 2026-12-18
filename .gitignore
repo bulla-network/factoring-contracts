@@ -17,3 +17,7 @@ typechain-types/
 
 # V3 spec: generated from the contracts by docs/v3/tools/*.ts
 /docs/v3/generated/
+
+# Certora Prover: build cache and the reports of local runs (make certora)
+.certora_internal/
+/emv-*-certora-*/

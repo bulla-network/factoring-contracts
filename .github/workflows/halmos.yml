@@ -1,14 +1,20 @@
-# Halmos symbolic proofs of the V3 math (DEV-3249): test/halmos/, on --via-ir bytecode (`make halmos`, foundry profile
-# `halmos`), and the arithmetic lemmas of test/lemmas/, proved by z3 over the integers (`make lemmas`, under a
-# second). Kept apart from tests.yml so the release/v2.2 forward merges never touch it.
+# Nightly proofs of the V3 math (DEV-3249). Kept apart from tests.yml so the release/v2.2 forward merges never
+# touch it.
 #
-# Not run on pull requests: the proofs take several minutes. The job runs every night on the default branch, and by
-# hand from the Actions tab (workflow_dispatch) on any branch. Before a change to the math, run both locally.
+# - Halmos (`make halmos`, foundry profile `halmos`): test/halmos/, on --via-ir bytecode. The properties that hold
+#   whatever a division returns, and the comparison of FeeCalculations with its V2.2 copy.
+# - Certora Prover (`make certora`): test/certora/specs/, on the same compiled library. The properties that rest on
+#   the value of a division. The open-source Prover runs on the runner; nothing is sent to Certora's cloud and no
+#   key is needed.
 #
-# Local run (DEV-3249): about 8 minutes in all, almost all of it the two FeeCalculations comparisons
-# (check_fees_sameAsV2_2, check_kickback_sameAsV2_2, about 4 minutes each); every other proof takes seconds. The
-# limits below leave room for a slower runner.
-name: Halmos
+# Not run on pull requests: the proofs take several minutes. Pull requests run the fuzz and unit tests only
+# (tests.yml). The jobs run every night on the default branch, and by hand from the Actions tab
+# (workflow_dispatch) on any branch. Before a change to the math, run both locally.
+#
+# Local run, 16 cores: Halmos about 8 minutes, almost all of it the two FeeCalculations comparisons
+# (check_fees_sameAsV2_2, check_kickback_sameAsV2_2, about 4 minutes each); Certora about 5 minutes, and 6 to 7
+# minutes on 4 cores (the two fade files take most of it). The limits below leave room for a slower runner.
+name: Halmos and Certora
 
 on:
     schedule:
@@ -21,7 +27,7 @@ permissions:
 
 jobs:
     halmos:
-        name: 'Halmos proofs and arithmetic lemmas'
+        name: 'Halmos proofs'
         runs-on: ubuntu-latest
         timeout-minutes: 45
         steps:
@@ -53,10 +59,70 @@ jobs:
                   # Pinned: the proofs were run with this version. It brings its own yices and z3.
                   pip install halmos==0.3.3
 
-            - name: Prove the arithmetic lemmas
-              timeout-minutes: 5
-              run: make lemmas
-
             - name: Run the Halmos proofs
               timeout-minutes: 30
               run: make halmos ARGS="--solver-timeout-assertion 300s"
+
+    certora:
+        name: 'Certora proofs'
+        runs-on: ubuntu-latest
+        timeout-minutes: 60
+        env:
+            # Pinned: the proofs were run with these versions. The Prover and its command line go together.
+            CERTORA_VERSION: '8.22.0'
+            CERTORA_JAR_SHA256: '8eaaaf21017e9a58697d55d7a4c3a470736771a85325a21988d568ff67e9091c'
+            CVC5_VERSION: '1.5.0'
+            CVC5_ZIP_SHA256: '1627d6a1debbb64d1f7ae3659233d8e14e1ac53db22c1f4e5663da8972ddd6a6'
+            SOLC_VERSION: '0.8.30'
+            SOLC_SHA256: 'f3e987dc6ecebd4bd350c48edcbc320b46cf9e3109bd3fc3d88f1acaf4c428f7'
+        steps:
+            - uses: actions/checkout@v2
+
+            - name: Setup Node.js
+              uses: actions/setup-node@v3
+              with:
+                  node-version: 24
+                  check-latest: true
+                  cache: 'yarn'
+
+            - name: Setup Python
+              uses: actions/setup-python@v5
+              with:
+                  python-version: '3.12'
+
+            - name: Setup Java
+              uses: actions/setup-java@v4
+              with:
+                  distribution: temurin
+                  java-version: '21'
+
+            - name: Install dependencies
+              run: |
+                  # ts-node for the runner, and the OpenZeppelin sources FeeCalculations imports
+                  yarn --ignore-engines
+                  # The Prover's command line, and the solvers z3 and yices
+                  pip install "certora-cli==$CERTORA_VERSION" z3-solver==4.12.6.0 yices-solver==2.6.4.post23
+
+            - name: Install the Prover, cvc5 and solc
+              run: |
+                  tools="$RUNNER_TEMP/certora"
+                  mkdir -p "$tools/bin" "$tools/prover"
+                  curl -sSfL -o "$tools/prover/emv.jar" \
+                      "https://github.com/Certora/CertoraProver/releases/download/$CERTORA_VERSION/certora-prover-$CERTORA_VERSION.jar"
+                  echo "$CERTORA_JAR_SHA256  $tools/prover/emv.jar" | sha256sum --check
+                  curl -sSfL -o "$tools/cvc5.zip" \
+                      "https://github.com/cvc5/cvc5/releases/download/cvc5-$CVC5_VERSION/cvc5-Linux-x86_64-static.zip"
+                  echo "$CVC5_ZIP_SHA256  $tools/cvc5.zip" | sha256sum --check
+                  unzip -q -j "$tools/cvc5.zip" 'cvc5-Linux-x86_64-static/bin/cvc5' -d "$tools/bin"
+                  curl -sSfL -o "$tools/bin/solc8.30" \
+                      "https://github.com/ethereum/solidity/releases/download/v$SOLC_VERSION/solc-static-linux"
+                  echo "$SOLC_SHA256  $tools/bin/solc8.30" | sha256sum --check
+                  chmod +x "$tools/bin/cvc5" "$tools/bin/solc8.30"
+                  # With $CERTORA/emv.jar present the proofs run here, not in Certora's cloud
+                  echo "CERTORA=$tools/prover" >> "$GITHUB_ENV"
+                  echo "$tools/bin" >> "$GITHUB_PATH"
+                  echo "$tools/prover" >> "$GITHUB_PATH"
+
+            - name: Run the Certora proofs
+              timeout-minutes: 40
+              run: make certora

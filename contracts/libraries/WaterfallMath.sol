@@ -28,16 +28,12 @@ pragma solidity 0.8.30;
 ///      - `test/halmos/` proves on the compiled bytecode the properties that hold whatever
 ///        the divisions return: conservation, the loss and recovery orders, the redirection,
 ///        the bookkeeping of the expected recovery.
-///      - `test/lemmas/` proves with z3, over the integers and with no bound on the inputs,
-///        the properties that rest on the value of a division: the rounding of the interest
-///        split and of the two prices, a deposit redeemed at once, the switch, the Junior
-///        minimum, the fade's halving, monotonicity and two-step bound, the INV-3 bound and
-///        the absence of overflow within the bounds above. It works on the formulas of this
-///        file written as integer formulas, not on the bytecode. That file,
-///        `test/lemmas/model.generated.smt2`, is generated from this one by
-///        `test/lemmas/generate-model.ts` (`make lemmas_model`) and committed; `make test`
-///        fails when it is stale, and `WaterfallMathModel.generated.t.sol` checks on the
-///        compiled library the values the generated formulas compute.
+///      - `test/certora/` proves with the Certora Prover, on the compiled bytecode and within
+///        the bounds above, the properties that rest on the value of a division: the rounding
+///        of the interest split and of the two prices, a deposit redeemed at once, the switch,
+///        the Junior minimum, the fade's halving, monotonicity and two-step bound, the INV-3
+///        bound and the absence of a revert within the bounds (`make certora`). The fade's
+///        rules carry the steps of their proof as intermediate assertions.
 ///      - `test/foundry/v3/math/` fuzzes all of them on the Solidity, at the bounds. One
 ///        property is fuzzed only: `FeeCalculations.calculateTargetFees` equals its V2.2
 ///        copy.
@@ -70,9 +66,9 @@ pragma solidity 0.8.30;
 ///      interest `principal * targetYieldBps * e / (SECONDS_PER_YEAR * 10_000)` the module is
 ///      lower by at most one wei in total while `sum_i e_i < 1e27`, because each per-second
 ///      rate is rounded down by less than one RAY unit. `test/halmos/AccruedProfitsCheck.t.sol`
-///      proves the checkpoint exact for two invoices; `test/lemmas/accrued-profits.smt2`
-///      proves the step of the induction on `n` that gives the bound for any number of
-///      invoices; `test/foundry/v3/math/` fuzzes the bound for eight.
+///      proves the checkpoint exact for two invoices; `test/certora/specs/AccruedProfits.spec`
+///      proves the base case and the step of the induction on `n` that gives the bound for
+///      any number of invoices; `test/foundry/v3/math/` fuzzes the bound for eight.
 library WaterfallMath {
     /// @notice Denominator of every bps figure.
     uint256 internal constant BPS = 10_000;
