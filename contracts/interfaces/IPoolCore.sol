@@ -168,7 +168,8 @@ interface IPoolCore is IV3Errors {
     ///         distributor, otherwise the distributor's interest token.
     error InterestTokenMismatch(address expected, address actual);
 
-    /// @notice The idle vault still holds a position, so it cannot be replaced.
+    /// @notice PoolCore's shares of the idle vault are still worth something, so the vault
+    ///         cannot be replaced.
     error IdleVaultNotEmpty(address idleVault, uint256 remainingShares);
 
     /// @notice The proposed idle vault's `asset()` is not the pool asset.
@@ -275,9 +276,7 @@ interface IPoolCore is IV3Errors {
     /// @param feeAssets The whole fee, in assets.
     /// @param protocolFeeAssets Part of `feeAssets` credited to `Payees.PROTOCOL_FEE`; the rest
     ///        was credited to `Payees.ADMIN_FEE`.
-    event TrancheFeeCharged(
-        Tranche indexed tranche, bool indexed isExit, uint256 feeAssets, uint256 protocolFeeAssets
-    );
+    event TrancheFeeCharged(Tranche indexed tranche, bool indexed isExit, uint256 feeAssets, uint256 protocolFeeAssets);
 
     /// @notice An investor's position moved from tranche `from` to the other tranche. No asset
     ///         moved and no fee was charged (`switchTranche`).
@@ -329,9 +328,7 @@ interface IPoolCore is IV3Errors {
     /// @param feeAssets Performance fee, in assets, taken from a positive `grossYield` and credited
     ///        to the fee escrow.
     /// @param protocolFeeAssets Part of `feeAssets` credited to `Payees.PROTOCOL_FEE`.
-    event IdleYieldHarvested(
-        int256 grossYield, uint256 feeAssets, uint256 protocolFeeAssets, uint256 idleAssetsBooked
-    );
+    event IdleYieldHarvested(int256 grossYield, uint256 feeAssets, uint256 protocolFeeAssets, uint256 idleAssetsBooked);
 
     // ------------------------------------------------------------------
     // Discovery and configuration views
@@ -529,10 +526,7 @@ interface IPoolCore is IV3Errors {
     function drawHeadroom() external view returns (uint256 liquidity, uint256 juniorCover);
 
     /// @notice Status of a credit module, and when a PENDING module becomes activatable.
-    function creditModuleStatus(address module)
-        external
-        view
-        returns (CreditModuleStatus status, uint64 activatableAt);
+    function creditModuleStatus(address module) external view returns (CreditModuleStatus status, uint64 activatableAt);
 
     // ------------------------------------------------------------------
     // Credit module calls
@@ -867,9 +861,7 @@ interface IPoolCore is IV3Errors {
     /// @param receiver Account the cover shares are minted to.
     /// @param coverAssets The cover, in assets.
     /// @return coverShares Shares minted to `receiver`.
-    function bookCover(Tranche tranche, address receiver, uint256 coverAssets)
-        external
-        returns (uint256 coverShares);
+    function bookCover(Tranche tranche, address receiver, uint256 coverAssets) external returns (uint256 coverShares);
 
     // ------------------------------------------------------------------
     // Permissionless keeper entrypoints (idempotent: a no-op returns zero, never reverts)
@@ -969,7 +961,10 @@ interface IPoolCore is IV3Errors {
     function retireCreditModule(address module) external;
 
     /// @notice Replaces the idle vault. Owner only.
-    /// @dev The current idle position must be fully withdrawn (`IdleVaultNotEmpty`). `newIdleVault`
+    /// @dev The current idle position must be fully withdrawn: the shares PoolCore holds of the
+    ///      current idle vault must be worth nothing (`convertToAssets` of its balance is 0), else
+    ///      `IdleVaultNotEmpty`. Shares worth nothing, which rounding in a vault can leave, do not
+    ///      block the change and stay behind. `newIdleVault`
     ///      must be an EIP-1167 clone of an implementation the registry allows
     ///      (`IProtocolRegistry.isIdleVaultImplementationAllowed`) whose `poolCore()` is this
     ///      PoolCore (`IIdleVault`), else `NotAllowlisted`; and its `asset()` must be the pool
