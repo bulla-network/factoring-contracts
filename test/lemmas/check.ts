@@ -9,9 +9,13 @@
  *
  * What is generated, and what is written. model.generated.smt2 states the formulas of WaterfallMath.sol as
  * integer formulas. generate-model.ts writes it from the Solidity source, nobody edits it, and this script
- * refuses to run when it is stale. The lemma files are written by hand: a lemma is a property and the steps of
- * its proof, which no tool can derive from the code. Its claims are stated on the generated functions, so a
- * change of the Solidity changes what the lemmas are proved on, and a lemma that no longer holds fails.
+ * refuses to run when it is stale. A lemma is a property and the steps of its proof, which no tool can derive
+ * from the code, so somebody writes it. It is written in one of two places:
+ *   - as a Solidity property in test/foundry/v3/math/WaterfallMathProperties.t.sol, which Forge fuzzes and from
+ *     which generate-model.ts writes properties.generated.smt2 (the two prices, so far);
+ *   - by hand in SMT-LIB, in the other files of this directory.
+ * In both, the claims are stated on the generated functions, so a change of the Solidity changes what the
+ * lemmas are proved on, and a lemma that no longer holds fails.
  *
  * Each lemma file states its hypotheses and then a chain of claims. Every claim is proved before it is used: `(push) (assert (not claim)) (check-sat)
  * (pop)` must answer `unsat`, and only then is the claim asserted for the next ones. A file starts and ends

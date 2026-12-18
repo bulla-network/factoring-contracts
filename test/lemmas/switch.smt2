@@ -1,9 +1,10 @@
 ; WTF-17, WTF-18: a switch of tranche. `burned` shares of a source tranche with `supply`
 ; shares and capital `capital` move `moved = realizedValue(burned, supply, capital)`. On the
 ; destination side a switch is a deposit of `moved + accruedMoved` at the deposit price, so
-; prices.smt2 covers it: the destination's deposit price does not fall, and the shares minted
-; are worth at most the value moved. The last section proves that switchTranche is exactly
-; that: the realized value on the source side, a deposit on the destination side.
+; the deposit properties of WaterfallMathProperties.t.sol cover it: the destination's deposit
+; price does not fall, and the shares minted are worth at most the value moved. The last
+; section proves that switchTranche is exactly that: the realized value on the source side, a
+; deposit on the destination side.
 (declare-const burned Int) (declare-const supply Int) (declare-const capital Int)
 (assert (and (>= burned 0) (<= burned supply) (> supply 0) (>= capital 0)))
 (echo "expect sat: the hypotheses can hold") (check-sat)

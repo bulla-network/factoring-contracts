@@ -43,8 +43,10 @@ halmos :; halmos --forge-build-out artifacts/halmos --loop 8 $(ARGS)
 # Arithmetic lemmas of test/lemmas/, proved by z3 over the integers (the properties that rest on a division)
 lemmas :; node_modules/.bin/ts-node test/lemmas/check.ts $(ARGS)
 # The integer model the lemmas are proved on (test/lemmas/model.generated.smt2) and the test of that model
-# (test/foundry/v3/math/WaterfallMathModel.generated.t.sol), both generated from contracts/libraries/WaterfallMath.sol.
-# Run lemmas_model after a change of the library; lemmas_model_check is part of `make test`, so CI fails on a stale file.
+# (test/foundry/v3/math/WaterfallMathModel.generated.t.sol), both generated from contracts/libraries/WaterfallMath.sol,
+# and the lemmas generated from the properties of test/foundry/v3/math/WaterfallMathProperties.t.sol
+# (test/lemmas/properties.generated.smt2). Run lemmas_model after a change of the library or of the properties;
+# lemmas_model_check is part of `make test`, so CI fails on a stale file.
 lemmas_model :; node_modules/.bin/ts-node test/lemmas/generate-model.ts
 lemmas_model_check :; node_modules/.bin/ts-node test/lemmas/generate-model.ts --check
 test_invariant :; forge test -vvv --via-ir --match-path "**/Invariant.t.sol" --optimizer-runs 10 $(ARGS)

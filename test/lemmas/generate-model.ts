@@ -1,11 +1,14 @@
 /**
  * Generates the integer model of contracts/libraries/WaterfallMath.sol that the z3 lemmas of test/lemmas/ are
- * proved on, and a Foundry test that checks the model against the compiled library.
+ * proved on, a Foundry test that checks the model against the compiled library, and the lemmas that are stated
+ * as Solidity properties.
  *
  *   test/lemmas/model.generated.smt2                           the model: each Solidity function as integer formulas
  *   test/foundry/v3/math/WaterfallMathModel.generated.t.sol    values the model computes, asserted on the library
+ *   test/lemmas/properties.generated.smt2                      the properties of WaterfallMathProperties.t.sol as lemmas
  *
- * Both files are generated and committed. Nobody edits them: change WaterfallMath.sol, then run
+ * The three files are generated and committed. Nobody edits them: change WaterfallMath.sol or
+ * WaterfallMathProperties.t.sol, then run
  *
  *   node_modules/.bin/ts-node test/lemmas/generate-model.ts            # writes the two files (make lemmas_model)
  *   node_modules/.bin/ts-node test/lemmas/generate-model.ts --check    # exits 1 when a committed file is stale
@@ -23,6 +26,12 @@
  * a loop, an `unchecked` block, assembly, a type other than `uint256`, `bool` and the structs of the library, a
  * cast, a call of anything that is not a function of the library. It never guesses.
  *
+ * How a property becomes a lemma. test/foundry/v3/math/WaterfallMathProperties.t.sol states properties of the
+ * library as fuzz tests named after the invariant they belong to. The same text is read as a lemma over the
+ * integers: bounds and assumptions are hypotheses, assertions are claims, `// step:` comments are steps of the
+ * proof. The comment at the top of that file gives the reading in full. So a property is written once, in
+ * Solidity, fuzzed by Forge on the compiled library and proved by z3 for every input.
+ *
  * How the generator itself is checked. For every function it draws inputs from a fixed seed, evaluates the model
  * on them and writes the results into the Foundry test, which `make test` runs on every pull request. A
  * translation mistake makes the model and the compiled library disagree there.
@@ -39,6 +48,9 @@ const LIBRARY = 'WaterfallMath';
 const GENERATOR = 'test/lemmas/generate-model.ts';
 export const MODEL = 'test/lemmas/model.generated.smt2';
 export const VECTORS = 'test/foundry/v3/math/WaterfallMathModel.generated.t.sol';
+const PROPERTIES = 'test/foundry/v3/math/WaterfallMathProperties.t.sol';
+export const LEMMAS = 'test/lemmas/properties.generated.smt2';
+const INVARIANTS = 'docs/v3/invariants.md';
 const WIDTH = 100;
 // Vectors written for one function: between MIN_VECTORS and MAX_VECTORS, chosen among CANDIDATES inputs on
 // which it returns.
@@ -147,6 +159,24 @@ interface Definition {
     body: Sexp;
 }
 
+/** One Solidity file: its text, and the two things a translation asks of it. */
+class Source {
+    constructor(readonly file: string, readonly content: string) {}
+
+    refuse(node: Node, what: string): never {
+        throw new Error(`${this.file}:${node.loc.start.line}: ${what} is not translated. ${GENERATOR} must learn it first.`);
+    }
+
+    /** For what is understood and wrong. */
+    reject(node: Node, why: string): never {
+        throw new Error(`${this.file}:${node.loc.start.line}: ${why}`);
+    }
+
+    text(node: Node): string {
+        return this.content.slice(node.range[0], node.range[1] + 1).replace(/\s+/g, ' ');
+    }
+}
+
 class Library {
     readonly constants = new Map<string, string>();
     readonly structs = new Map<string, Node>();
@@ -154,8 +184,8 @@ class Library {
     usesShift = false;
     usesMax = false;
 
-    constructor(private readonly source: string) {
-        const ast = parser.parse(source, { loc: true, range: true });
+    constructor(readonly src: Source) {
+        const ast = parser.parse(src.content, { loc: true, range: true });
         const libraries = ast.children.filter((c: Node) => c.type === 'ContractDefinition');
         if (libraries.length !== 1 || libraries[0].name !== LIBRARY || libraries[0].kind !== 'library') {
             throw new Error(`${SOURCE}: expected exactly the library ${LIBRARY}`);
@@ -178,11 +208,11 @@ class Library {
     }
 
     refuse(node: Node, what: string): never {
-        throw new Error(`${SOURCE}:${node.loc.start.line}: ${what} is not translated. ${GENERATOR} must learn it first.`);
+        return this.src.refuse(node, what);
     }
 
     text(node: Node): string {
-        return this.source.slice(node.range[0], node.range[1] + 1).replace(/\s+/g, ' ');
+        return this.src.text(node);
     }
 
     private literal(node: Node): string {
@@ -192,17 +222,17 @@ class Library {
         return BigInt(digits).toString();
     }
 
-    private sortOf(typeName: Node, at: Node): Sort {
+    private sortOf(typeName: Node, at: Node, src: Source = this.src): Sort {
         if (typeName.type === 'ElementaryTypeName' && typeName.name === 'uint256') return 'Int';
         if (typeName.type === 'ElementaryTypeName' && typeName.name === 'bool') return 'Bool';
-        return this.refuse(at, `the type ${this.text(typeName)}`);
+        return src.refuse(at, `the type ${src.text(typeName)}`);
     }
 
     /** The `uint256` and `bool` values a variable of this type holds, a struct being its fields in order. */
-    leaves(typeName: Node, at: Node): Leaf[] {
-        if (typeName.type !== 'UserDefinedTypeName') return [{ path: '', sort: this.sortOf(typeName, at) }];
+    leaves(typeName: Node, at: Node, src: Source = this.src): Leaf[] {
+        if (typeName.type !== 'UserDefinedTypeName') return [{ path: '', sort: this.sortOf(typeName, at, src) }];
         const struct = this.structs.get(typeName.namePath);
-        if (!struct) this.refuse(at, `the type ${typeName.namePath}`);
+        if (!struct) src.refuse(at, `the type ${typeName.namePath}`);
         const result: Leaf[] = [];
         for (const member of struct.members) {
             for (const leaf of this.leaves(member.typeName, member)) {
@@ -254,9 +284,18 @@ type Goal = { output: number } | { variable: string };
 
 class Translation {
     /** Declared type of every parameter, return value and local variable of the function. */
-    private readonly types = new Map<string, Node>();
+    protected readonly types = new Map<string, Node>();
 
-    constructor(private readonly lib: Library, private readonly fn: Fn) {
+    /**
+     * `src` is the file the function is in. `qualified` is false inside the library, where its functions and
+     * constants are called by their name, and true outside it, where they are called `WaterfallMath.name`.
+     */
+    constructor(
+        protected readonly lib: Library,
+        protected readonly fn: Fn,
+        protected readonly src: Source = lib.src,
+        protected readonly qualified = false,
+    ) {
         const node = fn.node;
         for (const p of [...node.parameters, ...(node.returnParameters || [])]) {
             if (p.name) this.declare(p);
@@ -272,21 +311,21 @@ class Translation {
         }));
     }
 
-    private declare(variable: Node): void {
+    protected declare(variable: Node): void {
         if (this.types.has(variable.name) || this.lib.constants.has(variable.name)) {
-            this.lib.refuse(variable, `a second declaration of ${variable.name}`);
+            this.src.refuse(variable, `a second declaration of ${variable.name}`);
         }
-        this.lib.leaves(variable.typeName, variable);
+        this.lib.leaves(variable.typeName, variable, this.src);
         this.types.set(variable.name, variable.typeName);
     }
 
-    private declareLocals(node: Node): void {
+    protected declareLocals(node: Node): void {
         if (!node || typeof node !== 'object') return;
         if (Array.isArray(node)) return node.forEach(child => this.declareLocals(child));
         if (node.type === 'VariableDeclarationStatement') {
             for (const variable of node.variables) {
-                if (!variable) this.lib.refuse(node, 'a declaration that skips a value');
-                this.declare(variable);
+                if (!variable && !this.qualified) this.src.refuse(node, 'a declaration that skips a value');
+                if (variable) this.declare(variable);
             }
             return;
         }
@@ -298,7 +337,7 @@ class Translation {
     // -- variables
 
     /** `a`, `a.b`, `a.b.c` for an identifier or a member access on a variable; undefined otherwise. */
-    private pathOf(e: Node): string | undefined {
+    protected pathOf(e: Node): string | undefined {
         if (e.type === 'Identifier') return this.types.has(e.name) ? e.name : undefined;
         if (e.type === 'MemberAccess') {
             const base = this.pathOf(e.expression);
@@ -308,20 +347,20 @@ class Translation {
     }
 
     /** The values held under a path, each with its full name. */
-    private leavesAt(variablePath: string, at: Node): { name: string; sort: Sort }[] {
+    protected leavesAt(variablePath: string, at: Node): { name: string; sort: Sort }[] {
         const [variable, ...members] = variablePath.split('.');
         let typeName = this.types.get(variable);
         for (const member of members) {
             const struct = typeName.type === 'UserDefinedTypeName' ? this.lib.structs.get(typeName.namePath) : undefined;
             const field = struct && struct.members.find((m: Node) => m.name === member);
-            if (!field) this.lib.refuse(at, `the member ${member} of ${variablePath}`);
+            if (!field) this.src.refuse(at, `the member ${member} of ${variablePath}`);
             typeName = field.typeName;
         }
-        return this.lib.leaves(typeName, at).map(leaf => ({ name: join(variablePath, leaf.path), sort: leaf.sort }));
+        return this.lib.leaves(typeName, at, this.src).map(leaf => ({ name: join(variablePath, leaf.path), sort: leaf.sort }));
     }
 
     /** A variable not assigned yet holds the default value of its type. */
-    private read(leaf: { name: string; sort: Sort }, bound: Set<string>): Sexp {
+    protected read(leaf: { name: string; sort: Sort }, bound: Set<string>): Sexp {
         if (bound.has(leaf.name)) return leaf.name;
         return leaf.sort === 'Int' ? '0' : 'false';
     }
@@ -329,14 +368,14 @@ class Translation {
     // -- expressions
 
     /** One `uint256` or `bool` value. */
-    private expression(e: Node, bound: Set<string>): Sexp {
+    protected expression(e: Node, bound: Set<string>): Sexp {
         const values = this.values(e, bound);
-        if (values.length !== 1) this.lib.refuse(e, `${this.lib.text(e)} where one value is expected`);
+        if (values.length !== 1) this.src.refuse(e, `${this.src.text(e)} where one value is expected`);
         return values[0];
     }
 
     /** The values of an expression: one, or several for a tuple, a struct or a call that returns several. */
-    private values(e: Node, bound: Set<string>): Sexp[] {
+    protected values(e: Node, bound: Set<string>): Sexp[] {
         const variablePath = this.pathOf(e);
         if (variablePath !== undefined) return this.leavesAt(variablePath, e).map(leaf => this.read(leaf, bound));
         switch (e.type) {
@@ -346,7 +385,7 @@ class Translation {
             case 'BooleanLiteral':
                 return [e.value ? 'true' : 'false'];
             case 'Identifier':
-                if (this.lib.constants.has(e.name)) return [e.name];
+                if (!this.qualified && this.lib.constants.has(e.name)) return [e.name];
                 break;
             case 'TupleExpression': {
                 if (e.isArray || e.components.some((c: Node) => !c)) break;
@@ -354,6 +393,8 @@ class Translation {
             }
             case 'MemberAccess': {
                 const of = e.expression;
+                const isConstant = of.type === 'Identifier' && of.name === LIBRARY && this.lib.constants.has(e.memberName);
+                if (this.qualified && isConstant) return [e.memberName];
                 const isTypeOfUint256 =
                     of.type === 'FunctionCall' &&
                     of.expression.type === 'Identifier' &&
@@ -405,7 +446,7 @@ class Translation {
                 break;
             }
             case 'FunctionCall': {
-                const callee = e.expression.type === 'Identifier' ? this.lib.functions.get(e.expression.name) : undefined;
+                const callee = this.callee(e.expression);
                 if (!callee || e.names.length > 0) break;
                 const args = e.arguments.flatMap((a: Node) => this.values(a, bound));
                 if (args.length !== callee.params.length) break;
@@ -413,22 +454,29 @@ class Translation {
                 return callee.outputs.map(output => [output.name, ...args]);
             }
         }
-        return this.lib.refuse(e, `the expression ${this.lib.text(e)}`);
+        return this.src.refuse(e, `the expression ${this.src.text(e)}`);
+    }
+
+    /** The function of the library an expression names, if it names one. */
+    protected callee(e: Node): Fn | undefined {
+        if (!this.qualified) return e.type === 'Identifier' ? this.lib.functions.get(e.name) : undefined;
+        const inLibrary = e.type === 'MemberAccess' && e.expression.type === 'Identifier' && e.expression.name === LIBRARY;
+        return inLibrary ? this.lib.functions.get(e.memberName) : undefined;
     }
 
     // -- statements
 
-    private targets(e: Node): { name: string; sort: Sort }[] {
+    protected targets(e: Node): { name: string; sort: Sort }[] {
         if (e.type === 'TupleExpression' && !e.isArray && e.components.every((c: Node) => c)) {
             return e.components.flatMap((c: Node) => this.targets(c));
         }
         const variablePath = this.pathOf(e);
-        if (variablePath === undefined) this.lib.refuse(e, `an assignment to ${this.lib.text(e)}`);
+        if (variablePath === undefined) this.src.refuse(e, `an assignment to ${this.src.text(e)}`);
         return this.leavesAt(variablePath, e);
     }
 
     /** `[names, values]` of an assignment or of a declaration with a value; undefined for anything else. */
-    private assignment(s: Node, bound: Set<string>): [string, Sexp][] | undefined {
+    protected assignment(s: Node, bound: Set<string>): [string, Sexp][] | undefined {
         let targets: { name: string; sort: Sort }[];
         let values: Sexp[];
         if (s.type === 'VariableDeclarationStatement') {
@@ -448,12 +496,12 @@ class Translation {
         } else {
             return undefined;
         }
-        if (targets.length !== values.length) this.lib.refuse(s, `${this.lib.text(s)} (the two sides differ in size)`);
+        if (targets.length !== values.length) this.src.refuse(s, `${this.src.text(s)} (the two sides differ in size)`);
         return targets.map((target, i) => [target.name, values[i]]);
     }
 
     /** The variables a statement assigns, in the order of their first assignment. */
-    private assigned(s: Node, into: string[] = []): string[] {
+    protected assigned(s: Node, into: string[] = []): string[] {
         if (!s) return into;
         if (s.type === 'Block') {
             for (const child of s.statements) this.assigned(child, into);
@@ -470,7 +518,7 @@ class Translation {
         return into;
     }
 
-    private returns(s: Node): boolean {
+    protected returns(s: Node): boolean {
         if (!s) return false;
         if (s.type === 'ReturnStatement') return true;
         if (s.type === 'Block') return s.statements.some((child: Node) => this.returns(child));
@@ -478,17 +526,17 @@ class Translation {
         return false;
     }
 
-    private sortOfVariable(name: string, at: Node): Sort {
+    protected sortOfVariable(name: string, at: Node): Sort {
         return this.leavesAt(name, at)[0].sort;
     }
 
     /** The value of `goal` after the statements, in terms of the variables bound before them. */
-    private sequence(statements: Node[], bound: Set<string>, goal: Goal): Sexp {
+    protected sequence(statements: Node[], bound: Set<string>, goal: Goal): Sexp {
         if (statements.length === 0) {
             if ('variable' in goal)
                 return this.read({ name: goal.variable, sort: this.sortOfVariable(goal.variable, this.fn.node) }, bound);
             const output = this.fn.outputs[goal.output];
-            if (!output.variable) this.lib.refuse(this.fn.node, `the function ${this.fn.name}, which can end without a return`);
+            if (!output.variable) this.src.refuse(this.fn.node, `the function ${this.fn.name}, which can end without a return`);
             return this.read({ name: output.variable, sort: output.sort }, bound);
         }
         const [s, ...rest] = statements;
@@ -497,7 +545,7 @@ class Translation {
             if ('variable' in goal) throw new Error('internal: a return inside a merged branch');
             if (!s.expression) return this.sequence([], bound, goal);
             const values = this.values(s.expression, bound);
-            if (values.length !== this.fn.outputs.length) this.lib.refuse(s, `${this.lib.text(s)} (wrong number of values)`);
+            if (values.length !== this.fn.outputs.length) this.src.refuse(s, `${this.src.text(s)} (wrong number of values)`);
             return values[goal.output];
         }
         if (s.type === 'IfStatement') {
@@ -520,7 +568,7 @@ class Translation {
             return ['let', bindings, this.sequence(rest, new Set([...bound, ...names]), goal)];
         }
         const bindings = this.assignment(s, bound);
-        if (bindings === undefined) this.lib.refuse(s, `the statement ${this.lib.text(s)}`);
+        if (bindings === undefined) this.src.refuse(s, `the statement ${this.src.text(s)}`);
         if (bindings.length === 0) return this.sequence(rest, bound, goal);
         return ['let', bindings, this.sequence(rest, new Set([...bound, ...bindings.map(([name]) => name)]), goal)];
     }
@@ -536,7 +584,7 @@ interface Model {
 }
 
 function build(): Model {
-    const lib = new Library(fs.readFileSync(path.join(ROOT, SOURCE), 'utf8'));
+    const lib = new Library(new Source(SOURCE, fs.readFileSync(path.join(ROOT, SOURCE), 'utf8')));
     const definitions = new Map<string, Definition[]>();
     for (const fn of lib.functions.values()) definitions.set(fn.name, new Translation(lib, fn).definitions());
     const order: Fn[] = [];
@@ -902,6 +950,198 @@ function renderVectors(model: Model): string {
     return out.join('\n') + '\n';
 }
 
+// ---- The properties ------------------------------------------------------------------------------------------
+
+/** The forge-std assertions a property may use, and the comparison each one claims. */
+const ASSERTIONS: { [name: string]: string } = { assertEq: '=', assertGe: '>=', assertGt: '>', assertLe: '<=', assertLt: '<' };
+
+/** Whether an expression names a `FUZZ_` constant: such a bound or assumption is for the fuzz run only. */
+function namesFuzzConstant(node: Node): boolean {
+    if (!node || typeof node !== 'object') return false;
+    if (Array.isArray(node)) return node.some(namesFuzzConstant);
+    if (node.type === 'Identifier' && node.name.startsWith('FUZZ_')) return true;
+    return Object.keys(node).some(key => key !== 'loc' && key !== 'range' && namesFuzzConstant(node[key]));
+}
+
+/**
+ * One property function of PROPERTIES as a z3 lemma. The comment at the top of that file says how each statement
+ * is read; this class is that reading.
+ */
+class Property extends Translation {
+    private readonly out: string[] = [];
+    private readonly known = new Set<string>();
+    private readonly ids: string[];
+    private proofs = 0;
+
+    constructor(lib: Library, src: Source, private readonly node: Node, invariants: string) {
+        super(lib, { name: node.name, node, params: [], outputs: [], calls: new Set(), signature: '' }, src, true);
+        const named = /^test(?:Fuzz)?_((?:[A-Z]+[0-9]+_)+)[A-Za-z0-9]+$/.exec(node.name);
+        const returnsNothing = !node.returnParameters || node.returnParameters.length === 0;
+        if (!named || node.visibility !== 'public' || node.stateMutability !== 'pure' || !returnsNothing) {
+            src.reject(node, `${node.name} is not a property: a property is \`function testFuzz_<ID>_<what>(...) public pure\`.`);
+        }
+        this.ids = named[1]
+            .split('_')
+            .filter(Boolean)
+            .map(id => id.replace(/^([A-Z]+)([0-9]+)$/, '$1-$2'));
+        for (const id of this.ids) {
+            if (!invariants.includes(`**${id}.**`))
+                src.reject(node, `${node.name} names the invariant ${id}, which ${INVARIANTS} does not have.`);
+        }
+    }
+
+    lines(): string[] {
+        const node = this.node;
+        this.out.push(``, `; ---- ${node.name}   (${this.ids.join(', ')})   ${this.src.file}:${node.loc.start.line}`, `(push)`);
+        for (const p of node.parameters) {
+            const [leaf, ...more] = this.leavesAt(p.name, p);
+            if (more.length > 0) this.src.refuse(p, `the struct parameter ${p.name}`);
+            this.out.push(`(declare-const ${leaf.name} ${leaf.sort})${leaf.sort === 'Int' ? ` (assert (>= ${leaf.name} 0))` : ''}`);
+            this.known.add(leaf.name);
+        }
+        // The statements and the `// step:` comments of the body, in the order of their lines.
+        const items: { line: number; statement?: Node; step?: string }[] = node.body.statements.map((statement: Node) => ({
+            line: statement.loc.start.line,
+            statement,
+        }));
+        const lines = this.src.content.split('\n');
+        for (let line = node.body.loc.start.line; line <= node.body.loc.end.line; line++) {
+            const step = /^\s*\/\/ step: (.+)$/.exec(lines[line - 1]);
+            if (step) items.push({ line, step: step[1].trim() });
+        }
+        items.sort((a, b) => a.line - b.line);
+        for (const item of items) {
+            if (item.step !== undefined) this.step(item.step, item.line);
+            else this.statement(item.statement);
+        }
+        if (this.proofs === 0) this.src.reject(node, `${node.name} claims nothing.`);
+        this.out.push(`(echo "expect sat: ${node.name}: the hypotheses and everything proved can hold together") (check-sat)`, `(pop)`);
+        return this.out;
+    }
+
+    private hypothesis(condition: Sexp): void {
+        this.out.push(`(assert ${flat(condition)})`);
+    }
+
+    /** Proves `claim` from what stands above it, then keeps it for what follows. */
+    private prove(label: string, claim: Sexp): void {
+        if (this.proofs++ === 0) {
+            this.out.push(`(echo "expect sat: ${this.node.name}: the hypotheses can hold") (check-sat)`);
+        }
+        const text = flat(claim);
+        this.out.push(
+            `(echo "expect unsat: [${this.ids.join(', ')}] ${label.replace(/"/g, "'")}")`,
+            `(push) (assert (not ${text})) (check-sat) (pop)`,
+            `(assert ${text})`,
+        );
+    }
+
+    private step(text: string, line: number): void {
+        let expression: Node;
+        try {
+            const wrapped = `contract C { function f() public { bool step = (${text}); } }`;
+            expression = parser.parse(wrapped, { loc: true, range: true }).children[0].subNodes[0].body.statements[0].initialValue;
+            this.prove(`step, ${text}`, this.expression(expression, this.known));
+        } catch (error) {
+            throw new Error(`${this.src.file}:${line}: the step \`${text}\` is not translated: ${(error as Error).message}`);
+        }
+    }
+
+    private statement(s: Node): void {
+        const e = s.type === 'ExpressionStatement' ? s.expression : undefined;
+        // T x = value;   (T x, U y) = WaterfallMath.f(...);
+        if (s.type === 'VariableDeclarationStatement' && s.initialValue) {
+            const values = this.values(s.initialValue, this.known);
+            if (values.length !== s.variables.length) this.src.refuse(s, `${this.src.text(s)} (the two sides differ in size)`);
+            s.variables.forEach((variable: Node, i: number) => {
+                if (!variable) return;
+                const [leaf, ...more] = this.leavesAt(variable.name, variable);
+                if (more.length > 0) this.src.refuse(variable, `the struct variable ${variable.name}`);
+                this.out.push(`(declare-const ${leaf.name} ${leaf.sort}) (assert (= ${leaf.name} ${flat(values[i])}))`);
+                this.known.add(leaf.name);
+                if (leaf.sort === 'Int') this.prove(`step, ${leaf.name} is not negative`, ['>=', leaf.name, '0']);
+            });
+            return;
+        }
+        // x = bound(x, low, high);
+        if (e && e.type === 'BinaryOperation' && e.operator === '=' && e.right.type === 'FunctionCall') {
+            const call = e.right;
+            const isBound = call.expression.type === 'Identifier' && call.expression.name === 'bound' && call.arguments.length === 3;
+            const [x, low, high] = call.arguments;
+            if (isBound && e.left.type === 'Identifier' && x.type === 'Identifier' && x.name === e.left.name && this.known.has(x.name)) {
+                if (namesFuzzConstant(low)) this.src.refuse(s, `the lower bound ${this.src.text(low)}`);
+                // A parameter is already not negative.
+                const lowest = this.expression(low, this.known);
+                if (lowest !== '0') this.hypothesis(['>=', x.name, lowest]);
+                if (!namesFuzzConstant(high)) this.hypothesis(['<=', x.name, this.expression(high, this.known)]);
+                return;
+            }
+        }
+        if (e && e.type === 'FunctionCall') {
+            const callee = e.expression;
+            // vm.assume(condition);
+            const isAssume =
+                callee.type === 'MemberAccess' &&
+                callee.expression.type === 'Identifier' &&
+                callee.expression.name === 'vm' &&
+                callee.memberName === 'assume';
+            if (isAssume && e.arguments.length === 1) {
+                if (!namesFuzzConstant(e.arguments[0])) this.hypothesis(this.expression(e.arguments[0], this.known));
+                return;
+            }
+            // assertGe(a, b, "label");   assertTrue(c, "label");
+            const name = callee.type === 'Identifier' ? callee.name : '';
+            const label = e.arguments[e.arguments.length - 1];
+            const labelled = label && label.type === 'StringLiteral';
+            if (ASSERTIONS[name] && e.arguments.length === 3 && labelled) {
+                const [a, b] = e.arguments;
+                return this.prove(label.value, [ASSERTIONS[name], this.expression(a, this.known), this.expression(b, this.known)]);
+            }
+            if ((name === 'assertTrue' || name === 'assertFalse') && e.arguments.length === 2 && labelled) {
+                const condition = this.expression(e.arguments[0], this.known);
+                return this.prove(label.value, name === 'assertTrue' ? condition : ['not', condition]);
+            }
+            if (ASSERTIONS[name] || name === 'assertTrue' || name === 'assertFalse') {
+                this.src.reject(s, `${this.src.text(s)} needs its label as last argument: it names the claim in the lemma.`);
+            }
+        }
+        this.src.refuse(s, `the statement ${this.src.text(s)}`);
+    }
+}
+
+function renderLemmas(model: Model): string {
+    const src = new Source(PROPERTIES, fs.readFileSync(path.join(ROOT, PROPERTIES), 'utf8'));
+    const invariants = fs.readFileSync(path.join(ROOT, INVARIANTS), 'utf8');
+    const contracts = parser.parse(src.content, { loc: true, range: true }).children.filter((c: Node) => c.type === 'ContractDefinition');
+    if (contracts.length !== 1) throw new Error(`${PROPERTIES}: expected exactly one contract`);
+    const out: string[] = [
+        `; GENERATED FILE. DO NOT EDIT.`,
+        `;`,
+        `;   source      ${PROPERTIES}`,
+        `;   generator   ${GENERATOR}`,
+        `;   regenerate  make lemmas_model`,
+        `;`,
+        `; \`make test\`, which runs on every pull request, and \`make lemmas\` fail when this file is not exactly`,
+        `; what the generator writes from the source.`,
+        `;`,
+        `; Each section is one property function of the source, read as a lemma over the integers: its parameters`,
+        `; are any integers that are not negative, its bounds and assumptions are the hypotheses, and each of its`,
+        `; assertions and \`// step:\` comments is proved from what stands above it, then asserted for what follows.`,
+        `; The comment at the top of the source says how each statement is read. The functions of ${LIBRARY} are`,
+        `; those of ${path.basename(MODEL)}, which check.ts puts in front of this file.`,
+    ];
+    for (const node of contracts[0].subNodes) {
+        if (node.type === 'FunctionDefinition') {
+            out.push(...new Property(model.lib, src, node, invariants).lines());
+        } else {
+            const constant = node.type === 'StateVariableDeclaration' && node.variables.length === 1 && node.variables[0].isDeclaredConst;
+            if (!constant || !node.variables[0].name.startsWith('FUZZ_'))
+                src.reject(node, `only properties and FUZZ_ constants belong in this contract.`);
+        }
+    }
+    return out.join('\n') + '\n';
+}
+
 // ---- Entry points --------------------------------------------------------------------------------------------
 
 /** The two generated files, as the generator writes them now: path from the repository root to content. */
@@ -910,6 +1150,7 @@ export function generate(): Map<string, string> {
     return new Map([
         [MODEL, renderModel(model)],
         [VECTORS, renderVectors(model)],
+        [LEMMAS, renderLemmas(model)],
     ]);
 }
 
@@ -928,11 +1169,11 @@ function main(): void {
     if (process.argv.includes('--check')) {
         const files = stale();
         if (files.length === 0) {
-            console.log(`generated files are up to date with ${SOURCE}`);
+            console.log(`generated files are up to date with ${SOURCE} and ${PROPERTIES}`);
             return;
         }
         for (const file of files) console.error(`stale: ${file}`);
-        console.error(`${SOURCE} changed since these files were generated. Run: make lemmas_model`);
+        console.error(`${SOURCE} or ${PROPERTIES} changed since these files were generated. Run: make lemmas_model`);
         process.exit(1);
     }
     for (const [file, content] of generate()) {

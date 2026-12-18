@@ -277,37 +277,9 @@ contract TestWaterfallMath is Test {
         assertTrue(r.priced);
     }
 
-    /// WTF-19: the deposit price is never below the realized price; a deposit at it leaves it where it was (up to
-    /// rounding against the depositor) and does not lower the realized price.
-    function testFuzz_WTF19_twoPrices(uint256 value, uint256 supply, uint256 capital, uint256 accrued, uint256 expected)
-        public
-        pure
-    {
-        // 2**120 leaves room for the products of the assertions; the library takes up to 2**128
-        supply = bound(supply, 1, 2 ** 120);
-        capital = bound(capital, 0, 2 ** 120);
-        accrued = bound(accrued, 0, 2 ** 120);
-        expected = bound(expected, 0, 2 ** 120);
-        value = bound(value, 0, 2 ** 120);
-        uint256 dv = WaterfallMath.depositPriceNumerator(capital, accrued, expected);
-        assertGe(dv, capital);
-        (uint256 shares, bool priced) = WaterfallMath.sharesForValue(value, supply, dv);
-        if (dv == 0) {
-            assertFalse(priced);
-            return;
-        }
-        assertTrue(priced);
-        // deposit price after >= before: (dv + value) / (supply + shares) >= dv / supply
-        assertGe((dv + value) * supply, dv * (supply + shares));
-        // realized price after >= before: capital and value enter together, the value at the deposit price
-        assertGe((capital + value) * supply, capital * (supply + shares));
-        // previewMint rounds up: the shares the value mints never cost more than the value
-        (uint256 cost,) = WaterfallMath.valueForShares(shares, supply, dv);
-        assertLe(cost, value);
-        (uint256 costPlusOne,) = WaterfallMath.valueForShares(shares + 1, supply, dv);
-        assertGt(costPlusOne, value);
-    }
-
+    /// WTF-19: the two prices are properties of WaterfallMathProperties.t.sol (testFuzz_WTF19_INV7_*), fuzzed there
+    /// and proved by z3 from the same text. The two cases below are the ones a property cannot state: a tranche
+    /// with no shares, and one with shares and no value.
     function test_WTF19_emptyTrancheMintsOnePerUnit() public pure {
         (uint256 shares, bool priced) = WaterfallMath.sharesForValue(123, 0, 0);
         assertEq(shares, 123);
@@ -402,17 +374,6 @@ contract TestWaterfallMath is Test {
         assertEq(s0, s1);
         assertEq(j0, j1);
         assertEq(j1, interest);
-    }
-
-    /// INV-7: the new math rounds against the caller.
-    function testFuzz_INV7_roundsAgainstTheCaller(uint256 shares, uint256 supply, uint256 capital) public pure {
-        supply = bound(supply, 1, MAX);
-        shares = bound(shares, 0, supply);
-        capital = bound(capital, 0, MAX);
-        uint256 v = WaterfallMath.realizedValue(shares, supply, capital);
-        assertLe(v * supply, shares * capital, "exit value rounds up");
-        (uint256 cost,) = WaterfallMath.valueForShares(shares, supply, capital == 0 ? 1 : capital);
-        assertGe(cost * supply, shares * (capital == 0 ? 1 : capital), "previewMint rounds down");
     }
 
     // ------------------------------------------------------------------
