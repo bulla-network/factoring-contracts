@@ -1,0 +1,951 @@
+/**
+ * Generates the integer model of contracts/libraries/WaterfallMath.sol that the z3 lemmas of test/lemmas/ are
+ * proved on, and a Foundry test that checks the model against the compiled library.
+ *
+ *   test/lemmas/model.generated.smt2                           the model: each Solidity function as integer formulas
+ *   test/foundry/v3/math/WaterfallMathModel.generated.t.sol    values the model computes, asserted on the library
+ *
+ * Both files are generated and committed. Nobody edits them: change WaterfallMath.sol, then run
+ *
+ *   node_modules/.bin/ts-node test/lemmas/generate-model.ts            # writes the two files (make lemmas_model)
+ *   node_modules/.bin/ts-node test/lemmas/generate-model.ts --check    # exits 1 when a committed file is stale
+ *
+ * The check is part of `make test`, which runs on every pull request, and of `make lemmas`.
+ *
+ * How the model is made. The Solidity source is parsed, and every function of the library becomes one SMT-LIB
+ * `define-fun` per value it returns, over the integers: `+ - *` are the integer operations, `/` is `div`, `%` is
+ * `mod`, `a >> n` is `(div a (pow2 n))`, `c ? a : b` and `if` are `ite`, a local variable is a `let`, and a call
+ * of another function of the library is an application of its `define-fun`. Solidity 0.8 reverts when an
+ * addition, a subtraction or a multiplication leaves [0, 2**256) and when a divisor is zero, so a call that
+ * returns has computed exactly these integer formulas.
+ *
+ * What the generator refuses. Anything it does not translate exactly stops it with an error that names the line:
+ * a loop, an `unchecked` block, assembly, a type other than `uint256`, `bool` and the structs of the library, a
+ * cast, a call of anything that is not a function of the library. It never guesses.
+ *
+ * How the generator itself is checked. For every function it draws inputs from a fixed seed, evaluates the model
+ * on them and writes the results into the Foundry test, which `make test` runs on every pull request. A
+ * translation mistake makes the model and the compiled library disagree there.
+ */
+import * as fs from 'fs';
+import * as path from 'path';
+
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const parser = require('@solidity-parser/parser');
+
+const ROOT = path.resolve(__dirname, '..', '..');
+const SOURCE = 'contracts/libraries/WaterfallMath.sol';
+const LIBRARY = 'WaterfallMath';
+const GENERATOR = 'test/lemmas/generate-model.ts';
+export const MODEL = 'test/lemmas/model.generated.smt2';
+export const VECTORS = 'test/foundry/v3/math/WaterfallMathModel.generated.t.sol';
+const WIDTH = 100;
+// Vectors written for one function: between MIN_VECTORS and MAX_VECTORS, chosen among CANDIDATES inputs on
+// which it returns.
+const MIN_VECTORS = 3;
+const MAX_VECTORS = 12;
+const CANDIDATES = 1000;
+const UINT256_MAX = (BigInt(1) << BigInt(256)) - BigInt(1);
+
+// ---- S-expressions -------------------------------------------------------------------------------------------
+
+/** A symbol, an application `[head, ...arguments]`, or `['let', [[name, value], ...], body]`. */
+type Sexp = string | Sexp[];
+type Sort = 'Int' | 'Bool';
+
+const isLet = (e: Sexp): e is ['let', [string, Sexp][], Sexp] => Array.isArray(e) && e[0] === 'let';
+
+function flat(e: Sexp): string {
+    if (typeof e === 'string') return e;
+    return `(${e.map(flat).join(' ')})`;
+}
+
+function equal(a: Sexp, b: Sexp): boolean {
+    return flat(a) === flat(b);
+}
+
+function freeSymbols(e: Sexp, into: Set<string> = new Set()): Set<string> {
+    if (typeof e === 'string') {
+        into.add(e);
+    } else if (isLet(e)) {
+        for (const [, value] of e[1]) freeSymbols(value, into);
+        const body = freeSymbols(e[2]);
+        for (const [name] of e[1]) body.delete(name);
+        body.forEach(name => into.add(name));
+    } else {
+        for (const part of e) freeSymbols(part, into);
+    }
+    return into;
+}
+
+/** Drops the bindings nothing reads, `(let ((x e)) x)` and an `ite` with two equal branches. */
+function simplify(e: Sexp): Sexp {
+    if (typeof e === 'string') return e;
+    if (isLet(e)) {
+        const body = simplify(e[2]);
+        const used = freeSymbols(body);
+        const bindings = e[1].filter(([name]) => used.has(name)).map(([name, value]) => [name, simplify(value)]);
+        if (bindings.length === 0) return body;
+        if (bindings.length === 1 && body === bindings[0][0]) return bindings[0][1];
+        return ['let', bindings, body];
+    }
+    const parts = e.map(simplify);
+    if (parts[0] === 'ite' && equal(parts[2], parts[3])) return parts[2];
+    return parts;
+}
+
+function pretty(e: Sexp, indent: number): string {
+    const oneLine = flat(e);
+    if (typeof e === 'string' || indent + oneLine.length <= WIDTH) return oneLine;
+    const pad = ' '.repeat(indent);
+    if (isLet(e)) {
+        const bindings = e[1].map(([name, value], i) => {
+            const lead = i === 0 ? '' : `\n${pad}      `;
+            return `${lead}(${name} ${pretty(value, indent + 8 + name.length)})`;
+        });
+        return `(let (${bindings.join('')})\n${pad}${pretty(e[2], indent)})`;
+    }
+    const [head, first, ...rest] = e;
+    const start = `(${flat(head)} ${flat(first)}`;
+    const lines = rest.map(part => `\n${pad}  ${pretty(part, indent + 2)}`);
+    if (indent + start.length <= WIDTH) return `${start}${lines.join('')})`;
+    return `(${flat(head)}\n${pad}  ${pretty(first, indent + 2)}${lines.join('')})`;
+}
+
+// ---- The Solidity source -------------------------------------------------------------------------------------
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+type Node = any;
+
+interface Leaf {
+    /** Path below the variable: '' for a `uint256` or a `bool`, `a.b` for the field `b` of the field `a`. */
+    path: string;
+    sort: Sort;
+}
+
+interface Output {
+    /** Name of the `define-fun`. */
+    name: string;
+    sort: Sort;
+    /** The variable the function returns when it ends without a `return`, if the return value is named. */
+    variable?: string;
+    /** Solidity expression that reads this value from the result of a call, `r` being the result. */
+    read: string;
+}
+
+interface Fn {
+    name: string;
+    node: Node;
+    params: { name: string; sort: Sort }[];
+    outputs: Output[];
+    calls: Set<string>;
+    signature: string;
+}
+
+interface Definition {
+    output: Output;
+    body: Sexp;
+}
+
+class Library {
+    readonly constants = new Map<string, string>();
+    readonly structs = new Map<string, Node>();
+    readonly functions = new Map<string, Fn>();
+    usesShift = false;
+    usesMax = false;
+
+    constructor(private readonly source: string) {
+        const ast = parser.parse(source, { loc: true, range: true });
+        const libraries = ast.children.filter((c: Node) => c.type === 'ContractDefinition');
+        if (libraries.length !== 1 || libraries[0].name !== LIBRARY || libraries[0].kind !== 'library') {
+            throw new Error(`${SOURCE}: expected exactly the library ${LIBRARY}`);
+        }
+        for (const node of libraries[0].subNodes) {
+            if (node.type === 'StructDefinition') {
+                this.structs.set(node.name, node);
+            } else if (node.type === 'StateVariableDeclaration') {
+                const variable = node.variables[0];
+                if (!variable.isDeclaredConst || node.variables.length !== 1) this.refuse(node, 'a state variable');
+                this.sortOf(variable.typeName, node);
+                this.constants.set(variable.name, this.literal(variable.expression));
+            } else if (node.type !== 'FunctionDefinition') {
+                this.refuse(node, node.type);
+            }
+        }
+        for (const node of libraries[0].subNodes) {
+            if (node.type === 'FunctionDefinition') this.functions.set(node.name, this.declare(node));
+        }
+    }
+
+    refuse(node: Node, what: string): never {
+        throw new Error(`${SOURCE}:${node.loc.start.line}: ${what} is not translated. ${GENERATOR} must learn it first.`);
+    }
+
+    text(node: Node): string {
+        return this.source.slice(node.range[0], node.range[1] + 1).replace(/\s+/g, ' ');
+    }
+
+    private literal(node: Node): string {
+        if (node.type !== 'NumberLiteral' || node.subdenomination) this.refuse(node, `the literal ${this.text(node)}`);
+        const digits = node.number.replace(/_/g, '');
+        if (!/^[0-9]+$/.test(digits)) this.refuse(node, `the literal ${node.number}`);
+        return BigInt(digits).toString();
+    }
+
+    private sortOf(typeName: Node, at: Node): Sort {
+        if (typeName.type === 'ElementaryTypeName' && typeName.name === 'uint256') return 'Int';
+        if (typeName.type === 'ElementaryTypeName' && typeName.name === 'bool') return 'Bool';
+        return this.refuse(at, `the type ${this.text(typeName)}`);
+    }
+
+    /** The `uint256` and `bool` values a variable of this type holds, a struct being its fields in order. */
+    leaves(typeName: Node, at: Node): Leaf[] {
+        if (typeName.type !== 'UserDefinedTypeName') return [{ path: '', sort: this.sortOf(typeName, at) }];
+        const struct = this.structs.get(typeName.namePath);
+        if (!struct) this.refuse(at, `the type ${typeName.namePath}`);
+        const result: Leaf[] = [];
+        for (const member of struct.members) {
+            for (const leaf of this.leaves(member.typeName, member)) {
+                result.push({ path: join(member.name, leaf.path), sort: leaf.sort });
+            }
+        }
+        return result;
+    }
+
+    private declare(node: Node): Fn {
+        if (!node.body || node.visibility !== 'internal' || node.stateMutability !== 'pure' || node.modifiers.length) {
+            this.refuse(node, `the function ${node.name} (only internal pure functions are)`);
+        }
+        const params: Fn['params'] = [];
+        for (const p of node.parameters) {
+            if (!p.name) this.refuse(p, 'a parameter without a name');
+            for (const leaf of this.leaves(p.typeName, p)) params.push({ name: join(p.name, leaf.path), sort: leaf.sort });
+        }
+        const returns: Node[] = node.returnParameters || [];
+        if (returns.length === 0) this.refuse(node, `the function ${node.name}, which returns nothing`);
+        const outputs: Output[] = [];
+        for (const r of returns) {
+            if (returns.length > 1 && !r.name) this.refuse(r, 'one of several return values without a name');
+            const prefix = returns.length > 1 ? join(node.name, r.name) : node.name;
+            for (const leaf of this.leaves(r.typeName, r)) {
+                outputs.push({
+                    name: join(prefix, leaf.path),
+                    sort: leaf.sort,
+                    variable: r.name ? join(r.name, leaf.path) : undefined,
+                    read: returns.length > 1 ? join(r.name, leaf.path) : join('r', leaf.path),
+                });
+            }
+        }
+        const declaration = (v: Node) => this.text(v);
+        const signature =
+            `function ${node.name}(${node.parameters.map(declaration).join(', ')}) ` + `returns (${returns.map(declaration).join(', ')})`;
+        return { name: node.name, node, params, outputs, calls: new Set(), signature };
+    }
+}
+
+function join(a: string, b: string): string {
+    return b === '' ? a : `${a}.${b}`;
+}
+
+// ---- One function --------------------------------------------------------------------------------------------
+
+/** What a statement list is translated for: the value the function returns, or the value a variable ends with. */
+type Goal = { output: number } | { variable: string };
+
+class Translation {
+    /** Declared type of every parameter, return value and local variable of the function. */
+    private readonly types = new Map<string, Node>();
+
+    constructor(private readonly lib: Library, private readonly fn: Fn) {
+        const node = fn.node;
+        for (const p of [...node.parameters, ...(node.returnParameters || [])]) {
+            if (p.name) this.declare(p);
+        }
+        this.declareLocals(node.body);
+    }
+
+    definitions(): Definition[] {
+        const bound = new Set(this.fn.params.map(p => p.name));
+        return this.fn.outputs.map((output, index) => ({
+            output,
+            body: simplify(this.sequence(this.fn.node.body.statements, bound, { output: index })),
+        }));
+    }
+
+    private declare(variable: Node): void {
+        if (this.types.has(variable.name) || this.lib.constants.has(variable.name)) {
+            this.lib.refuse(variable, `a second declaration of ${variable.name}`);
+        }
+        this.lib.leaves(variable.typeName, variable);
+        this.types.set(variable.name, variable.typeName);
+    }
+
+    private declareLocals(node: Node): void {
+        if (!node || typeof node !== 'object') return;
+        if (Array.isArray(node)) return node.forEach(child => this.declareLocals(child));
+        if (node.type === 'VariableDeclarationStatement') {
+            for (const variable of node.variables) {
+                if (!variable) this.lib.refuse(node, 'a declaration that skips a value');
+                this.declare(variable);
+            }
+            return;
+        }
+        for (const key of Object.keys(node)) {
+            if (key !== 'loc' && key !== 'range') this.declareLocals(node[key]);
+        }
+    }
+
+    // -- variables
+
+    /** `a`, `a.b`, `a.b.c` for an identifier or a member access on a variable; undefined otherwise. */
+    private pathOf(e: Node): string | undefined {
+        if (e.type === 'Identifier') return this.types.has(e.name) ? e.name : undefined;
+        if (e.type === 'MemberAccess') {
+            const base = this.pathOf(e.expression);
+            return base === undefined ? undefined : `${base}.${e.memberName}`;
+        }
+        return undefined;
+    }
+
+    /** The values held under a path, each with its full name. */
+    private leavesAt(variablePath: string, at: Node): { name: string; sort: Sort }[] {
+        const [variable, ...members] = variablePath.split('.');
+        let typeName = this.types.get(variable);
+        for (const member of members) {
+            const struct = typeName.type === 'UserDefinedTypeName' ? this.lib.structs.get(typeName.namePath) : undefined;
+            const field = struct && struct.members.find((m: Node) => m.name === member);
+            if (!field) this.lib.refuse(at, `the member ${member} of ${variablePath}`);
+            typeName = field.typeName;
+        }
+        return this.lib.leaves(typeName, at).map(leaf => ({ name: join(variablePath, leaf.path), sort: leaf.sort }));
+    }
+
+    /** A variable not assigned yet holds the default value of its type. */
+    private read(leaf: { name: string; sort: Sort }, bound: Set<string>): Sexp {
+        if (bound.has(leaf.name)) return leaf.name;
+        return leaf.sort === 'Int' ? '0' : 'false';
+    }
+
+    // -- expressions
+
+    /** One `uint256` or `bool` value. */
+    private expression(e: Node, bound: Set<string>): Sexp {
+        const values = this.values(e, bound);
+        if (values.length !== 1) this.lib.refuse(e, `${this.lib.text(e)} where one value is expected`);
+        return values[0];
+    }
+
+    /** The values of an expression: one, or several for a tuple, a struct or a call that returns several. */
+    private values(e: Node, bound: Set<string>): Sexp[] {
+        const variablePath = this.pathOf(e);
+        if (variablePath !== undefined) return this.leavesAt(variablePath, e).map(leaf => this.read(leaf, bound));
+        switch (e.type) {
+            case 'NumberLiteral':
+                if (e.subdenomination || !/^[0-9_]+$/.test(e.number)) break;
+                return [BigInt(e.number.replace(/_/g, '')).toString()];
+            case 'BooleanLiteral':
+                return [e.value ? 'true' : 'false'];
+            case 'Identifier':
+                if (this.lib.constants.has(e.name)) return [e.name];
+                break;
+            case 'TupleExpression': {
+                if (e.isArray || e.components.some((c: Node) => !c)) break;
+                return e.components.flatMap((c: Node) => this.values(c, bound));
+            }
+            case 'MemberAccess': {
+                const of = e.expression;
+                const isTypeOfUint256 =
+                    of.type === 'FunctionCall' &&
+                    of.expression.type === 'Identifier' &&
+                    of.expression.name === 'type' &&
+                    of.arguments.length === 1 &&
+                    of.arguments[0].type === 'ElementaryTypeName' &&
+                    of.arguments[0].name === 'uint256';
+                if (isTypeOfUint256 && e.memberName === 'max') {
+                    this.lib.usesMax = true;
+                    return ['MAX_UINT256'];
+                }
+                break;
+            }
+            case 'Conditional':
+                return [
+                    [
+                        'ite',
+                        this.expression(e.condition, bound),
+                        this.expression(e.trueExpression, bound),
+                        this.expression(e.falseExpression, bound),
+                    ],
+                ];
+            case 'UnaryOperation':
+                if (e.operator === '!' && e.isPrefix) return [['not', this.expression(e.subExpression, bound)]];
+                break;
+            case 'BinaryOperation': {
+                const operators: { [solidity: string]: string } = {
+                    '+': '+',
+                    '-': '-',
+                    '*': '*',
+                    '/': 'div',
+                    '%': 'mod',
+                    '<': '<',
+                    '>': '>',
+                    '<=': '<=',
+                    '>=': '>=',
+                    '==': '=',
+                    '&&': 'and',
+                    '||': 'or',
+                };
+                const left = () => this.expression(e.left, bound);
+                const right = () => this.expression(e.right, bound);
+                if (operators[e.operator]) return [[operators[e.operator], left(), right()]];
+                if (e.operator === '!=') return [['not', ['=', left(), right()]]];
+                if (e.operator === '>>') {
+                    this.lib.usesShift = true;
+                    return [['div', left(), ['pow2', right()]]];
+                }
+                break;
+            }
+            case 'FunctionCall': {
+                const callee = e.expression.type === 'Identifier' ? this.lib.functions.get(e.expression.name) : undefined;
+                if (!callee || e.names.length > 0) break;
+                const args = e.arguments.flatMap((a: Node) => this.values(a, bound));
+                if (args.length !== callee.params.length) break;
+                this.fn.calls.add(callee.name);
+                return callee.outputs.map(output => [output.name, ...args]);
+            }
+        }
+        return this.lib.refuse(e, `the expression ${this.lib.text(e)}`);
+    }
+
+    // -- statements
+
+    private targets(e: Node): { name: string; sort: Sort }[] {
+        if (e.type === 'TupleExpression' && !e.isArray && e.components.every((c: Node) => c)) {
+            return e.components.flatMap((c: Node) => this.targets(c));
+        }
+        const variablePath = this.pathOf(e);
+        if (variablePath === undefined) this.lib.refuse(e, `an assignment to ${this.lib.text(e)}`);
+        return this.leavesAt(variablePath, e);
+    }
+
+    /** `[names, values]` of an assignment or of a declaration with a value; undefined for anything else. */
+    private assignment(s: Node, bound: Set<string>): [string, Sexp][] | undefined {
+        let targets: { name: string; sort: Sort }[];
+        let values: Sexp[];
+        if (s.type === 'VariableDeclarationStatement') {
+            if (!s.initialValue) return [];
+            targets = s.variables.flatMap((v: Node) => this.leavesAt(v.name, v));
+            values = this.values(s.initialValue, bound);
+        } else if (s.type === 'ExpressionStatement' && s.expression.type === 'BinaryOperation') {
+            const e = s.expression;
+            targets = this.targets(e.left);
+            if (e.operator === '=') {
+                values = this.values(e.right, bound);
+            } else if ((e.operator === '+=' || e.operator === '-=') && targets.length === 1 && targets[0].sort === 'Int') {
+                values = [[e.operator[0], this.read(targets[0], bound), this.expression(e.right, bound)]];
+            } else {
+                return undefined;
+            }
+        } else {
+            return undefined;
+        }
+        if (targets.length !== values.length) this.lib.refuse(s, `${this.lib.text(s)} (the two sides differ in size)`);
+        return targets.map((target, i) => [target.name, values[i]]);
+    }
+
+    /** The variables a statement assigns, in the order of their first assignment. */
+    private assigned(s: Node, into: string[] = []): string[] {
+        if (!s) return into;
+        if (s.type === 'Block') {
+            for (const child of s.statements) this.assigned(child, into);
+        } else if (s.type === 'IfStatement') {
+            this.assigned(s.trueBody, into);
+            this.assigned(s.falseBody, into);
+        } else if (s.type === 'VariableDeclarationStatement') {
+            // A variable declared inside the statement is not visible after it.
+        } else if (s.type === 'ExpressionStatement' && s.expression.type === 'BinaryOperation') {
+            for (const target of this.targets(s.expression.left)) {
+                if (!into.includes(target.name)) into.push(target.name);
+            }
+        }
+        return into;
+    }
+
+    private returns(s: Node): boolean {
+        if (!s) return false;
+        if (s.type === 'ReturnStatement') return true;
+        if (s.type === 'Block') return s.statements.some((child: Node) => this.returns(child));
+        if (s.type === 'IfStatement') return this.returns(s.trueBody) || this.returns(s.falseBody);
+        return false;
+    }
+
+    private sortOfVariable(name: string, at: Node): Sort {
+        return this.leavesAt(name, at)[0].sort;
+    }
+
+    /** The value of `goal` after the statements, in terms of the variables bound before them. */
+    private sequence(statements: Node[], bound: Set<string>, goal: Goal): Sexp {
+        if (statements.length === 0) {
+            if ('variable' in goal)
+                return this.read({ name: goal.variable, sort: this.sortOfVariable(goal.variable, this.fn.node) }, bound);
+            const output = this.fn.outputs[goal.output];
+            if (!output.variable) this.lib.refuse(this.fn.node, `the function ${this.fn.name}, which can end without a return`);
+            return this.read({ name: output.variable, sort: output.sort }, bound);
+        }
+        const [s, ...rest] = statements;
+        if (s.type === 'Block') return this.sequence([...s.statements, ...rest], bound, goal);
+        if (s.type === 'ReturnStatement') {
+            if ('variable' in goal) throw new Error('internal: a return inside a merged branch');
+            if (!s.expression) return this.sequence([], bound, goal);
+            const values = this.values(s.expression, bound);
+            if (values.length !== this.fn.outputs.length) this.lib.refuse(s, `${this.lib.text(s)} (wrong number of values)`);
+            return values[goal.output];
+        }
+        if (s.type === 'IfStatement') {
+            const condition = this.expression(s.condition, bound);
+            const whenTrue = [s.trueBody];
+            const whenFalse = s.falseBody ? [s.falseBody] : [];
+            if (this.returns(s)) {
+                return [
+                    'ite',
+                    condition,
+                    this.sequence([...whenTrue, ...rest], bound, goal),
+                    this.sequence([...whenFalse, ...rest], bound, goal),
+                ];
+            }
+            const names = this.assigned(s);
+            const bindings: [string, Sexp][] = names.map(name => [
+                name,
+                ['ite', condition, this.sequence(whenTrue, bound, { variable: name }), this.sequence(whenFalse, bound, { variable: name })],
+            ]);
+            return ['let', bindings, this.sequence(rest, new Set([...bound, ...names]), goal)];
+        }
+        const bindings = this.assignment(s, bound);
+        if (bindings === undefined) this.lib.refuse(s, `the statement ${this.lib.text(s)}`);
+        if (bindings.length === 0) return this.sequence(rest, bound, goal);
+        return ['let', bindings, this.sequence(rest, new Set([...bound, ...bindings.map(([name]) => name)]), goal)];
+    }
+}
+
+// ---- The model -----------------------------------------------------------------------------------------------
+
+interface Model {
+    lib: Library;
+    /** Functions in an order in which each one comes after those it calls. */
+    order: Fn[];
+    definitions: Map<string, Definition[]>;
+}
+
+function build(): Model {
+    const lib = new Library(fs.readFileSync(path.join(ROOT, SOURCE), 'utf8'));
+    const definitions = new Map<string, Definition[]>();
+    for (const fn of lib.functions.values()) definitions.set(fn.name, new Translation(lib, fn).definitions());
+    const order: Fn[] = [];
+    const state = new Map<string, 'visiting' | 'done'>();
+    const visit = (fn: Fn) => {
+        if (state.get(fn.name) === 'done') return;
+        if (state.get(fn.name) === 'visiting') lib.refuse(fn.node, `the recursion through ${fn.name}`);
+        state.set(fn.name, 'visiting');
+        for (const callee of fn.calls) visit(lib.functions.get(callee) as Fn);
+        state.set(fn.name, 'done');
+        order.push(fn);
+    };
+    for (const fn of lib.functions.values()) visit(fn);
+    return { lib, order, definitions };
+}
+
+/** Words joined into lines of at most WIDTH characters, each line starting with `pad`. */
+function wrap(words: string[], pad: string): string[] {
+    const lines: string[] = [];
+    for (const word of words) {
+        const last = lines.length - 1;
+        if (last >= 0 && lines[last].length + 1 + word.length <= WIDTH) lines[last] += ` ${word}`;
+        else lines.push(pad + word);
+    }
+    return lines;
+}
+
+function renderModel(model: Model): string {
+    const out: string[] = [];
+    out.push(
+        `; GENERATED FILE. DO NOT EDIT.`,
+        `;`,
+        `;   source      ${SOURCE}`,
+        `;   generator   ${GENERATOR}`,
+        `;   regenerate  make lemmas_model`,
+        `;`,
+        `; \`make test\`, which runs on every pull request, and \`make lemmas\` fail when this file is not exactly`,
+        `; what the generator writes from the source.`,
+        `;`,
+        `; The formulas of ${LIBRARY} over the integers, one \`define-fun\` for each value a function returns:`,
+        `;   f          the value of a function that returns one value`,
+        `;   f.name     the return value \`name\`, or the field \`name\` of the struct the function returns`,
+        `; A struct parameter is one parameter for each field, named \`parameter.field\`.`,
+        `;`,
+        `; \`div\` is the integer division rounded down and \`mod\` its remainder, which is what the EVM computes for`,
+        `; unsigned operands. Solidity 0.8 reverts when an addition, a subtraction or a multiplication leaves`,
+        `; [0, 2**256) and when a divisor is zero, so a call that returns has computed exactly these integer`,
+        `; formulas (bounds.smt2 proves that a call within the input bounds of the library does return). A lemma`,
+        `; proved on this file therefore holds for every input of the Solidity function on which it does not revert.`,
+        `;`,
+        `; check.ts puts this file in front of every lemma file.`,
+        ``,
+    );
+    for (const [name, value] of model.lib.constants) out.push(`(define-fun ${name} () Int ${value})`);
+    if (model.lib.usesMax) out.push(`; type(uint256).max`, `(define-fun MAX_UINT256 () Int ${UINT256_MAX})`);
+    if (model.lib.usesShift) {
+        out.push(
+            `; \`a >> n\` is \`(div a (pow2 n))\`: the division by 2**n, rounded down. \`pow2 n\` stands for 2**n and is`,
+            `; left without a definition: a lemma states the facts about powers of two that it uses.`,
+            `(declare-fun pow2 (Int) Int)`,
+        );
+    }
+    for (const fn of model.order) {
+        const signature = wrap(fn.signature.split(' '), ';      ');
+        out.push(``, signature[0].replace(';     ', '; ----'), ...signature.slice(1));
+        const params = fn.params.map(p => `(${p.name} ${p.sort})`);
+        for (const { output, body } of model.definitions.get(fn.name) as Definition[]) {
+            const head = `(define-fun ${output.name} (${params.join(' ')}) ${output.sort}`;
+            const oneLine = `${head} ${flat(body)})`;
+            if (oneLine.length <= WIDTH) {
+                out.push(oneLine);
+            } else if (head.length <= WIDTH) {
+                out.push(`${head}\n  ${pretty(body, 2)})`);
+            } else {
+                const wrapped = wrap(params, '   ').join('\n').trimStart();
+                out.push(`(define-fun ${output.name}\n  (${wrapped})\n  ${output.sort}\n  ${pretty(body, 2)})`);
+            }
+        }
+    }
+    return out.join('\n') + '\n';
+}
+
+// ---- The test vectors ----------------------------------------------------------------------------------------
+
+type Value = bigint | boolean;
+
+/** Thrown where the Solidity function reverts: a result outside [0, 2**256) or a division by zero. */
+class Reverts extends Error {}
+
+class Evaluator {
+    /**
+     * What the evaluation has covered since this set was last emptied: for every `ite` the branch taken, for
+     * every comparison whether its left side was below, equal to or above its right side, and for every `and`
+     * and `or` the values of its operands.
+     */
+    covered = new Set<string>();
+    private readonly sites = new Map<Sexp, number>();
+    private readonly functions = new Map<string, { params: string[]; body: Sexp }>();
+
+    constructor(model: Model) {
+        for (const [name, value] of model.lib.constants) this.functions.set(name, { params: [], body: value });
+        this.functions.set('MAX_UINT256', { params: [], body: UINT256_MAX.toString() });
+        for (const fn of model.order) {
+            for (const { output, body } of model.definitions.get(fn.name) as Definition[]) {
+                this.functions.set(output.name, { params: fn.params.map(p => p.name), body });
+            }
+        }
+    }
+
+    call(name: string, args: Value[]): Value {
+        const fn = this.functions.get(name);
+        if (!fn || fn.params.length !== args.length) throw new Error(`internal: no function ${name}/${args.length}`);
+        return this.evaluate(fn.body, new Map(fn.params.map((p, i) => [p, args[i]])));
+    }
+
+    private cover(site: Sexp, outcome: string): void {
+        if (!this.sites.has(site)) this.sites.set(site, this.sites.size);
+        this.covered.add(`${this.sites.get(site)} ${outcome}`);
+    }
+
+    private evaluate(e: Sexp, env: Map<string, Value>): Value {
+        if (typeof e === 'string') {
+            if (e === 'true') return true;
+            if (e === 'false') return false;
+            if (/^[0-9]+$/.test(e)) return BigInt(e);
+            const value = env.get(e);
+            return value !== undefined ? value : this.call(e, []);
+        }
+        if (isLet(e)) {
+            const inner = new Map(env);
+            for (const [name, value] of e[1]) inner.set(name, this.evaluate(value, env));
+            return this.evaluate(e[2], inner);
+        }
+        const head = e[0] as string;
+        if (head === 'ite') {
+            const taken = this.evaluate(e[1], env);
+            this.cover(e, taken ? 'then' : 'else');
+            return this.evaluate(taken ? e[2] : e[3], env);
+        }
+        const args = e.slice(1).map(part => this.evaluate(part, env));
+        const [a, b] = args as bigint[];
+        if (['<', '>', '<=', '>=', '='].includes(head)) this.cover(e, a < b ? 'below' : a > b ? 'above' : 'equal');
+        if (head === 'and' || head === 'or') this.cover(e, args.join(' '));
+        const inRange = (n: bigint) => {
+            if (n < BigInt(0) || n > UINT256_MAX) throw new Reverts();
+            return n;
+        };
+        const nonZero = (n: bigint) => {
+            if (n === BigInt(0)) throw new Reverts();
+            return n;
+        };
+        switch (head) {
+            case '+':
+                return inRange(a + b);
+            case '-':
+                return inRange(a - b);
+            case '*':
+                return inRange(a * b);
+            case 'div':
+                return a / nonZero(b);
+            case 'mod':
+                return a % nonZero(b);
+            case 'pow2':
+                // Beyond 2**256 the quotient of a uint256 is 0 whatever the power.
+                return BigInt(1) << (a > BigInt(256) ? BigInt(256) : a);
+            case '<':
+                return a < b;
+            case '>':
+                return a > b;
+            case '<=':
+                return a <= b;
+            case '>=':
+                return a >= b;
+            case '=':
+                return args[0] === args[1];
+            case 'not':
+                return !args[0];
+            case 'and':
+                return args.every(Boolean);
+            case 'or':
+                return args.some(Boolean);
+        }
+        return this.call(head, args);
+    }
+}
+
+/** A small deterministic generator (xorshift32), seeded by the name of the function. */
+class Random {
+    private state: number;
+
+    constructor(seed: string) {
+        let h = 2166136261;
+        for (const c of seed) h = Math.imul(h ^ c.charCodeAt(0), 16777619);
+        this.state = h >>> 0 || 1;
+    }
+
+    next(): number {
+        let x = this.state;
+        x ^= x << 13;
+        x >>>= 0;
+        x ^= x >>> 17;
+        x ^= x << 5;
+        x >>>= 0;
+        this.state = x || 1;
+        return x;
+    }
+
+    below(n: number): number {
+        return this.next() % n;
+    }
+
+    /** A value of at most `bits` bits. */
+    bits(bits: number): bigint {
+        let value = BigInt(0);
+        for (let done = 0; done < bits; done += 16) value = (value << BigInt(16)) | BigInt(this.below(65536));
+        return value & ((BigInt(1) << BigInt(bits)) - BigInt(1));
+    }
+}
+
+// Sizes of the inputs of a vector, in bits. A vector draws most of its inputs at one size, so that the
+// divisions do not all round to 0 or to the dividend. Some inputs are 0, a constant of the library or a copy
+// of another input, so that the comparisons are also met at equality.
+const SIZES = [1, 4, 14, 20, 40, 64, 100, 128];
+
+function draw(random: Random, fn: Fn, constants: bigint[]): Value[] {
+    const size = SIZES[random.below(SIZES.length)];
+    const integers: bigint[] = [];
+    return fn.params.map(p => {
+        if (p.sort === 'Bool') return random.below(2) === 1;
+        const kind = random.below(16);
+        let value: bigint;
+        if (kind < 2) value = BigInt(0);
+        else if (kind < 4 && integers.length > 0) value = integers[random.below(integers.length)];
+        else if (kind < 5 && constants.length > 0) value = constants[random.below(constants.length)];
+        else value = random.bits(kind < 8 ? SIZES[random.below(SIZES.length)] : size);
+        integers.push(value);
+        return value;
+    });
+}
+
+interface Vector {
+    inputs: Value[];
+    expected: Value[];
+    /** The branches and comparison outcomes the evaluation met. */
+    covered: Set<string>;
+    /** How many of the expected values are neither 0 nor 1 nor one of the inputs: values that were computed. */
+    computed: number;
+}
+
+/**
+ * The vectors of one function. Each one is the candidate that covers the most branches and comparison outcomes
+ * no earlier vector has covered, and of those the one with the most computed values, until nothing new is
+ * covered. The vectors so reach every branch of the function that the candidates reach, each comparison below,
+ * at and above equality, and the arithmetic behind them.
+ *
+ * What the vectors were tried against: an operator of the translation table replaced by a neighbour (`%` by
+ * `div`, `*` by `+`, `+` by `-`, `>=` by `>`, `>` by `>=`, `||` by `and`), `-=` read as `+=`, the two branches
+ * of an `if` or of a `? :` swapped, a `return` inside an `if` misplaced, an unassigned variable read as 1, `>>`
+ * dropped. The Foundry test fails for every one. It does not fail for `<` read as `<=` or `<=` read as `<`: the library uses `<` only to take
+ * the smaller of two values and `<=` only where both readings return the same figure.
+ */
+function vectors(evaluator: Evaluator, fn: Fn, constants: bigint[]): Vector[] {
+    const random = new Random(fn.name);
+    const candidates: Vector[] = [];
+    for (let attempt = 0; candidates.length < CANDIDATES; attempt++) {
+        if (attempt > 100 * CANDIDATES) throw new Error(`too few inputs found on which ${fn.name} returns`);
+        const inputs = draw(random, fn, constants);
+        evaluator.covered = new Set();
+        let expected: Value[];
+        try {
+            expected = fn.outputs.map(output => evaluator.call(output.name, inputs));
+        } catch (error) {
+            if (!(error instanceof Reverts)) throw error;
+            continue;
+        }
+        const trivial = new Set<Value>([BigInt(0), BigInt(1), true, false, ...inputs]);
+        const computed = new Set(expected.filter(value => !trivial.has(value))).size;
+        candidates.push({ inputs, expected, covered: evaluator.covered, computed });
+    }
+    const chosen: Vector[] = [];
+    const covered = new Set<string>();
+    while (chosen.length < MAX_VECTORS) {
+        let best: Vector | undefined;
+        let bestGain = -1;
+        for (const candidate of candidates) {
+            if (chosen.includes(candidate)) continue;
+            let gain = 0;
+            candidate.covered.forEach(item => {
+                if (!covered.has(item)) gain++;
+            });
+            if (gain > bestGain || (gain === bestGain && best && candidate.computed > best.computed)) {
+                best = candidate;
+                bestGain = gain;
+            }
+        }
+        if (!best || (bestGain === 0 && chosen.length >= MIN_VECTORS)) break;
+        chosen.push(best);
+        best.covered.forEach(item => covered.add(item));
+    }
+    return chosen;
+}
+
+function renderVectors(model: Model): string {
+    const lib = model.lib;
+    const evaluator = new Evaluator(model);
+    const show = (value: Value) => value.toString();
+    const constants = [...lib.constants.values()].map(value => BigInt(value));
+    const out: string[] = [];
+    out.push(
+        `// SPDX-License-Identifier: BUSL-1.1`,
+        `// GENERATED FILE. DO NOT EDIT.`,
+        `//`,
+        `//   source      ${SOURCE}`,
+        `//   generator   ${GENERATOR}`,
+        `//   regenerate  make lemmas_model`,
+        `//`,
+        `// \`make test\`, which runs on every pull request, fails when this file is not exactly what the generator`,
+        `// writes from the source.`,
+        `pragma solidity ^0.8.20;`,
+        ``,
+        `import "forge-std/Test.sol";`,
+        `import {${LIBRARY}} from "${SOURCE}";`,
+        ``,
+        `/// @title The integer model of ${LIBRARY} computes what the library computes`,
+        `/// @notice The z3 lemmas of test/lemmas/ are proved on ${MODEL}, which`,
+        `///         ${GENERATOR} writes from the Solidity source. Every expected value below was`,
+        `///         computed by evaluating that model, on inputs drawn from a fixed seed. A function of the library`,
+        `///         that returned anything else would show that the generator mistranslated it.`,
+        `contract WaterfallMathModelGenerated is Test {`,
+    );
+    for (const fn of lib.functions.values()) {
+        const node = fn.node;
+        const returns: Node[] = node.returnParameters;
+        out.push(`    function test_model_${fn.name}() public pure {`);
+        vectors(evaluator, fn, constants).forEach((vector, n) => {
+            let next = 0;
+            // The arguments of the call: a struct parameter is built from its fields.
+            const argument = (typeName: Node, at: Node): string => {
+                if (typeName.type !== 'UserDefinedTypeName') return show(vector.inputs[next++]);
+                const members: Node[] = (lib.structs.get(typeName.namePath) as Node).members;
+                const fields = members.map(m => `${m.name}: ${argument(m.typeName, m)}`);
+                return `${LIBRARY}.${typeName.namePath}({${fields.join(', ')}})`;
+            };
+            const call = `${LIBRARY}.${fn.name}(${node.parameters.map((p: Node) => argument(p.typeName, p)).join(', ')})`;
+            const type = (r: Node) =>
+                r.typeName.type === 'UserDefinedTypeName' ? `${LIBRARY}.${r.typeName.namePath} memory` : lib.text(r.typeName);
+            const asserts = fn.outputs.map(
+                (output, i) => `assertEq(${output.read}, ${show(vector.expected[i])}, "${output.name}, vector ${n + 1}");`,
+            );
+            out.push(`        {`);
+            if (returns.length === 1) {
+                out.push(`            ${type(returns[0])} r = ${call};`);
+            } else {
+                out.push(`            (${returns.map(r => `${type(r)} ${r.name}`).join(', ')}) = ${call};`);
+            }
+            for (const line of asserts) out.push(`            ${line}`);
+            out.push(`        }`);
+        });
+        out.push(`    }`, ``);
+    }
+    out.pop();
+    out.push(`}`);
+    return out.join('\n') + '\n';
+}
+
+// ---- Entry points --------------------------------------------------------------------------------------------
+
+/** The two generated files, as the generator writes them now: path from the repository root to content. */
+export function generate(): Map<string, string> {
+    const model = build();
+    return new Map([
+        [MODEL, renderModel(model)],
+        [VECTORS, renderVectors(model)],
+    ]);
+}
+
+/** The generated files that are missing or differ from what the generator writes now. */
+export function stale(): string[] {
+    const result: string[] = [];
+    for (const [file, content] of generate()) {
+        const at = path.join(ROOT, file);
+        // A checkout may have turned the line ends into CRLF.
+        if (!fs.existsSync(at) || fs.readFileSync(at, 'utf8').replace(/\r\n/g, '\n') !== content) result.push(file);
+    }
+    return result;
+}
+
+function main(): void {
+    if (process.argv.includes('--check')) {
+        const files = stale();
+        if (files.length === 0) {
+            console.log(`generated files are up to date with ${SOURCE}`);
+            return;
+        }
+        for (const file of files) console.error(`stale: ${file}`);
+        console.error(`${SOURCE} changed since these files were generated. Run: make lemmas_model`);
+        process.exit(1);
+    }
+    for (const [file, content] of generate()) {
+        fs.writeFileSync(path.join(ROOT, file), content);
+        console.log(`wrote ${file}`);
+    }
+}
+
+if (require.main === module) {
+    try {
+        main();
+    } catch (error) {
+        console.error((error as Error).message);
+        process.exit(1);
+    }
+}
