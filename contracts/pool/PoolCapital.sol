@@ -11,12 +11,12 @@ import {IRedemptionQueue} from "../interfaces/IRedemptionQueue.sol";
 import {PoolRoles} from "../interfaces/IV3Errors.sol";
 import {Tranche} from "../interfaces/V3Types.sol";
 import {PoolCoreBase} from "./PoolCoreBase.sol";
-import {PoolWaterfall} from "./PoolWaterfall.sol";
+import {WaterfallMath} from "../libraries/WaterfallMath.sol";
 
 /// @title PoolCapital
 /// @notice Capital and waterfall area of PoolCore: tranche capital, the three credit module calls
 ///         (`drawCapital`, `returnCapital`, `recoverLoss`), deposits, tranche switches and the
-///         cover of funding demands. The arithmetic itself is `PoolWaterfall`.
+///         cover of funding demands. The arithmetic itself is `WaterfallMath`.
 abstract contract PoolCapital is PoolCoreBase {
     using SafeERC20 for IERC20;
 
@@ -37,7 +37,12 @@ abstract contract PoolCapital is PoolCoreBase {
 
     /// @inheritdoc IPoolCore
     function trancheAccruedInterest(Tranche tranche) public view returns (uint256) {
-        (uint256 senior, uint256 junior) = _split(_totalAccruedProfits());
+        (uint256 senior, uint256 junior) = WaterfallMath.splitInterest(
+            _totalAccruedProfits(),
+            _trancheCapital[uint256(Tranche.SENIOR)],
+            _trancheCapital[uint256(Tranche.JUNIOR)],
+            _riskTransferBps()
+        );
         return tranche == Tranche.SENIOR ? senior : junior;
     }
 
@@ -57,13 +62,9 @@ abstract contract PoolCapital is PoolCoreBase {
         uint256 available = _committableLiquidity();
         uint256 reserved = _maturedUnsettledValue();
         liquidity = available > reserved ? available - reserved : 0;
-        uint256 minBps = IPoolSettings(_settings).minJuniorRatioBps();
-        if (minBps == 0) {
-            juniorCover = type(uint256).max;
-        } else {
-            uint256 maxDrawn = _trancheCapital[uint256(Tranche.JUNIOR)] * BPS / minBps;
-            juniorCover = maxDrawn > _drawnCapital ? maxDrawn - _drawnCapital : 0;
-        }
+        juniorCover = WaterfallMath.juniorCoverHeadroom(
+            _trancheCapital[uint256(Tranche.JUNIOR)], _drawnCapital, IPoolSettings(_settings).minJuniorRatioBps()
+        );
     }
 
     // ------------------------------------------------------------------
@@ -91,8 +92,8 @@ abstract contract PoolCapital is PoolCoreBase {
         uint256 drawnAfter = _drawnCapital + principal;
         uint256 minBps = IPoolSettings(_settings).minJuniorRatioBps();
         uint256 juniorCapital = _trancheCapital[uint256(Tranche.JUNIOR)];
-        if (juniorCapital * BPS < minBps * drawnAfter) {
-            revert SubordinationBreached(juniorCapital * BPS / drawnAfter, minBps);
+        if (!WaterfallMath.juniorMinimumMet(juniorCapital, drawnAfter, minBps)) {
+            revert SubordinationBreached(WaterfallMath.juniorRatioBps(juniorCapital, drawnAfter), minBps);
         }
 
         _ensureFreeCash(principal);
@@ -124,19 +125,32 @@ abstract contract PoolCapital is PoolCoreBase {
         _drawnCapital -= drawnClosed;
 
         // The loss of this call is booked before its interest is split.
-        uint256 loss = drawnClosed - principalReturned;
-        if (loss != 0) {
-            (uint256 seniorLoss, uint256 juniorLoss) = PoolWaterfall.allocateLoss(
-                _trancheCapital[uint256(Tranche.SENIOR)], _trancheCapital[uint256(Tranche.JUNIOR)], loss
-            );
-            _bookLoss(Tranche.SENIOR, seniorLoss);
-            _bookLoss(Tranche.JUNIOR, juniorLoss);
-            emit LossRealized(msg.sender, loss, juniorLoss, seniorLoss);
+        WaterfallMath.ReturnResult memory result = WaterfallMath.returnCapital(
+            WaterfallMath.ReturnInput({
+                drawnClosed: drawnClosed,
+                principalReturned: principalReturned,
+                realizedInterest: realizedInterest,
+                seniorCapital: _trancheCapital[uint256(Tranche.SENIOR)],
+                juniorCapital: _trancheCapital[uint256(Tranche.JUNIOR)],
+                seniorLoss: _unrecoveredLoss[uint256(Tranche.SENIOR)],
+                riskTransferBps: _riskTransferBps(),
+                interestInAsset: true
+            })
+        );
+        if (result.loss != 0) {
+            _bookLoss(Tranche.SENIOR, result.lossSplit.senior);
+            _bookLoss(Tranche.JUNIOR, result.lossSplit.junior);
+            emit LossRealized(msg.sender, result.loss, result.lossSplit.junior, result.lossSplit.senior);
         }
-
-        (uint256 seniorInterest, uint256 juniorInterest) = _bookInterest(realizedInterest, CapitalChangeReason.INTEREST);
+        _bookInterest(result.interest, CapitalChangeReason.INTEREST);
         emit CapitalReturned(
-            msg.sender, drawnClosed, principalReturned, _asset, realizedInterest, seniorInterest, juniorInterest
+            msg.sender,
+            drawnClosed,
+            principalReturned,
+            _asset,
+            realizedInterest,
+            result.interest.senior,
+            result.interest.junior
         );
 
         _settleMatured(AUTO_SETTLE_MAX_REQUESTS, true);
@@ -147,13 +161,19 @@ abstract contract PoolCapital is PoolCoreBase {
         _onlyRegisteredModule();
         if (recoveredAssets != 0) IERC20(_asset).safeTransferFrom(msg.sender, address(this), recoveredAssets);
 
-        (uint256 seniorRestored, uint256 juniorRestored, uint256 surplus) = PoolWaterfall.allocateRecovery(
-            _unrecoveredLoss[uint256(Tranche.SENIOR)], _unrecoveredLoss[uint256(Tranche.JUNIOR)], recoveredAssets
+        WaterfallMath.RecoverySplit memory split = WaterfallMath.splitRecovery(
+            recoveredAssets,
+            _trancheCapital[uint256(Tranche.SENIOR)],
+            _trancheCapital[uint256(Tranche.JUNIOR)],
+            _unrecoveredLoss[uint256(Tranche.SENIOR)],
+            _unrecoveredLoss[uint256(Tranche.JUNIOR)],
+            _riskTransferBps()
         );
-        _restore(Tranche.SENIOR, seniorRestored);
-        _restore(Tranche.JUNIOR, juniorRestored);
-        _bookInterest(surplus, CapitalChangeReason.INTEREST);
-        emit LossRecovered(msg.sender, recoveredAssets, seniorRestored, juniorRestored, surplus);
+        _restore(Tranche.SENIOR, split.senior);
+        _restore(Tranche.JUNIOR, split.junior);
+        // A surplus is interest. Both losses are zero by then, so none of it is redirected.
+        _bookInterest(split.surplusSplit, CapitalChangeReason.INTEREST);
+        emit LossRecovered(msg.sender, recoveredAssets, split.senior, split.junior, split.surplus);
 
         _settleMatured(AUTO_SETTLE_MAX_REQUESTS, true);
     }
@@ -207,15 +227,15 @@ abstract contract PoolCapital is PoolCoreBase {
 
         _phase = PHASE_BUSY;
         // Shares at the deposit price before the fill: a deposit of `coverAssets` with no entry fee.
-        uint256 supply = ITrancheVault(vault).totalSupply();
-        if (supply == 0) {
-            coverShares = coverAssets;
-        } else {
-            uint256 value =
-                _trancheCapital[uint256(tranche)] + trancheAccruedProfits(tranche) + expectedRecovery(tranche);
-            if (value == 0) revert TrancheHasNoValue(tranche);
-            coverShares = coverAssets * supply / value;
-        }
+        bool priced;
+        (coverShares, priced) = WaterfallMath.sharesForValue(
+            coverAssets,
+            ITrancheVault(vault).totalSupply(),
+            WaterfallMath.depositPriceNumerator(
+                _trancheCapital[uint256(tranche)], trancheAccruedProfits(tranche), expectedRecovery(tranche)
+            )
+        );
+        if (!priced) revert TrancheHasNoValue(tranche);
         IERC20(_asset).safeTransferFrom(msg.sender, address(this), coverAssets);
         _changeCapital(tranche, CapitalChangeReason.DEMAND_COVER, int256(coverAssets));
         ITrancheVault(vault).mintForCover(receiver, coverShares);
@@ -235,28 +255,26 @@ abstract contract PoolCapital is PoolCoreBase {
         }
     }
 
-    /// @dev The waterfall split of `amount`, reading `riskTransferBps` only when there is Senior capital.
-    function _split(uint256 amount) internal view returns (uint256 senior, uint256 junior) {
-        uint256 s = _trancheCapital[uint256(Tranche.SENIOR)];
-        uint256 k = s == 0 ? 0 : IPoolSettings(_settings).riskTransferBps();
-        return PoolWaterfall.splitInterest(s, _trancheCapital[uint256(Tranche.JUNIOR)], k, amount);
+    /// @dev `riskTransferBps` for a split of interest. The settings are read only when Senior has
+    ///      capital, or a loss that this call may restore: with neither, Senior's capital is zero
+    ///      at every split and `WaterfallMath` gives Junior all of it, whatever the figure.
+    function _riskTransferBps() internal view returns (uint256) {
+        if (_trancheCapital[uint256(Tranche.SENIOR)] == 0 && _unrecoveredLoss[uint256(Tranche.SENIOR)] == 0) return 0;
+        return IPoolSettings(_settings).riskTransferBps();
     }
 
-    /// @dev Adds realized interest (or net idle yield, `reason`) paid in the asset to tranche capital, by the waterfall split.
-    ///      While Senior has an unrecovered loss, Junior's part goes to Senior up to that loss and
-    ///      lowers it (`SeniorLossRestoredFromJunior`). Returns Senior's own part and what Junior keeps.
-    function _bookInterest(uint256 amount, CapitalChangeReason reason) internal returns (uint256 seniorInterest, uint256 juniorInterest) {
-        if (amount == 0) return (0, 0);
-        (seniorInterest, juniorInterest) = _split(amount);
-        uint256 seniorLoss = _unrecoveredLoss[uint256(Tranche.SENIOR)];
-        uint256 redirected = juniorInterest < seniorLoss ? juniorInterest : seniorLoss;
-        if (redirected != 0) {
-            juniorInterest -= redirected;
-            _restore(Tranche.SENIOR, redirected);
-            emit SeniorLossRestoredFromJunior(redirected, redirected, _unrecoveredLoss[uint256(Tranche.SENIOR)]);
+    /// @dev Adds to tranche capital interest paid in the asset (or net idle yield, `reason`) that
+    ///      `WaterfallMath` has shared. The part of Junior's interest that goes to Senior while
+    ///      Senior has an unrecovered loss lowers that loss (`SeniorLossRestoredFromJunior`).
+    function _bookInterest(WaterfallMath.InterestSplit memory split, CapitalChangeReason reason) internal {
+        if (split.redirected != 0) {
+            _restore(Tranche.SENIOR, split.restored);
+            emit SeniorLossRestoredFromJunior(
+                split.redirected, split.restored, _unrecoveredLoss[uint256(Tranche.SENIOR)]
+            );
         }
-        _changeCapital(Tranche.SENIOR, reason, int256(seniorInterest));
-        _changeCapital(Tranche.JUNIOR, reason, int256(juniorInterest));
+        _changeCapital(Tranche.SENIOR, reason, int256(split.senior));
+        _changeCapital(Tranche.JUNIOR, reason, int256(split.junior));
     }
 
     /// @dev Takes `amount` of a loss from the capital of `tranche` and records it as unrecovered.

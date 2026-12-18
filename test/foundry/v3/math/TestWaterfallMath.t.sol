@@ -111,6 +111,27 @@ contract TestWaterfallMath is Test {
         }
     }
 
+    /// WTF-7, INV-7: the shares a value is worth at the realized share price are worth at most that value, and
+    /// so is any smaller number of them: a settlement never pays more than the room it was given.
+    function testFuzz_WTF7_sharesForRealizedValue(uint256 room, uint256 supply, uint256 capital, uint256 fewer)
+        public
+        pure
+    {
+        room = bound(room, 0, MAX);
+        supply = bound(supply, 1, MAX);
+        capital = bound(capital, 1, MAX);
+        uint256 shares = WaterfallMath.sharesForRealizedValue(room, supply, capital);
+        assertLe(WaterfallMath.realizedValue(shares, supply, capital), room, "worth more than the room");
+        fewer = bound(fewer, 0, shares);
+        assertLe(WaterfallMath.realizedValue(fewer, supply, capital), room, "fewer shares worth more than the room");
+        assertEq(WaterfallMath.sharesForRealizedValue(capital, supply, capital), supply, "the capital is not the supply");
+    }
+
+    function test_WTF7_sharesForRealizedValueOfAnEmptyOrWorthlessTranche() public pure {
+        assertEq(WaterfallMath.sharesForRealizedValue(123, 0, 0), 123, "one share per unit while there are no shares");
+        assertEq(WaterfallMath.sharesForRealizedValue(123, 10, 0), 0, "no share for a tranche with no capital");
+    }
+
     /// WTF-9: k == 0 is pro rata; Senior's part is at most pro rata and non-increasing in k.
     function testFuzz_WTF9_riskTransferMonotone(uint256 interest, uint256 s, uint256 j, uint256 k1, uint256 k2)
         public

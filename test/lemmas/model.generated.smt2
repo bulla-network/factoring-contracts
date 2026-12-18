@@ -280,6 +280,11 @@
 (define-fun realizedValue ((shares Int) (supply Int) (capital Int)) Int
   (ite (= supply 0) 0 (div (* shares capital) supply)))
 
+; ---- function sharesForRealizedValue(uint256 value, uint256 supply, uint256 capital) returns
+;      (uint256)
+(define-fun sharesForRealizedValue ((value Int) (supply Int) (capital Int)) Int
+  (ite (= supply 0) value (ite (= capital 0) 0 (div (* value supply) capital))))
+
 ; ---- function depositPriceNumerator(uint256 capital, uint256 accruedProfits, uint256
 ;      expectedRecovery) returns (uint256)
 (define-fun depositPriceNumerator ((capital Int) (accruedProfits Int) (expectedRecovery Int)) Int

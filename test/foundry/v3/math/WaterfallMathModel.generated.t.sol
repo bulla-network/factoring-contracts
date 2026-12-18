@@ -293,6 +293,21 @@ contract WaterfallMathModelGenerated is Test {
         }
     }
 
+    function test_model_sharesForRealizedValue() public pure {
+        {
+            uint256 r = WaterfallMath.sharesForRealizedValue(54221683224740421325827306662936606127, 81178073078910704355493238884857708635, 884200562073491483581125057837);
+            assertEq(r, 4978069401989001266119404270660458800281134923, "sharesForRealizedValue, vector 1");
+        }
+        {
+            uint256 r = WaterfallMath.sharesForRealizedValue(176286328889487095129033948853173015066, 176286328889487095129033948853173015066, 0);
+            assertEq(r, 0, "sharesForRealizedValue, vector 2");
+        }
+        {
+            uint256 r = WaterfallMath.sharesForRealizedValue(1, 0, 1084662427995644192242142583153);
+            assertEq(r, 1, "sharesForRealizedValue, vector 3");
+        }
+    }
+
     function test_model_depositPriceNumerator() public pure {
         {
             uint256 r = WaterfallMath.depositPriceNumerator(233246, 233246, 233246);

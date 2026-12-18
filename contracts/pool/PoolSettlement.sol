@@ -9,6 +9,7 @@ import {ITrancheVault} from "../interfaces/ITrancheVault.sol";
 import {IRedemptionQueue} from "../interfaces/IRedemptionQueue.sol";
 import {PoolRoles} from "../interfaces/IV3Errors.sol";
 import {Tranche} from "../interfaces/V3Types.sol";
+import {WaterfallMath} from "../libraries/WaterfallMath.sol";
 import {PoolCoreBase} from "./PoolCoreBase.sol";
 
 /// @title PoolSettlement
@@ -62,21 +63,19 @@ abstract contract PoolSettlement is PoolCoreBase {
         if (capital != 0 && shares != 0) {
             uint256 supply = ITrancheVault(vault).totalSupply();
 
-            // As many shares as the liquidity covers (`_committableLiquidity`):
-            // value(s) = s * capital / supply <= room.
+            // As many shares as the liquidity covers (`_committableLiquidity`): their realized
+            // value is at most `room`.
             uint256 room = _committableLiquidity();
             if (tranche == Tranche.JUNIOR) {
-                uint256 minBps = IPoolSettings(_settings).minJuniorRatioBps();
-                if (minBps != 0) {
-                    // Keep juniorCapital * 10_000 >= minBps * drawnCapital after the settlement.
-                    uint256 floor = (minBps * _drawnCapital + BPS - 1) / BPS;
-                    uint256 subRoom = capital > floor ? capital - floor : 0;
-                    if (subRoom < room) room = subRoom;
-                }
+                // Keep juniorCapital * 10_000 >= minJuniorRatioBps * drawnCapital after the settlement.
+                uint256 releasable = WaterfallMath.juniorReleasable(
+                    capital, _drawnCapital, IPoolSettings(_settings).minJuniorRatioBps()
+                );
+                if (releasable < room) room = releasable;
             }
-            uint256 maxShares = room * supply / capital;
+            uint256 maxShares = WaterfallMath.sharesForRealizedValue(room, supply, capital);
             sharesSettled = shares < maxShares ? shares : maxShares;
-            uint256 value = sharesSettled * capital / supply;
+            uint256 value = WaterfallMath.realizedValue(sharesSettled, supply, capital);
             // A part of a request whose value rounds to zero is not settled (WTF-15): at a price
             // below one, the last unit of liquidity would otherwise burn a share of every queued
             // request for nothing, in every pass. A whole request worth nothing is settled, so

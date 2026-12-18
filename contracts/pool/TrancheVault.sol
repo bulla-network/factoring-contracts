@@ -23,6 +23,7 @@ import {IDepositPermissions} from "../interfaces/IDepositPermissions.sol";
 import {IRewardHook} from "../interfaces/IRewardHook.sol";
 import {PoolRoles} from "../interfaces/IV3Errors.sol";
 import {Tranche} from "../interfaces/V3Types.sol";
+import {WaterfallMath} from "../libraries/WaterfallMath.sol";
 
 /// @title TrancheVault
 /// @notice Share token of one tranche of a V3 pool (`ITrancheVault`): ERC-4626 deposits, ERC-7540
@@ -198,25 +199,23 @@ contract TrancheVault is ITrancheVault, ERC20, Nonces, Initializable {
     /// @inheritdoc IERC4626
     /// @dev Realized share price, rounded down. 0 when the tranche has shares and no capital.
     function convertToShares(uint256 assets) external view returns (uint256) {
-        uint256 supply = totalSupply();
-        if (supply == 0) return assets;
-        uint256 capital = totalAssets();
-        return capital == 0 ? 0 : assets.mulDiv(supply, capital);
+        return WaterfallMath.sharesForRealizedValue(assets, totalSupply(), totalAssets());
     }
 
     /// @inheritdoc IERC4626
+    /// @dev Realized share price, rounded down. One asset per share while the tranche has no shares.
     function convertToAssets(uint256 shares) public view returns (uint256) {
         uint256 supply = totalSupply();
         if (supply == 0) return shares;
-        return shares.mulDiv(totalAssets(), supply);
+        return WaterfallMath.realizedValue(shares, supply, totalAssets());
     }
 
     /// @inheritdoc IERC4626
     function maxDeposit(address receiver) external view returns (uint256) {
         (bool allowed,) = IDepositPermissions(_depositPermissions).checkHolder(receiver);
         if (!allowed || !_isOpen()) return 0;
-        if (totalSupply() != 0 && _depositValue() == 0) return 0;
-        return type(uint256).max;
+        (, bool priced) = WaterfallMath.sharesForValue(0, totalSupply(), _depositPriceNumerator());
+        return priced ? type(uint256).max : 0;
     }
 
     /// @inheritdoc IERC4626
@@ -262,15 +261,8 @@ contract TrancheVault is ITrancheVault, ERC20, Nonces, Initializable {
     /// @inheritdoc IERC4626
     /// @dev Assets for `shares` at the deposit price, rounded up, grossed up for the entry fee.
     function previewMint(uint256 shares) external view returns (uint256) {
-        uint256 supply = totalSupply();
-        uint256 net;
-        if (supply == 0) {
-            net = shares;
-        } else {
-            uint256 value = _depositValue();
-            if (value == 0) revert IPoolCore.TrancheHasNoValue(_tranche);
-            net = shares.mulDiv(value, supply, Math.Rounding.Ceil);
-        }
+        (uint256 net, bool priced) = WaterfallMath.valueForShares(shares, totalSupply(), _depositPriceNumerator());
+        if (!priced) revert IPoolCore.TrancheHasNoValue(_tranche);
         uint256 feeBps = _entryFeeBps;
         if (feeBps == 0) return net;
         if (feeBps >= BPS) return type(uint256).max;
@@ -606,20 +598,20 @@ contract TrancheVault is ITrancheVault, ERC20, Nonces, Initializable {
     }
 
     /// @dev Capital plus accrued profits plus expected recovery: the numerator of the deposit price.
-    function _depositValue() private view returns (uint256) {
+    function _depositPriceNumerator() private view returns (uint256) {
         IPoolCore pool = IPoolCore(_poolCore);
         Tranche t = _tranche;
-        return pool.trancheCapital(t) + pool.trancheAccruedProfits(t) + pool.expectedRecovery(t);
+        return WaterfallMath.depositPriceNumerator(
+            pool.trancheCapital(t), pool.trancheAccruedProfits(t), pool.expectedRecovery(t)
+        );
     }
 
     /// @dev Shares `net` assets buy at the deposit price, rounded down; one per unit of value when
     ///      the tranche has no shares. Reverts `TrancheHasNoValue` when it cannot be priced.
-    function _ownShares(uint256 net) private view returns (uint256) {
-        uint256 supply = totalSupply();
-        if (supply == 0) return net;
-        uint256 value = _depositValue();
-        if (value == 0) revert IPoolCore.TrancheHasNoValue(_tranche);
-        return net.mulDiv(supply, value);
+    function _ownShares(uint256 net) private view returns (uint256 shares) {
+        bool priced;
+        (shares, priced) = WaterfallMath.sharesForValue(net, totalSupply(), _depositPriceNumerator());
+        if (!priced) revert IPoolCore.TrancheHasNoValue(_tranche);
     }
 
     /// @dev The Junior tranche is always open; a Senior one only once the settings say so.
