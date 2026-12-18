@@ -15,8 +15,9 @@
  *
  *   node_modules/.bin/ts-node test/certora/run.ts                    # every spec file
  *   node_modules/.bin/ts-node test/certora/run.ts Prices Interest    # some of them
+ *   node_modules/.bin/ts-node test/certora/run.ts Prices -- --smt_timeout 900    # with options for certoraRun
  *
- * Needs on the PATH: `certoraRun` (pip install certora-cli), Java 21, `solc8.30`, the solvers z3 and cvc5, and
+ * Needs on the PATH: `certoraRun` (pip install certora-cli), Java 21, `solc8.30`, the solvers z3, cvc5 and yices-smt2, and
  * the Prover itself as `$CERTORA/emv.jar` (the open-source build; with it the proofs run on this machine and
  * nothing is sent to Certora's cloud). The nightly workflow .github/workflows/halmos.yml installs all of it.
  *
@@ -60,16 +61,20 @@ function reportDirs(): string[] {
     return fs.readdirSync(ROOT).filter(name => /^emv-\d+-certora-/.test(name));
 }
 
-// The Prover reports a rule as a status, or as a map from status to the names under it.
+// The Prover reports a rule as a status, or as a map from status to the names under it. Anything that is
+// not plainly a success counts as not proved: an empty map, a map with no name under SUCCESS, a name under
+// another status, or a shape this script does not know.
 function statusOf(value: unknown): string {
     if (typeof value === 'string') return value;
-    if (value && typeof value === 'object') {
-        const notProved = Object.entries(value as Record<string, unknown[]>)
-            .filter(([status, names]) => status !== 'SUCCESS' && Array.isArray(names) && names.length > 0)
-            .map(([status]) => status);
-        return notProved.length === 0 ? 'SUCCESS' : notProved.join('+');
-    }
-    return 'UNKNOWN';
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return 'UNKNOWN';
+    const entries = Object.entries(value as Record<string, unknown>);
+    if (entries.some(([, names]) => !Array.isArray(names))) return 'UNKNOWN';
+    const notProved = entries
+        .filter(([status, names]) => status !== 'SUCCESS' && (names as unknown[]).length > 0)
+        .map(([status]) => status);
+    if (notProved.length > 0) return notProved.join('+');
+    const succeeded = entries.find(([status]) => status === 'SUCCESS');
+    return succeeded && (succeeded[1] as unknown[]).length > 0 ? 'SUCCESS' : 'NOTHING_CHECKED';
 }
 
 function run(spec: string, extraArgs: string[]): Outcome {
@@ -98,6 +103,7 @@ function run(spec: string, extraArgs: string[]): Outcome {
         .filter(name => !BUILT_IN.includes(name))
         .sort();
     const written = rulesOf(spec);
+    if (written.length === 0) outcome.failures.push('the spec file has no rule');
     for (const name of written.filter(rule => !reported.includes(rule))) {
         outcome.failures.push(`${name}: written in the spec file, not reported by the Prover`);
     }
@@ -121,9 +127,14 @@ function run(spec: string, extraArgs: string[]): Outcome {
 function main(): void {
     const args = process.argv.slice(2);
     const split = args.indexOf('--');
-    const names = (split === -1 ? args : args.slice(0, split)).filter(arg => !arg.startsWith('-'));
+    const names = split === -1 ? args : args.slice(0, split);
     const extraArgs = split === -1 ? [] : args.slice(split + 1);
     const all = specNames();
+    const options = names.filter(name => name.startsWith('-'));
+    if (options.length > 0) {
+        console.error(`${options.join(' ')}: options for certoraRun go after "--", for example: Prices -- --smt_timeout 900`);
+        process.exit(1);
+    }
     const unknown = names.filter(name => !all.includes(name));
     if (unknown.length > 0) {
         console.error(`No such spec file: ${unknown.join(', ')}. There are: ${all.join(', ')}.`);
