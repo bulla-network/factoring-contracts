@@ -22,7 +22,7 @@ Targets and the tests each one maps to: `test/mutation/targets.json`.
 Needs `forge`, `uv` and the usual `node_modules` (yarn). Options are make variables:
 
 ```
-make mutation FILES=contracts/pool/PoolWaterfall.sol           # one file, all its mutants
+make mutation FILES=contracts/libraries/WaterfallMath.sol     # one file, all its mutants
 make mutation PRIORITY=1 MAX=200 SEED=0 JOBS=8                 # 200 mutants of the priority-1 files
 make mutation MUTATION_ARGS=--list                             # generate and list only
 make mutation PRIORITY=2 JOBS=8 MUTATION_ARGS=--resume         # continue an interrupted run

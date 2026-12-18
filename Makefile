@@ -49,7 +49,7 @@ coverage   :; forge coverage -vv --ir-minimum --report lcov
 
 .PHONY: mutation
 # Mutation testing of the V3 contracts (docs/v3/mutation-testing.md). Set the options as make variables,
-# e.g. `make mutation FILES=contracts/pool/PoolWaterfall.sol MAX=20 SEED=3 JOBS=4`.
+# e.g. `make mutation FILES=contracts/libraries/WaterfallMath.sol MAX=20 SEED=3 JOBS=4`.
 SLITHER_VERSION := 0.11.6
 FILES ?=
 PRIORITY ?= 3
