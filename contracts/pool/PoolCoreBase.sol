@@ -13,6 +13,7 @@ import {ITrancheVault} from "../interfaces/ITrancheVault.sol";
 import {ICreditModule} from "../interfaces/ICreditModule.sol";
 import {PoolRoles} from "../interfaces/IV3Errors.sol";
 import {Tranche} from "../interfaces/V3Types.sol";
+import {WaterfallMath} from "../libraries/WaterfallMath.sol";
 
 /// @title PoolCoreBase
 /// @notice Storage, call phases and the helpers every area of PoolCore shares. PoolCore is laid
@@ -238,7 +239,7 @@ abstract contract PoolCoreBase is IPoolCore {
         uint256 shares = IRedemptionQueue(_queue).pendingSharesMaturingBy(Tranche.JUNIOR, nowTs)
             - IRedemptionQueue(_queue).pendingSwitchSharesMaturingBy(nowTs);
         if (shares == 0) return 0;
-        value = shares * capital / ITrancheVault(vault).totalSupply();
+        value = WaterfallMath.realizedValue(shares, ITrancheVault(vault).totalSupply(), capital);
     }
 
     /// @dev Accrued, unrealized interest of every credit module that is not RETIRED.

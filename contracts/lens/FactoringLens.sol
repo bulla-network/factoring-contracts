@@ -17,6 +17,7 @@ import {ITrancheVault} from "../interfaces/ITrancheVault.sol";
 import {Tranche} from "../interfaces/V3Types.sol";
 import "../libraries/FeeCalculations.sol";
 import {InvoiceMath} from "../libraries/InvoiceMath.sol";
+import {WaterfallMath} from "../libraries/WaterfallMath.sol";
 import {InvoiceLens} from "./InvoiceLens.sol";
 
 /// @title FactoringLens
@@ -89,15 +90,13 @@ contract FactoringLens is IFactoringLens, InvoiceLens {
         uint256 minBps = settings.minJuniorRatioBps();
         (uint16 pendingBps, uint64 applicableAt) = settings.pendingMinJuniorRatioBps();
         if (applicableAt != 0 && applicableAt <= targetTimestamp) minBps = pendingBps;
-        if (minBps == 0) return capacity;
 
         uint256 junior = core.trancheCapital(Tranche.JUNIOR);
         // Every Junior request maturing by then, to redeem or to switch, leaves Junior capital.
         uint256 juniorShares = IRedemptionQueue(core.getTopology().queue).pendingSharesMaturingBy(Tranche.JUNIOR, targetTimestamp);
         uint256 leaving = _valueOf(core, Tranche.JUNIOR, junior, juniorShares);
         uint256 juniorAt = junior > leaving ? junior - leaving : 0;
-        uint256 maxDrawn = juniorAt * BPS / minBps;
-        uint256 cover = maxDrawn > drawn ? maxDrawn - drawn : 0;
+        uint256 cover = WaterfallMath.juniorCoverHeadroom(juniorAt, drawn, minBps);
         return cover < capacity ? cover : capacity;
     }
 
@@ -284,8 +283,7 @@ contract FactoringLens is IFactoringLens, InvoiceLens {
         if (shares == 0) return 0;
         address vault = core.trancheVault(t);
         if (vault == address(0)) return 0;
-        uint256 supply = IERC20Metadata(vault).totalSupply();
-        return supply == 0 ? 0 : shares.mulDiv(capital, supply);
+        return WaterfallMath.realizedValue(shares, IERC20Metadata(vault).totalSupply(), capital);
     }
 
     /// @dev The record the module writes at funding, before the amounts

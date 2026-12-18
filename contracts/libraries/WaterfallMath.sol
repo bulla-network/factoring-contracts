@@ -372,6 +372,17 @@ library WaterfallMath {
         return shares * capital / supply;
     }
 
+    /// @notice Shares that `value` is worth at the realized share price: `value * supply /
+    ///         capital`, rounded down, so that their realized value is at most `value`. What
+    ///         `convertToShares` reports, and the shares a settlement can burn for the capital
+    ///         it may pay out. One share per unit of value when the tranche has no shares; 0
+    ///         when it has shares and no capital.
+    function sharesForRealizedValue(uint256 value, uint256 supply, uint256 capital) internal pure returns (uint256) {
+        if (supply == 0) return value;
+        if (capital == 0) return 0;
+        return value * supply / capital;
+    }
+
     /// @notice The numerator of a tranche's deposit price, a total of the whole tranche and not
     ///         the value of a holding: `trancheCapital + trancheAccruedProfits + expectedRecovery`.
     ///         The deposit price is this figure over the supply, as the realized share price is

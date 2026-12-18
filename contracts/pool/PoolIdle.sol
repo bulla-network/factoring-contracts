@@ -10,7 +10,7 @@ import {IPoolSettings} from "../interfaces/IPoolSettings.sol";
 import {IProtocolRegistry} from "../interfaces/IProtocolRegistry.sol";
 import {Tranche} from "../interfaces/V3Types.sol";
 import {PoolCapital} from "./PoolCapital.sol";
-import {PoolWaterfall} from "./PoolWaterfall.sol";
+import {WaterfallMath} from "../libraries/WaterfallMath.sol";
 
 /// @title PoolIdle
 /// @notice Idle position area of PoolCore: the idle-vault pointer, parking and pulling cash, and
@@ -99,15 +99,25 @@ abstract contract PoolIdle is PoolCapital {
             if (fee != 0) {
                 protocolPart = _creditFee(fee, IProtocolRegistry(_registry).protocolPerformanceFeeShareBps());
             }
-            _bookInterest(gain - fee, CapitalChangeReason.IDLE_YIELD);
+            // Net idle yield is split pro rata, with no risk transfer (WTF-13).
+            _bookInterest(
+                WaterfallMath.routeInterest(
+                    gain - fee,
+                    _trancheCapital[uint256(Tranche.SENIOR)],
+                    _trancheCapital[uint256(Tranche.JUNIOR)],
+                    0,
+                    _unrecoveredLoss[uint256(Tranche.SENIOR)],
+                    true
+                ),
+                CapitalChangeReason.IDLE_YIELD
+            );
         } else {
             uint256 loss = booked - worth;
             grossYield = -int256(loss);
-            (uint256 seniorLoss, uint256 juniorLoss) = PoolWaterfall.allocateLoss(
-                _trancheCapital[uint256(Tranche.SENIOR)], _trancheCapital[uint256(Tranche.JUNIOR)], loss
-            );
-            _bookLoss(Tranche.SENIOR, seniorLoss);
-            _bookLoss(Tranche.JUNIOR, juniorLoss);
+            WaterfallMath.LossSplit memory split =
+                WaterfallMath.splitLoss(loss, _trancheCapital[uint256(Tranche.JUNIOR)]);
+            _bookLoss(Tranche.SENIOR, split.senior);
+            _bookLoss(Tranche.JUNIOR, split.junior);
         }
         emit IdleYieldHarvested(grossYield, fee, protocolPart, _idleAssetsBooked);
     }
