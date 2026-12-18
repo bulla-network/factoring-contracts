@@ -85,7 +85,7 @@ contract WaterfallMathCheck is Test {
     // ------------------------------------------------------------------
 
     /// Never above unrecoveredLoss: with the figure at most the loss before the call, a booked loss that adds at most
-    /// itself (`expectedRecoveryOfLoss`, fuzzed) and money back that comes off the figure first leave it at most the
+    /// itself (`expectedRecoveryOfLoss`, proved by Certora) and money back that comes off the figure first leave it at most the
     /// loss after the call (WTF-21).
     function check_expectedRecovery_neverAboveLoss(
         uint128 expected,

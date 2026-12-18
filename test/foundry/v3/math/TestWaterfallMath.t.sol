@@ -111,6 +111,81 @@ contract TestWaterfallMath is Test {
         }
     }
 
+    /// WTF-6: the ratio `SubordinationBreached` reports is the Junior capital in bps of the drawn capital, rounded
+    /// down, and it is below the minimum exactly when the minimum fails.
+    function testFuzz_WTF6_juniorRatioBps(uint256 j, uint256 d, uint256 minBps) public pure {
+        j = bound(j, 0, MAX);
+        d = bound(d, 1, MAX);
+        minBps = bound(minBps, 0, type(uint16).max);
+        uint256 ratio = WaterfallMath.juniorRatioBps(j, d);
+        assertLe(ratio * d, j * BPS, "the ratio does not round down");
+        assertGt((ratio + 1) * d, j * BPS, "the ratio is short by a whole unit");
+        assertEq(ratio >= minBps, WaterfallMath.juniorMinimumMet(j, d, minBps), "the ratio and the minimum disagree");
+    }
+
+    /// WTF-6: the ratio on fixed figures, and the largest figure when nothing is drawn.
+    function test_WTF6_juniorRatioBpsOnFixedFigures() public pure {
+        assertEq(WaterfallMath.juniorRatioBps(25, 100), 2_500);
+        assertEq(WaterfallMath.juniorRatioBps(1, 3), 3_333);
+        assertEq(WaterfallMath.juniorRatioBps(0, 7), 0);
+        assertEq(WaterfallMath.juniorRatioBps(7, 0), type(uint256).max);
+        assertEq(WaterfallMath.juniorRatioBps(0, 0), type(uint256).max);
+    }
+
+    /// returnCapital outside what PoolCore lets through. A return above what the call closes counts as no loss
+    /// (PoolCore reverts `ReturnExceedsClosed` first), and the interest is then split as with no loss at all.
+    function testFuzz_returnCapital_returnAboveClosedIsNoLoss(
+        uint256 drawnClosed,
+        uint256 returned,
+        uint256 interest,
+        uint256 s,
+        uint256 j,
+        uint256 seniorLoss,
+        uint256 k
+    ) public pure {
+        drawnClosed = bound(drawnClosed, 0, MAX - 1);
+        returned = bound(returned, drawnClosed + 1, MAX);
+        interest = bound(interest, 0, MAX);
+        s = bound(s, 0, MAX);
+        j = bound(j, 0, MAX);
+        seniorLoss = bound(seniorLoss, 0, MAX);
+        k = bound(k, 0, type(uint16).max);
+        WaterfallMath.ReturnResult memory r =
+            WaterfallMath.returnCapital(_return(drawnClosed, returned, interest, s, j, seniorLoss, k));
+        assertEq(r.loss, 0);
+        assertEq(r.lossSplit.junior, 0);
+        assertEq(r.lossSplit.senior, 0);
+        WaterfallMath.InterestSplit memory expected = WaterfallMath.routeInterest(interest, s, j, k, seniorLoss, true);
+        assertEq(r.interest.senior, expected.senior);
+        assertEq(r.interest.junior, expected.junior);
+        assertEq(r.interest.redirected, expected.redirected);
+        assertEq(r.interest.restored, expected.restored);
+    }
+
+    /// returnCapital outside what PoolCore lets through. A loss above both capitals (SOL-10 keeps `D <= S + J`)
+    /// leaves no capital to split the interest on: Senior's own part is 0, and what would be Junior's pays back
+    /// Senior's loss.
+    function testFuzz_returnCapital_lossAboveBothCapitals(
+        uint256 loss,
+        uint256 interest,
+        uint256 s,
+        uint256 j,
+        uint256 k
+    ) public pure {
+        s = bound(s, 0, MAX / 4);
+        j = bound(j, 0, MAX / 4);
+        loss = bound(loss, s + j + 1, MAX);
+        interest = bound(interest, 0, MAX);
+        k = bound(k, 0, type(uint16).max);
+        WaterfallMath.ReturnResult memory r = WaterfallMath.returnCapital(_return(loss, 0, interest, s, j, 0, k));
+        assertEq(r.lossSplit.junior, j);
+        assertEq(r.lossSplit.senior, loss - j);
+        assertEq(r.interest.senior, 0, "Senior has no capital left to earn on");
+        assertEq(r.interest.redirected, _min(interest, loss - j));
+        assertEq(r.interest.restored, r.interest.redirected);
+        assertEq(r.interest.junior, interest - r.interest.redirected);
+    }
+
     /// WTF-7, INV-7: the shares a value is worth at the realized share price are worth at most that value, and
     /// so is any smaller number of them: a settlement never pays more than the room it was given.
     function testFuzz_WTF7_sharesForRealizedValue(uint256 room, uint256 supply, uint256 capital, uint256 fewer)
@@ -124,7 +199,9 @@ contract TestWaterfallMath is Test {
         assertLe(WaterfallMath.realizedValue(shares, supply, capital), room, "worth more than the room");
         fewer = bound(fewer, 0, shares);
         assertLe(WaterfallMath.realizedValue(fewer, supply, capital), room, "fewer shares worth more than the room");
-        assertEq(WaterfallMath.sharesForRealizedValue(capital, supply, capital), supply, "the capital is not the supply");
+        assertEq(
+            WaterfallMath.sharesForRealizedValue(capital, supply, capital), supply, "the capital is not the supply"
+        );
     }
 
     function test_WTF7_sharesForRealizedValueOfAnEmptyOrWorthlessTranche() public pure {
@@ -385,15 +462,14 @@ contract TestWaterfallMath is Test {
     function test_WTF21_switchedOffAndNoHalfLife() public pure {
         assertEq(WaterfallMath.fadeExpectedRecovery(1_000, 10, 20, 0, 0), 0);
         assertEq(WaterfallMath.fadeExpectedRecovery(1_000, 20, 20, 0, 100), 1_000);
-        assertEq(WaterfallMath.fadeExpectedRecovery(1_000, 20, 10, 0, 100), 1_000, "a time before the fix moves nothing");
+        assertEq(
+            WaterfallMath.fadeExpectedRecovery(1_000, 20, 10, 0, 100), 1_000, "a time before the fix moves nothing"
+        );
     }
 
     /// WTF-22 (the library's part): with S == 0 the split, the loss and the recovery do not depend on k, so a
     /// pool that later opens its Senior tranche ran as a plain Junior pool until then.
-    function testFuzz_WTF22_riskTransferMovesNothingWithoutSenior(uint256 interest, uint256 j, uint256 k)
-        public
-        pure
-    {
+    function testFuzz_WTF22_riskTransferMovesNothingWithoutSenior(uint256 interest, uint256 j, uint256 k) public pure {
         interest = bound(interest, 0, MAX);
         j = bound(j, 0, MAX);
         k = bound(k, 0, type(uint16).max);
@@ -518,10 +594,11 @@ contract TestWaterfallMath is Test {
 
     /// INV-3: the module's accrued profits (V2.2 checkpoint, RAY) exceed the sum of the per-invoice accrued interest
     /// by less than the number of active invoices, and the checkpoint never underflows on removal.
-    function testFuzz_INV3_accruedProfitsRoundingBound(uint256[8] memory rates, uint256[8] memory fundedAt, uint256 now_)
-        public
-        pure
-    {
+    function testFuzz_INV3_accruedProfitsRoundingBound(
+        uint256[8] memory rates,
+        uint256[8] memory fundedAt,
+        uint256 now_
+    ) public pure {
         uint256 ray = 1e27;
         now_ = bound(now_, 2 ** 33, 2 ** 34);
         uint256 checkpoint;

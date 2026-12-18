@@ -62,10 +62,10 @@ rule INV7_previewMintPriceMintsTheShares(uint256 n, uint256 supply, uint256 nume
     require n < AMOUNT() && supply < AMOUNT() && numerator < AMOUNT() && supply > 0 && numerator > 0;
     uint256 cost; bool priced;
     cost, priced = valueForShares(n, supply, numerator);
-    require cost < AMOUNT();
     assert cost * supply >= n * numerator, "previewMint rounds up";
     uint256 shares; bool sharesPriced;
-    shares, sharesPriced = sharesForValue(cost, supply, numerator);
+    shares, sharesPriced = sharesForValue@withrevert(cost, supply, numerator);
+    assert !lastReverted, "the second call does not revert, even for a cost above the bound";
     assert shares >= n;
 }
 
@@ -75,13 +75,13 @@ rule INV7_previewMintOfTheSharesMinted(uint256 value, uint256 supply, uint256 nu
     require value < AMOUNT() && supply < AMOUNT() && numerator < AMOUNT() && supply > 0 && numerator > 0;
     uint256 shares; bool priced;
     shares, priced = sharesForValue(value, supply, numerator);
-    require shares + 1 < AMOUNT();
     assert shares * numerator <= value * supply && (shares + 1) * numerator > value * supply, "minting rounds down";
     uint256 cost; bool costPriced;
     cost, costPriced = valueForShares(shares, supply, numerator);
     assert cost <= value;
     uint256 costOfOneMore; bool oneMorePriced;
-    costOfOneMore, oneMorePriced = valueForShares(assert_uint256(shares + 1), supply, numerator);
+    costOfOneMore, oneMorePriced = valueForShares@withrevert(assert_uint256(shares + 1), supply, numerator);
+    assert !lastReverted, "the second call does not revert, even for a number of shares above the bound";
     assert costOfOneMore > value;
 }
 

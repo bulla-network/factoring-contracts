@@ -166,7 +166,7 @@ contract MathHarness {
         uint256 destinationSupply,
         uint256 seniorCapital,
         uint256 juniorCapital,
-        uint256 accruedInterest,
+        uint256 accrued,
         uint256 riskTransferBps,
         uint256 destinationExpectedRecovery
     ) external pure returns (uint256 capitalMoved, uint256 accruedMoved, uint256 sharesMinted, bool priced) {
@@ -178,7 +178,7 @@ contract MathHarness {
                 destinationSupply: destinationSupply,
                 seniorCapital: seniorCapital,
                 juniorCapital: juniorCapital,
-                accruedInterest: accruedInterest,
+                accruedInterest: accrued,
                 riskTransferBps: riskTransferBps,
                 destinationExpectedRecovery: destinationExpectedRecovery
             })
