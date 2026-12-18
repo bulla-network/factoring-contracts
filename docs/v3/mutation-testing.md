@@ -51,7 +51,7 @@ kills it. The first baseline and its classification: `test/mutation/baseline-202
 requests. All mutants of all targets are put in a fixed order (by a hash of each mutant); a run takes
 `MAX` of them starting at `SEED × MAX`, wrapping around. The nightly seed is the number of days since
 1970-01-01, so consecutive nights take consecutive windows and every mutant runs once every
-`ceil(total / MAX)` nights: with 8,620 mutants and `MAX=1500`, every 6 nights. A change to a contract
+`ceil(total / MAX)` nights: with 8,992 mutants and `MAX=1500`, every 6 nights. A change to a contract
 changes the ids of that file's mutants, so the windows shift; coverage stays statistical, not exact.
 
 Sizing: measured on a 16-core machine, a mutant takes 8 s per worker on average over all targets (4 s for
