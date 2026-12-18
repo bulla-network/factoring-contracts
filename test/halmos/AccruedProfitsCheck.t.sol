@@ -11,8 +11,8 @@ import "forge-std/Test.sol";
 ///         `n - 1` wei, and is never below it; the checkpoint never underflows when an invoice is removed.
 ///         This proof covers the part that needs no division: the checkpoint is the exact sum of rate * elapsed, so
 ///         removing an invoice never underflows. The floor bound itself divides by RAY, which the solvers do not
-///         decide in a CI budget: test/lemmas/accrued-profits.smt2 proves it over the integers, for any number of
-///         invoices, and test/foundry/v3/math/TestWaterfallMath.t.sol fuzzes it (testFuzz_INV3_...).
+///         decide in a CI budget: test/certora/specs/AccruedProfits.spec proves it, for any number of invoices
+///         (by induction), and test/foundry/v3/math/TestWaterfallMath.t.sol fuzzes it (testFuzz_INV3_...).
 ///         Bounds: per-second rates below 2**176 (a principal of 1e30 at 655% is about 2**167), times below 2**40.
 contract AccruedProfitsCheck is Test {
     /// The checkpoint of two invoices funded at t1 <= t2 and checkpointed at t3, read at `now_`: the aggregate is the

@@ -8,7 +8,7 @@ import {WaterfallMath} from "contracts/libraries/WaterfallMath.sol";
 /// @notice `make halmos` runs every `check_` function; `forge test` ignores them. Every amount is a `uint128`
 ///         argument, so Halmos explores all of them; a bound beyond the type is stated on the function.
 ///
-///         What these proofs cover, and what they leave to test/lemmas/. The solvers Halmos can use (yices, z3,
+///         What these proofs cover, and what they leave to test/certora/. The solvers Halmos can use (yices, z3,
 ///         bitwuzla) work on 256-bit words and do not decide a 256-bit division, by a symbolic divisor or by a
 ///         constant such as 10_000, in any useful time: measured on DEV-3249, `(a * b / c) * c <= a * b` does not
 ///         finish in two minutes even with 16-bit inputs, because the operations stay 256 bits wide. Halmos first
@@ -18,8 +18,8 @@ import {WaterfallMath} from "contracts/libraries/WaterfallMath.sol";
 ///         orders, the redirection of Junior's interest and the bookkeeping of the expected recovery. A path that
 ///         reverts is not a counterexample: a call that reverts distributes nothing. The properties that rest on
 ///         the value of a division (the fade's halving, monotonicity and two-step bound, Senior's part at most pro
-///         rata, the rounding of the prices, the Junior minimum, no overflow) are proved over the integers in
-///         test/lemmas/ (`make lemmas`) and fuzzed on the Solidity in test/foundry/v3/math/TestWaterfallMath.t.sol.
+///         rata, the rounding of the prices, the Junior minimum, no overflow) are proved by the Certora Prover in
+///         test/certora/ (`make certora`) and fuzzed on the Solidity in test/foundry/v3/math/TestWaterfallMath.t.sol.
 contract WaterfallMathCheck is Test {
     // ------------------------------------------------------------------
     // Conservation (WTF-1, WTF-2, WTF-4) and the loss order (WTF-3)
