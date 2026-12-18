@@ -21,3 +21,6 @@ typechain-types/
 # Certora Prover: build cache and the reports of local runs (make certora)
 .certora_internal/
 /emv-*-certora-*/
+
+# make mutation: scratch copies and reports
+/.mutation/

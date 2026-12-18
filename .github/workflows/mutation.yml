@@ -1,0 +1,106 @@
+# Nightly mutation testing of the V3 contracts (docs/v3/mutation-testing.md).
+# Each night runs one window of MAX mutants out of all targets; the window moves with the date, so the
+# whole target list is covered every ceil(total / MAX) nights. Surviving mutants do not fail the job;
+# a tooling error (exit code 2: unmutated tests fail, slither cannot parse a target, ...) does.
+name: Mutation testing
+
+on:
+    schedule:
+        - cron: '0 7 * * *'
+    workflow_dispatch:
+        inputs:
+            files:
+                description: 'Comma-separated target files (empty: all of test/mutation/targets.json)'
+                required: false
+                default: ''
+            max:
+                description: 'Mutants to run (0: all, which does not fit in one job)'
+                required: false
+                default: '1500'
+            seed:
+                description: 'Window index (empty: days since 1970-01-01, as the nightly run)'
+                required: false
+                default: ''
+
+permissions:
+    contents: read
+
+concurrency:
+    group: mutation
+    cancel-in-progress: false
+
+jobs:
+    mutation:
+        name: 'Mutation testing'
+        runs-on: ubuntu-latest
+        # GitHub stops a job at 6 h. The script stops starting mutants after BUDGET (300 min); the
+        # nightly sample is sized to finish well before that (see the doc).
+        timeout-minutes: 330
+        env:
+            MAX: ${{ github.event.inputs.max || '1500' }}
+            FILES: ${{ github.event.inputs.files || '' }}
+            SEED_INPUT: ${{ github.event.inputs.seed || '' }}
+        steps:
+            - uses: actions/checkout@v4
+              with:
+                  submodules: recursive
+
+            - name: Setup Node.js
+              uses: actions/setup-node@v4
+              with:
+                  node-version: 24
+                  cache: 'yarn'
+
+            - name: Install Foundry
+              uses: foundry-rs/foundry-toolchain@v1
+              with:
+                  version: stable
+
+            - name: Install uv
+              uses: astral-sh/setup-uv@v6
+
+            - name: Install dependencies
+              run: |
+                  forge install
+                  yarn --ignore-engines
+
+            - name: Check the inputs and pick the seed
+              id: seed
+              run: |
+                  if [ -n "$SEED_INPUT" ]; then seed="$SEED_INPUT"; else seed=$(( $(date -u +%s) / 86400 )); fi
+                  case "$seed" in ''|*[!0-9]*) echo "::error::seed must be a number"; exit 1;; esac
+                  case "$MAX" in ''|*[!0-9]*) echo "::error::max must be a number"; exit 1;; esac
+                  case "$FILES" in *[!A-Za-z0-9_./,-]*) echo "::error::files: paths separated by commas only"; exit 1;; esac
+                  echo "seed=$seed" >> "$GITHUB_OUTPUT"
+
+            - name: Run mutation testing
+              run: >
+                  make mutation
+                  FILES="$FILES"
+                  MAX="$MAX"
+                  SEED="${{ steps.seed.outputs.seed }}"
+                  JOBS="$(nproc)"
+                  BUDGET=300
+                  MUTATION_OUT=.mutation/nightly
+
+            - name: Write the survivors to the job summary
+              if: always()
+              run: |
+                  if [ -f .mutation/nightly/report.md ]; then
+                      head -c 900000 .mutation/nightly/report.md >> "$GITHUB_STEP_SUMMARY"
+                  else
+                      echo "No report: the run failed before writing one (see the log)." >> "$GITHUB_STEP_SUMMARY"
+                  fi
+
+            - name: Upload the report
+              if: always()
+              uses: actions/upload-artifact@v4
+              with:
+                  name: mutation-report-${{ steps.seed.outputs.seed }}
+                  path: |
+                      .mutation/nightly/report.md
+                      .mutation/nightly/summary.json
+                      .mutation/nightly/results.jsonl
+                      .mutation/nightly/mutants.json
+                  if-no-files-found: warn
+                  retention-days: 30

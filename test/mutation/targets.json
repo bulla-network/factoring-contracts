@@ -1,0 +1,16 @@
+{
+    "_comment": "Mutation targets for `make mutation`. Each file lists the V3 test directories that exercise it; only those run for its mutants. Priority 1 runs before 2 and 3 when PRIORITY limits the set.",
+    "targets": [
+        { "file": "contracts/pool/PoolCapital.sol", "priority": 1, "tests": ["test/foundry/v3/pool"] },
+        { "file": "contracts/pool/PoolSettlement.sol", "priority": 1, "tests": ["test/foundry/v3/pool"] },
+        { "file": "contracts/libraries/WaterfallMath.sol", "priority": 1, "tests": ["test/foundry/v3/math", "test/foundry/v3/pool"] },
+        { "file": "contracts/pool/PoolCoreBase.sol", "priority": 1, "tests": ["test/foundry/v3/pool"] },
+        { "file": "contracts/InvoiceFactoringModule.sol", "priority": 2, "tests": ["test/foundry/v3/credit"] },
+        { "file": "contracts/libraries/FeeCalculations.sol", "priority": 2, "tests": ["test/foundry/v3/credit"] },
+        { "file": "contracts/libraries/InvoiceMath.sol", "priority": 2, "tests": ["test/foundry/v3/credit"] },
+        { "file": "contracts/NoticeFifoQueue.sol", "priority": 3, "tests": ["test/foundry/v3/queue"] },
+        { "file": "contracts/pool/TrancheVault.sol", "priority": 3, "tests": ["test/foundry/v3/pool"] },
+        { "file": "contracts/pool/PoolIdle.sol", "priority": 3, "tests": ["test/foundry/v3/pool"] },
+        { "file": "contracts/FeeEscrow.sol", "priority": 3, "tests": ["test/foundry/v3/small"] }
+    ]
+}
