@@ -6,6 +6,7 @@
 - Use `make test` / `make build` which set `FOUNDRY_PROFILE=test` automatically (lower optimizer_runs to avoid "Tag too large" errors)
 - Default profile uses `optimizer_runs = 200` for production deployments
 - Windows environment: do not use `VAR=value command` syntax in shell commands — it's not cross-platform
+- When you add a V3 contract that holds logic (not an interface or a mock), add an entry for it to `test/mutation/targets.json`: the file, a priority and the test directories that exercise it. `make mutation` only mutates the files listed there; its report lists the contracts that have no entry.
 
 ## Branches & Deploys
 

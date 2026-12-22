@@ -46,3 +46,16 @@ test_invariant :; forge test -vvv --via-ir --match-path "**/Invariant.t.sol" --o
 test-s   :; forge test --match-test "testFuzz_OfferLoanNeverFailsNorGeneratesKickback" -vv --via-ir
 trace   :; forge test -vvvv --via-ir
 coverage   :; forge coverage -vv --ir-minimum --report lcov
+
+.PHONY: mutation
+# Mutation testing of the V3 contracts (see the header of test/mutation/mutate.py). Set the options as make variables,
+# e.g. `make mutation FILES=contracts/libraries/WaterfallMath.sol MAX=20 SEED=3 JOBS=4`.
+SLITHER_VERSION := 0.11.6
+FILES ?=
+PRIORITY ?= 3
+MAX ?= 0
+SEED ?= 0
+JOBS ?= 4
+BUDGET ?= 0
+MUTATION_OUT ?= .mutation
+mutation :; uv run --no-project --python 3.12 --with slither-analyzer==$(SLITHER_VERSION) python test/mutation/mutate.py --files "$(FILES)" --priority $(PRIORITY) --max $(MAX) --seed $(SEED) --jobs $(JOBS) --budget-minutes $(BUDGET) --out $(MUTATION_OUT) $(MUTATION_ARGS)
