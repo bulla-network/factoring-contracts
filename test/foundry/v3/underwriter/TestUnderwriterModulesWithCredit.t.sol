@@ -4,9 +4,8 @@ pragma solidity ^0.8.20;
 import {CreditModuleBase} from "../credit/CreditModuleBase.sol";
 import {CreditMockInvoiceProvider} from "../credit/mocks/CreditMocks.sol";
 import {UnderwriterMockPermissions} from "./mocks/UnderwriterMocks.sol";
-import {RulesUnderwriter} from "contracts/underwriters/RulesUnderwriter.sol";
 import {SignedApprovalsUnderwriter} from "contracts/underwriters/SignedApprovalsUnderwriter.sol";
-import {UnderwriterLimits} from "contracts/underwriters/UnderwriterLimits.sol";
+import {UnderwriterModuleBase} from "contracts/underwriters/UnderwriterModuleBase.sol";
 import {InvoiceFactoringModule} from "contracts/InvoiceFactoringModule.sol";
 import {IInvoiceFactoringModule} from "contracts/interfaces/IInvoiceFactoringModule.sol";
 import {IUnderwriterModule} from "contracts/interfaces/IUnderwriterModule.sol";
@@ -45,7 +44,7 @@ contract TestUnderwriterModulesWithCredit is CreditModuleBase {
     uint256 internal constant AMOUNT = 10_000e6;
 
     UnderwriterMockPermissions internal permissions;
-    RulesUnderwriter internal rules;
+    UnderwriterModuleBase internal base;
     SignedApprovalsUnderwriter internal signed;
     uint256 internal signerPk = 0x5167E2;
 
@@ -53,8 +52,10 @@ contract TestUnderwriterModulesWithCredit is CreditModuleBase {
         super.setUp();
         permissions = new UnderwriterMockPermissions();
         permissions.allow(factorer);
-        rules = new RulesUnderwriter(address(module), address(permissions), ADVANCE, SPREAD_BPS);
-        signed = new SignedApprovalsUnderwriter(address(module), address(permissions), vm.addr(signerPk));
+        base = new UnderwriterModuleBase(address(module), address(permissions), ADVANCE);
+        vm.prank(owner);
+        base.setFactorerSpread(factorer, SPREAD_BPS);
+        signed = new SignedApprovalsUnderwriter(address(module), address(permissions), 10_000, vm.addr(signerPk));
     }
 
     function _use(address underwriterModule) internal {
@@ -80,10 +81,10 @@ contract TestUnderwriterModulesWithCredit is CreditModuleBase {
         assertEq(a.feeParams.targetYieldBps, RATE_BPS, "INV-24: the rate is the rate model's");
     }
 
-    // ---- rules only ----
+    // ---- the base module ----
 
-    function test_rules_createAndFund_onlyTheFactorerActs() public {
-        _use(address(rules));
+    function test_base_createAndFund_onlyTheFactorerActs() public {
+        _use(address(base));
         vm.startPrank(factorer);
         uint256 id = provider.createInvoice(factorer, debtor, address(asset), AMOUNT, block.timestamp + 30 days, GRACE);
         uint256 net = _fundWith(id, "");
@@ -92,8 +93,8 @@ contract TestUnderwriterModulesWithCredit is CreditModuleBase {
         _assertFunded(id, SPREAD_BPS);
     }
 
-    function test_rules_oneTransaction_contractFactorer() public {
-        _use(address(rules));
+    function test_base_oneTransaction_contractFactorer() public {
+        _use(address(base));
         OneTransactionFactorer wallet = new OneTransactionFactorer();
         permissions.allow(address(wallet));
         (uint256 id, uint256 net) = wallet.createAndFund(
@@ -104,16 +105,16 @@ contract TestUnderwriterModulesWithCredit is CreditModuleBase {
         assertEq(provider.ownerOf(id), address(module));
     }
 
-    function test_rules_limitRefusesTheFunding() public {
-        _use(address(rules));
+    function test_base_limitRefusesTheFunding() public {
+        _use(address(base));
         vm.prank(owner);
-        rules.setMaxTimeToDueDate(10 days);
+        base.setMaxTimeToDueDate(10 days);
         uint256 id = _createInvoice(AMOUNT, 30);
         provider.initializeInvoice(id);
         (bool allowed,, bytes memory refusal) = module.previewUnderwriteById(id, factorer, address(0), ADVANCE, "");
         assertFalse(allowed);
         bytes memory err = abi.encodeWithSelector(
-            UnderwriterLimits.DueDateTooFar.selector, block.timestamp + 30 days, block.timestamp + 10 days
+            UnderwriterModuleBase.DueDateTooFar.selector, block.timestamp + 30 days, block.timestamp + 10 days
         );
         assertEq(refusal, err);
         vm.expectRevert(err);
@@ -121,8 +122,8 @@ contract TestUnderwriterModulesWithCredit is CreditModuleBase {
         _fundWith(id, "");
     }
 
-    function test_rules_previewByIdAgreesWithFunding() public {
-        _use(address(rules));
+    function test_base_previewByIdAgreesWithFunding() public {
+        _use(address(base));
         uint256 id = _createInvoice(AMOUNT, 30);
         provider.initializeInvoice(id);
         (bool allowed, IUnderwriterModule.Terms memory t,) =

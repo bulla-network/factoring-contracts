@@ -1,36 +1,34 @@
 // SPDX-License-Identifier: BUSL-1.1
 pragma solidity ^0.8.20;
 
-import {UnderwriterLimitsTestBase} from "./UnderwriterLimitsTestBase.sol";
-import {UnderwriterLimits} from "contracts/underwriters/UnderwriterLimits.sol";
+import {UnderwriterModuleBaseTestBase} from "./UnderwriterModuleBaseTestBase.sol";
+import {UnderwriterModuleBase} from "contracts/underwriters/UnderwriterModuleBase.sol";
 import {IUnderwriterModule} from "contracts/interfaces/IUnderwriterModule.sol";
 import {IV3Errors, PoolRoles} from "contracts/interfaces/IV3Errors.sol";
 
-/// @notice The limits of `UnderwriterLimits`, each on and off, its access rules and INV-29, run
-///         against each module built on it (`TestRulesUnderwriter`, `TestSignedApprovalsUnderwriter`).
-abstract contract UnderwriterLimitsSuite is UnderwriterLimitsTestBase {
+/// @notice The settings of `UnderwriterModuleBase`, its access rules and INV-29, run against the
+///         base itself and against the module built on it.
+abstract contract UnderwriterModuleBaseSuite is UnderwriterModuleBaseTestBase {
     event FactoringPermissionsChanged(address newAddress);
-    event MaxAdvanceRateChanged(uint16 maxAdvanceRateBps);
+    event MaxUpfrontBpsChanged(uint16 maxUpfrontBps);
     event MaxTimeToDueDateChanged(uint256 maxTimeToDueDate);
     event RequireDebtorAcceptanceChanged(bool required);
-    event RequireTitleAssetEscrowChanged(bool required);
-    event DefaultSpreadChanged(uint16 spreadBps);
-    event FactorerSpreadChanged(address indexed factorer, bool isSet, uint16 spreadBps);
+    event FactorerSpreadChanged(address indexed factorer, uint16 spreadBps);
 
     function _floor() internal view returns (uint16) {
         return _expectedSpread(lim.spreadOf(bob));
     }
 
-    // ---- with every limit off, the module's own terms ----
+    // ---- as deployed ----
 
     function test_limits_defaults() public view {
         assertEq(lim.creditModule(), address(credit));
         assertEq(lim.owner(), poolOwner);
         assertEq(address(lim.factoringPermissions()), address(permissions));
-        assertEq(lim.maxAdvanceRateBps(), 0);
+        assertEq(lim.maxUpfrontBps(), _deployedMaxUpfront());
         assertEq(lim.maxTimeToDueDate(), 0);
         assertFalse(lim.requireDebtorAcceptance());
-        assertFalse(lim.requireTitleAssetEscrow());
+        assertEq(lim.spreadOf(bob), 0);
     }
 
     function test_limits_acceptsAGoodRequest() public {
@@ -41,16 +39,16 @@ abstract contract UnderwriterLimitsSuite is UnderwriterLimitsTestBase {
 
     function test_permissions_on_refusesFactorer() public {
         permissions.revoke(bob);
-        _assertRefused(_bobRequest(), abi.encodeWithSelector(UnderwriterLimits.UnauthorizedFactoring.selector, bob));
+        _assertRefused(_bobRequest(), abi.encodeWithSelector(UnderwriterModuleBase.UnauthorizedFactoring.selector, bob));
         _assertRefused(
-            _request(charlie, charlie), abi.encodeWithSelector(UnderwriterLimits.UnauthorizedFactoring.selector, charlie)
+            _request(charlie, charlie), abi.encodeWithSelector(UnderwriterModuleBase.UnauthorizedFactoring.selector, charlie)
         );
     }
 
     function test_permissions_on_refusesReceiver() public {
         _assertRefused(
             _request(bob, charlie),
-            abi.encodeWithSelector(UnderwriterLimits.UnauthorizedReceiverAddress.selector, charlie)
+            abi.encodeWithSelector(UnderwriterModuleBase.UnauthorizedReceiverAddress.selector, charlie)
         );
         _assertAccepted(_request(bob, dave), ADVANCE, _floor());
     }
@@ -64,38 +62,38 @@ abstract contract UnderwriterLimitsSuite is UnderwriterLimitsTestBase {
         _assertAccepted(_request(bob, charlie), ADVANCE, _floor());
     }
 
-    // ---- maximum advance rate ----
+    // ---- maximum upfront ----
 
-    function test_maxAdvanceRate_on_capsTheTerms() public {
+    function test_maxUpfront_capsTheTerms() public {
         vm.expectEmit(address(lim));
-        emit MaxAdvanceRateChanged(6000);
+        emit MaxUpfrontBpsChanged(6000);
         _asOwner();
-        lim.setMaxAdvanceRate(6000);
+        lim.setMaxUpfrontBps(6000);
         IUnderwriterModule.Request memory r = _bobRequest();
         r.factorerUpfrontBps = 6000;
         _assertAccepted(r, 6000, _floor());
     }
 
-    function test_maxAdvanceRate_aboveTheTerms_noEffect() public {
+    function test_maxUpfront_raised() public {
         _asOwner();
-        lim.setMaxAdvanceRate(9000);
-        _assertAccepted(_bobRequest(), ADVANCE, _floor());
+        lim.setMaxUpfrontBps(9000);
+        _assertAccepted(_bobRequest(), _expectedUpfront(9000), _floor());
     }
 
-    function test_maxAdvanceRate_off() public {
+    function test_maxUpfront_outOfBounds() public {
+        uint16[2] memory bad = [uint16(0), 10_001];
+        for (uint256 i = 0; i < bad.length; i++) {
+            vm.expectRevert(
+                abi.encodeWithSelector(
+                    IV3Errors.ParameterOutOfBounds.selector, bytes32("maxUpfrontBps"), bad[i], 1, 10_000
+                )
+            );
+            _asOwner();
+            lim.setMaxUpfrontBps(bad[i]);
+        }
         _asOwner();
-        lim.setMaxAdvanceRate(6000);
-        _asOwner();
-        lim.setMaxAdvanceRate(0);
-        _assertAccepted(_bobRequest(), ADVANCE, _floor());
-    }
-
-    function test_maxAdvanceRate_outOfBounds() public {
-        vm.expectRevert(
-            abi.encodeWithSelector(IV3Errors.ParameterOutOfBounds.selector, bytes32("maxAdvanceRateBps"), 10_001, 0, 10_000)
-        );
-        _asOwner();
-        lim.setMaxAdvanceRate(10_001);
+        lim.setMaxUpfrontBps(10_000);
+        assertEq(lim.maxUpfrontBps(), 10_000);
     }
 
     // ---- maximum time to the due date ----
@@ -107,7 +105,7 @@ abstract contract UnderwriterLimitsSuite is UnderwriterLimitsTestBase {
         lim.setMaxTimeToDueDate(10 days);
         _assertRefused(
             _bobRequest(),
-            abi.encodeWithSelector(UnderwriterLimits.DueDateTooFar.selector, dueBy, block.timestamp + 10 days)
+            abi.encodeWithSelector(UnderwriterModuleBase.DueDateTooFar.selector, dueBy, block.timestamp + 10 days)
         );
         // the bound is inclusive
         _asOwner();
@@ -117,6 +115,9 @@ abstract contract UnderwriterLimitsSuite is UnderwriterLimitsTestBase {
         _asOwner();
         lim.setMaxTimeToDueDate(10 days);
         vm.warp(dueBy - 10 days);
+        _assertAccepted(_bobRequest(), ADVANCE, _floor());
+        // and strictly inside the limit
+        vm.warp(dueBy - 5 days);
         _assertAccepted(_bobRequest(), ADVANCE, _floor());
     }
 
@@ -138,7 +139,7 @@ abstract contract UnderwriterLimitsSuite is UnderwriterLimitsTestBase {
         _asOwner();
         lim.setRequireDebtorAcceptance(true);
         IUnderwriterModule.Request memory r = _bobRequest();
-        _assertRefused(r, abi.encodeWithSelector(UnderwriterLimits.InvoiceNotAccepted.selector));
+        _assertRefused(r, abi.encodeWithSelector(UnderwriterModuleBase.InvoiceNotAccepted.selector));
         r.invoice.isBinding = true;
         _assertAccepted(r, ADVANCE, _floor());
     }
@@ -151,100 +152,48 @@ abstract contract UnderwriterLimitsSuite is UnderwriterLimitsTestBase {
         _assertAccepted(_bobRequest(), ADVANCE, _floor());
     }
 
-    // ---- title asset in escrow ----
-
-    function test_titleEscrow_on() public {
-        vm.expectEmit(address(lim));
-        emit RequireTitleAssetEscrowChanged(true);
-        _asOwner();
-        lim.setRequireTitleAssetEscrow(true);
-        // no title asset: passes
-        _assertAccepted(_bobRequest(), ADVANCE, _floor());
-        IUnderwriterModule.Request memory r = _bobRequest();
-        r.invoice.titleAsset.token = makeAddr("nft");
-        r.invoice.titleAsset.tokenId = 7;
-        _assertRefused(r, abi.encodeWithSelector(UnderwriterLimits.TitleAssetNotEscrowed.selector));
-        r.invoice.titleAsset.isEscrowed = true;
-        _assertAccepted(r, ADVANCE, _floor());
-    }
-
-    function test_titleEscrow_off() public {
-        IUnderwriterModule.Request memory r = _bobRequest();
-        r.invoice.titleAsset.token = makeAddr("nft");
-        _assertAccepted(r, ADVANCE, _floor());
-    }
-
-    // ---- spread per factorer, default spread ----
+    // ---- spread per factorer ----
 
     function test_spread_perFactorer() public {
         vm.expectEmit(address(lim));
-        emit FactorerSpreadChanged(bob, true, 777);
+        emit FactorerSpreadChanged(bob, 777);
         _asOwner();
         lim.setFactorerSpread(bob, 777);
         assertEq(lim.spreadOf(bob), 777);
-        (bool isSet, uint16 s) = lim.factorerSpread(bob);
-        assertTrue(isSet);
-        assertEq(s, 777);
         _assertAccepted(_bobRequest(), ADVANCE, _expectedSpread(777));
-        // another factorer keeps the default
-        _assertAccepted(_request(dave, dave), ADVANCE, _expectedSpread(lim.defaultSpreadBps()));
+        // another factorer has none
+        assertEq(lim.spreadOf(dave), 0);
+        _assertAccepted(_request(dave, dave), ADVANCE, _expectedSpread(0));
     }
 
-    function test_spread_perFactorerZero_overridesDefault() public {
+    function test_spread_setBackToZero() public {
         _asOwner();
-        lim.setDefaultSpread(900);
+        lim.setFactorerSpread(bob, 900);
         _asOwner();
         lim.setFactorerSpread(bob, 0);
         assertEq(lim.spreadOf(bob), 0);
         _assertAccepted(_bobRequest(), ADVANCE, _expectedSpread(0));
     }
 
-    function test_spread_default_andClear() public {
-        vm.expectEmit(address(lim));
-        emit DefaultSpreadChanged(900);
-        _asOwner();
-        lim.setDefaultSpread(900);
-        _assertAccepted(_bobRequest(), ADVANCE, _expectedSpread(900));
-        _asOwner();
-        lim.setFactorerSpread(bob, 1200);
-        vm.expectEmit(address(lim));
-        emit FactorerSpreadChanged(bob, false, 0);
-        _asOwner();
-        lim.clearFactorerSpread(bob);
-        assertEq(lim.spreadOf(bob), 900);
-        _assertAccepted(_bobRequest(), ADVANCE, _expectedSpread(900));
-    }
-
-    function test_spread_off() public {
-        _asOwner();
-        lim.setDefaultSpread(0);
-        _assertAccepted(_bobRequest(), ADVANCE, _expectedSpread(0));
-    }
-
-    // ---- order of the limits ----
+    // ---- order of the checks ----
 
     function test_limits_order() public {
         _asOwner();
         lim.setMaxTimeToDueDate(1 days);
         _asOwner();
         lim.setRequireDebtorAcceptance(true);
-        _asOwner();
-        lim.setRequireTitleAssetEscrow(true);
         IUnderwriterModule.Request memory r = _request(bob, charlie);
-        r.invoice.titleAsset.token = makeAddr("nft");
         permissions.revoke(bob);
-        _assertRefused(r, abi.encodeWithSelector(UnderwriterLimits.UnauthorizedFactoring.selector, bob));
+        _assertRefused(r, abi.encodeWithSelector(UnderwriterModuleBase.UnauthorizedFactoring.selector, bob));
         permissions.allow(bob);
-        _assertRefused(r, abi.encodeWithSelector(UnderwriterLimits.UnauthorizedReceiverAddress.selector, charlie));
+        _assertRefused(r, abi.encodeWithSelector(UnderwriterModuleBase.UnauthorizedReceiverAddress.selector, charlie));
         r.receiver = bob;
         _assertRefused(
-            r, abi.encodeWithSelector(UnderwriterLimits.DueDateTooFar.selector, dueBy, block.timestamp + 1 days)
+            r, abi.encodeWithSelector(UnderwriterModuleBase.DueDateTooFar.selector, dueBy, block.timestamp + 1 days)
         );
         r.invoice.dueDate = block.timestamp + 1 days;
-        _assertRefused(r, abi.encodeWithSelector(UnderwriterLimits.InvoiceNotAccepted.selector));
+        _assertRefused(r, abi.encodeWithSelector(UnderwriterModuleBase.InvoiceNotAccepted.selector));
         r.invoice.isBinding = true;
-        _assertRefused(r, abi.encodeWithSelector(UnderwriterLimits.TitleAssetNotEscrowed.selector));
-        r.invoice.titleAsset.isEscrowed = true;
         _assertAccepted(r, ADVANCE, _floor());
     }
 
@@ -264,23 +213,18 @@ abstract contract UnderwriterLimitsSuite is UnderwriterLimitsTestBase {
     }
 
     function test_setters_onlyOwner() public {
-        bytes[] memory calls = new bytes[](7);
+        bytes[] memory calls = new bytes[](5);
         calls[0] = abi.encodeCall(lim.setFactoringPermissions, (address(0)));
-        calls[1] = abi.encodeCall(lim.setMaxAdvanceRate, (5000));
+        calls[1] = abi.encodeCall(lim.setMaxUpfrontBps, (5000));
         calls[2] = abi.encodeCall(lim.setMaxTimeToDueDate, (1 days));
         calls[3] = abi.encodeCall(lim.setRequireDebtorAcceptance, (true));
-        calls[4] = abi.encodeCall(lim.setRequireTitleAssetEscrow, (true));
-        calls[5] = abi.encodeCall(lim.setDefaultSpread, (1));
-        calls[6] = abi.encodeCall(lim.setFactorerSpread, (bob, 1));
+        calls[4] = abi.encodeCall(lim.setFactorerSpread, (bob, 1));
         for (uint256 i = 0; i < calls.length; i++) {
             vm.prank(charlie);
             (bool ok, bytes memory ret) = address(lim).call(calls[i]);
             assertFalse(ok);
             assertEq(ret, abi.encodeWithSelector(IV3Errors.Unauthorized.selector, charlie, PoolRoles.OWNER));
         }
-        vm.prank(charlie);
-        vm.expectRevert(abi.encodeWithSelector(IV3Errors.Unauthorized.selector, charlie, PoolRoles.OWNER));
-        lim.clearFactorerSpread(bob);
     }
 
     /// @dev The owner is read from the pool at each call: a new pool owner takes over at once.
@@ -288,10 +232,10 @@ abstract contract UnderwriterLimitsSuite is UnderwriterLimitsTestBase {
         settings.setOwner(charlie);
         vm.prank(poolOwner);
         vm.expectRevert(abi.encodeWithSelector(IV3Errors.Unauthorized.selector, poolOwner, PoolRoles.OWNER));
-        lim.setMaxAdvanceRate(5000);
+        lim.setMaxUpfrontBps(5000);
         vm.prank(charlie);
-        lim.setMaxAdvanceRate(5000);
-        assertEq(lim.maxAdvanceRateBps(), 5000);
+        lim.setMaxUpfrontBps(5000);
+        assertEq(lim.maxUpfrontBps(), 5000);
     }
 
     function test_constructor_zeroCreditModule() public virtual;
@@ -303,39 +247,29 @@ abstract contract UnderwriterLimitsSuite is UnderwriterLimitsTestBase {
         bool factorerAllowed,
         bool receiverIsFactorer,
         bool receiverAllowed,
-        uint16 maxAdvance,
+        uint16 maxUpfront,
         uint32 maxTime,
         uint32 timeToDue,
         bool requireBinding,
         bool isBinding,
-        bool requireEscrow,
-        bool hasTitle,
-        bool escrowed,
-        uint16 factorerSpread,
-        bool setFactorerSpread
+        uint16 factorerSpread
     ) public {
         _asOwner();
         lim.setFactoringPermissions(permissionsOn ? address(permissions) : address(0));
         _asOwner();
-        lim.setMaxAdvanceRate(uint16(bound(maxAdvance, 0, 10_000)));
+        lim.setMaxUpfrontBps(uint16(bound(maxUpfront, 1, 10_000)));
         _asOwner();
         lim.setMaxTimeToDueDate(maxTime);
         _asOwner();
         lim.setRequireDebtorAcceptance(requireBinding);
         _asOwner();
-        lim.setRequireTitleAssetEscrow(requireEscrow);
-        if (setFactorerSpread) {
-            _asOwner();
-            lim.setFactorerSpread(bob, factorerSpread);
-        }
+        lim.setFactorerSpread(bob, factorerSpread);
         if (!factorerAllowed) permissions.revoke(bob);
         address receiver = receiverIsFactorer ? bob : (receiverAllowed ? dave : charlie);
 
         IUnderwriterModule.Request memory r = _request(bob, receiver);
         r.invoice.dueDate = block.timestamp + timeToDue;
         r.invoice.isBinding = isBinding;
-        if (hasTitle) r.invoice.titleAsset.token = makeAddr("nft");
-        r.invoice.titleAsset.isEscrowed = escrowed;
 
         _assertPreviewIsUnderwrite(r, _data(r));
     }

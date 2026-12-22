@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: BUSL-1.1
 pragma solidity ^0.8.20;
 
-import {UnderwriterLimitsSuite} from "./UnderwriterLimitsSuite.sol";
-import {SignedSetup} from "./UnderwriterLimitsTestBase.sol";
+import {UnderwriterModuleBaseSuite} from "./UnderwriterModuleBaseSuite.sol";
+import {SignedSetup} from "./UnderwriterModuleBaseTestBase.sol";
 import {SignedApprovalsUnderwriter} from "contracts/underwriters/SignedApprovalsUnderwriter.sol";
-import {UnderwriterLimits} from "contracts/underwriters/UnderwriterLimits.sol";
+import {UnderwriterModuleBase} from "contracts/underwriters/UnderwriterModuleBase.sol";
 import {IUnderwriterModule} from "contracts/interfaces/IUnderwriterModule.sol";
 import {IV3Errors, PoolRoles} from "contracts/interfaces/IV3Errors.sol";
 import {ECDSA} from "@openzeppelin/contracts/utils/cryptography/ECDSA.sol";
@@ -40,8 +40,8 @@ contract RevertingContractSigner {
     }
 }
 
-/// @notice `SignedApprovalsUnderwriter`: the limits suite, and the signed approvals.
-contract TestSignedApprovalsUnderwriter is SignedSetup, UnderwriterLimitsSuite {
+/// @notice `SignedApprovalsUnderwriter`: the base suite, and the signed approvals.
+contract TestSignedApprovalsUnderwriter is SignedSetup, UnderwriterModuleBaseSuite {
     event ApprovalUsed(bytes32 indexed digest, uint256 indexed invoiceId, uint256 nonce);
     event SignerChanged(address indexed oldSigner, address indexed newSigner);
     event ApprovalCancelled(bytes32 indexed digest, address indexed by);
@@ -63,12 +63,12 @@ contract TestSignedApprovalsUnderwriter is SignedSetup, UnderwriterLimitsSuite {
 
     function test_constructor_zeroCreditModule() public override {
         vm.expectRevert(IV3Errors.ZeroAddress.selector);
-        new SignedApprovalsUnderwriter(address(0), address(permissions), signerAddr);
+        new SignedApprovalsUnderwriter(address(0), address(permissions), 10_000, signerAddr);
     }
 
     function test_constructor_zeroSigner() public {
         vm.expectRevert(IV3Errors.ZeroAddress.selector);
-        new SignedApprovalsUnderwriter(address(credit), address(permissions), address(0));
+        new SignedApprovalsUnderwriter(address(credit), address(permissions), 10_000, address(0));
     }
 
     function test_setSigner() public {
@@ -246,7 +246,7 @@ contract TestSignedApprovalsUnderwriter is SignedSetup, UnderwriterLimitsSuite {
 
     function test_anotherModule() public {
         SignedApprovalsUnderwriter other =
-            new SignedApprovalsUnderwriter(address(credit), address(permissions), signerAddr);
+            new SignedApprovalsUnderwriter(address(credit), address(permissions), 10_000, signerAddr);
         IUnderwriterModule.Request memory r = _bobRequest();
         SignedApprovalsUnderwriter.Approval memory a = _approvalFor(r);
         bytes memory forOther = _encode(a, _sign(other, a, signerPk));
@@ -345,7 +345,7 @@ contract TestSignedApprovalsUnderwriter is SignedSetup, UnderwriterLimitsSuite {
 
     function test_limitsApplyOnTopOfTheSignature() public {
         _asOwner();
-        signed.setMaxAdvanceRate(5000);
+        signed.setMaxUpfrontBps(5000);
         _asOwner();
         signed.setFactorerSpread(bob, 900);
         IUnderwriterModule.Request memory r = _bobRequest();
@@ -357,7 +357,16 @@ contract TestSignedApprovalsUnderwriter is SignedSetup, UnderwriterLimitsSuite {
         _assertAccepted(r, 5000, SPREAD);
         // and a refusing limit refuses a valid signature
         permissions.revoke(bob);
-        _assertRefused(r, abi.encodeWithSelector(UnderwriterLimits.UnauthorizedFactoring.selector, bob));
+        _assertRefused(r, abi.encodeWithSelector(UnderwriterModuleBase.UnauthorizedFactoring.selector, bob));
+    }
+
+    /// @dev A refusal after the request checks returns no terms, even when the factorer has a spread.
+    function test_refusal_returnsNoTerms_withAFactorerSpread() public {
+        _asOwner();
+        signed.setFactorerSpread(bob, 900);
+        IUnderwriterModule.Request memory r = _bobRequest();
+        SignedApprovalsUnderwriter.Approval memory a = _approvalFor(r);
+        _assertRefused(r, _encode(a, _sign(signed, a, 0xB0B)), _err(SignedApprovalsUnderwriter.InvalidSignature.selector));
     }
 
     // ---- INV-29 by fuzz over the approval ----
@@ -381,7 +390,10 @@ contract TestSignedApprovalsUnderwriter is SignedSetup, UnderwriterLimitsSuite {
         else if (tweak == 3) r.invoice.debtor = charlie;
         else if (tweak == 4) r.invoice.principalToken = charlie;
         else if (tweak == 5) data = abi.encodePacked(data, uint8(1)); // trailing byte: still decodes
-        if (useTwice) address(credit).call(abi.encodeCall(credit.underwrite, (r, data)));
+        if (useTwice) {
+            (bool used,) = address(credit).call(abi.encodeCall(credit.underwrite, (r, data)));
+            used; // either outcome is a state to compare in
+        }
         vm.warp(block.timestamp + bound(warpBy, 0, 2 days));
         _assertPreviewIsUnderwrite(r, data);
     }

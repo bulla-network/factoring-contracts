@@ -2,8 +2,7 @@
 pragma solidity ^0.8.20;
 
 import "forge-std/Test.sol";
-import {UnderwriterLimits} from "contracts/underwriters/UnderwriterLimits.sol";
-import {RulesUnderwriter} from "contracts/underwriters/RulesUnderwriter.sol";
+import {UnderwriterModuleBase} from "contracts/underwriters/UnderwriterModuleBase.sol";
 import {SignedApprovalsUnderwriter} from "contracts/underwriters/SignedApprovalsUnderwriter.sol";
 import {IUnderwriterModule} from "contracts/interfaces/IUnderwriterModule.sol";
 import {IInvoiceProviderAdapterV3} from "contracts/interfaces/IInvoiceProviderAdapterV3.sol";
@@ -15,11 +14,11 @@ import {
     UnderwriterMockCreditModule
 } from "./mocks/UnderwriterMocks.sol";
 
-/// @notice Shared setup of the tests of the modules built on `UnderwriterLimits`, against the
-///         mocks of the invoice module and its pool. A module's setup says how it is deployed,
-///         what valid `underwriterData` is for a request, and what terms it gives with its limits off.
-abstract contract UnderwriterLimitsTestBase is Test {
-    UnderwriterLimits internal lim;
+/// @notice Shared setup of the tests of `UnderwriterModuleBase` and of the module built on it,
+///         against mocks of the invoice module and its pool. A setup says how the module is
+///         deployed, what valid `underwriterData` is, and what terms it gives.
+abstract contract UnderwriterModuleBaseTestBase is Test {
+    UnderwriterModuleBase internal lim;
     UnderwriterMockSettings internal settings;
     UnderwriterMockPoolCore internal pool;
     UnderwriterMockPermissions internal permissions;
@@ -33,7 +32,7 @@ abstract contract UnderwriterLimitsTestBase is Test {
     address internal dave = makeAddr("dave"); // allowed receiver
     address internal asset = makeAddr("asset");
 
-    /// @dev The advance rate and spread the module gives with its limits off.
+    /// @dev The upfront the module gives as deployed, and the spread a signed approval carries.
     uint16 internal constant ADVANCE = 8000;
     uint16 internal constant SPREAD = 300;
     uint256 internal constant INVOICE_AMOUNT = 100_000;
@@ -57,12 +56,18 @@ abstract contract UnderwriterLimitsTestBase is Test {
     // What each module's setup provides
     // ------------------------------------------------------------------
 
-    function _deploy() internal virtual returns (UnderwriterLimits);
+    function _deploy() internal virtual returns (UnderwriterModuleBase);
+
+    /// @dev `maxUpfrontBps` as deployed.
+    function _deployedMaxUpfront() internal view virtual returns (uint16);
+
+    /// @dev The upfront the module returns when `maxUpfrontBps` is `cap`.
+    function _expectedUpfront(uint16 cap) internal view virtual returns (uint16);
 
     /// @dev Valid `underwriterData` for `request`, used once.
     function _data(IUnderwriterModule.Request memory request) internal virtual returns (bytes memory);
 
-    /// @dev The spread the module returns when the spread floor is `floor`.
+    /// @dev The spread the module returns when the factorer's spread is `floor`.
     function _expectedSpread(uint16 floor) internal view virtual returns (uint16);
 
     // ------------------------------------------------------------------
@@ -114,7 +119,7 @@ abstract contract UnderwriterLimitsTestBase is Test {
         (bool allowed, IUnderwriterModule.Terms memory p, bytes memory refusal) = lim.previewUnderwrite(r, data);
         assertFalse(allowed, "preview refuses");
         assertEq(refusal, err, "refusal");
-        assertEq(p.upfrontBps, 0, "no terms on a refusal");
+        assertEq(keccak256(abi.encode(p)), keccak256(abi.encode(IUnderwriterModule.Terms(0, 0, 0))), "no terms on a refusal");
         vm.expectRevert(err);
         credit.underwrite(r, data);
     }
@@ -136,13 +141,18 @@ abstract contract UnderwriterLimitsTestBase is Test {
     }
 }
 
-/// @notice Deploys a `RulesUnderwriter`: advance ADVANCE, default spread SPREAD, the mock permissions.
-abstract contract RulesSetup is UnderwriterLimitsTestBase {
-    RulesUnderwriter internal rules;
+/// @notice Deploys an `UnderwriterModuleBase` with the mock permissions and an upfront of ADVANCE.
+abstract contract BaseSetup is UnderwriterModuleBaseTestBase {
+    function _deploy() internal virtual override returns (UnderwriterModuleBase) {
+        return new UnderwriterModuleBase(address(credit), address(permissions), ADVANCE);
+    }
 
-    function _deploy() internal virtual override returns (UnderwriterLimits) {
-        rules = new RulesUnderwriter(address(credit), address(permissions), ADVANCE, SPREAD);
-        return rules;
+    function _deployedMaxUpfront() internal view virtual override returns (uint16) {
+        return ADVANCE;
+    }
+
+    function _expectedUpfront(uint16 cap) internal view virtual override returns (uint16) {
+        return cap;
     }
 
     function _data(IUnderwriterModule.Request memory) internal virtual override returns (bytes memory) {
@@ -154,18 +164,26 @@ abstract contract RulesSetup is UnderwriterLimitsTestBase {
     }
 }
 
-/// @notice Deploys a `SignedApprovalsUnderwriter` with the mock permissions and an EOA signer, no
-///         default spread. A valid approval gives ADVANCE and SPREAD.
-abstract contract SignedSetup is UnderwriterLimitsTestBase {
+/// @notice Deploys a `SignedApprovalsUnderwriter` with the mock permissions, an EOA signer and an
+///         upfront cap of 100%. A valid approval gives ADVANCE and SPREAD.
+abstract contract SignedSetup is UnderwriterModuleBaseTestBase {
     SignedApprovalsUnderwriter internal signed;
     uint256 internal signerPk = 0xA11CE;
     address internal signerAddr;
     uint256 internal nonceCounter;
 
-    function _deploy() internal virtual override returns (UnderwriterLimits) {
+    function _deploy() internal virtual override returns (UnderwriterModuleBase) {
         signerAddr = vm.addr(signerPk);
-        signed = new SignedApprovalsUnderwriter(address(credit), address(permissions), signerAddr);
+        signed = new SignedApprovalsUnderwriter(address(credit), address(permissions), 10_000, signerAddr);
         return signed;
+    }
+
+    function _deployedMaxUpfront() internal view virtual override returns (uint16) {
+        return 10_000;
+    }
+
+    function _expectedUpfront(uint16 cap) internal view virtual override returns (uint16) {
+        return cap < ADVANCE ? cap : ADVANCE;
     }
 
     function _approvalFor(IUnderwriterModule.Request memory r)
