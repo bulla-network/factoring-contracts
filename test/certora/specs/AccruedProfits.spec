@@ -9,10 +9,13 @@ import "Common.spec";
 
 definition RAY() returns mathint = 10^27;
 
-/// INV-3, base case: what one invoice has accrued is its own aggregate over RAY, rounded down.
+/// INV-3, base case: what one invoice has accrued is its own aggregate over RAY, rounded down,
+/// and the call does not revert within the bounds.
 rule INV3_oneInvoice(uint256 rate, uint256 elapsed) {
     require rate < 2^176 && elapsed < 2^40;
-    assert to_mathint(accruedInterest(rate, elapsed)) == rate * elapsed / RAY();
+    uint256 accrued = accruedInterest@withrevert(rate, elapsed);
+    assert !lastReverted, "no revert within the bounds";
+    assert to_mathint(accrued) == rate * elapsed / RAY();
 }
 
 /// INV-3, induction step: if the bound holds for n invoices with aggregate `x` and sum of

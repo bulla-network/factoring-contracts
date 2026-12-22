@@ -3,8 +3,8 @@
 #
 # - Halmos (`make halmos`, foundry profile `halmos`): test/halmos/, on --via-ir bytecode. The properties that hold
 #   whatever a division returns, and the comparison of FeeCalculations with its V2.2 copy.
-# - Certora Prover (`make certora`): test/certora/specs/, on the same compiled library. The properties that rest on
-#   the value of a division. The open-source Prover runs on the runner; nothing is sent to Certora's cloud and no
+# - Certora Prover (`make certora`): test/certora/specs/, on the library compiled with the production settings
+#   (Halmos compiles with its own profile). The properties that rest on the value of a division. The open-source Prover runs on the runner; nothing is sent to Certora's cloud and no
 #   key is needed.
 #
 # Not run on pull requests: the proofs take several minutes. Pull requests run the fuzz and unit tests only
@@ -121,7 +121,6 @@ jobs:
                   # With $CERTORA/emv.jar present the proofs run here, not in Certora's cloud
                   echo "CERTORA=$tools/prover" >> "$GITHUB_ENV"
                   echo "$tools/bin" >> "$GITHUB_PATH"
-                  echo "$tools/prover" >> "$GITHUB_PATH"
 
             - name: Run the Certora proofs
               timeout-minutes: 40

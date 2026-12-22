@@ -26,6 +26,17 @@ rule WTF6_noMinimumNoLimit(uint256 j, uint256 d) {
     assert juniorMinimumMet(j, d, 0);
 }
 
+/// WTF-6: the ratio `SubordinationBreached` reports is the Junior capital in bps of the drawn
+/// capital, rounded down, and the largest figure when nothing is drawn. It is below the minimum
+/// exactly when the minimum fails.
+rule WTF6_ratioIsExact(uint256 j, uint256 d, uint256 m) {
+    require j < AMOUNT() && d < AMOUNT() && m < BPS_ARGUMENT();
+    uint256 ratio = juniorRatioBps(j, d);
+    assert d == 0 => ratio == max_uint256, "the largest figure when nothing is drawn";
+    assert d > 0 => ratio * d <= j * BPS() && (ratio + 1) * d > j * BPS(), "rounded down";
+    assert d > 0 => (ratio >= m <=> juniorMinimumMet(j, d, m)), "below the minimum exactly when the minimum fails";
+}
+
 /// WTF-7: juniorReleasable is exactly the most Junior capital that can leave.
 rule WTF7_releasableIsExact(uint256 j, uint256 d, uint256 m) {
     require j < AMOUNT() && d < AMOUNT() && m < BPS_ARGUMENT();
