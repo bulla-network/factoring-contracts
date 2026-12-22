@@ -30,9 +30,9 @@ contract PoolCapitalTest is PoolTestSetup {
         _repay(600e6, 600e6, 0);
         Vm.Log[] memory logs = vm.getRecordedLogs();
 
-        assertEq(_emitted(logs, IPoolCore.LossRealized.selector), 0);
-        assertEq(_emitted(logs, IPoolCore.TrancheCapitalChanged.selector), 0);
-        assertEq(_emitted(logs, IPoolCore.CapitalReturned.selector), 1);
+        assertEq(_emittedByCore(logs, IPoolCore.LossRealized.selector), 0);
+        assertEq(_emittedByCore(logs, IPoolCore.TrancheCapitalChanged.selector), 0);
+        assertEq(_emittedByCore(logs, IPoolCore.CapitalReturned.selector), 1);
         assertEq(core.trancheCapital(Tranche.JUNIOR), 1_000e6);
         assertEq(core.unrecoveredLoss(Tranche.JUNIOR), 0);
     }
@@ -141,12 +141,5 @@ contract PoolCapitalTest is PoolTestSetup {
         second.setAccruedProfits(200);
 
         assertEq(core.trancheAccruedProfits(Tranche.JUNIOR), 300);
-    }
-
-    /// @dev How many of `logs` PoolCore emitted with `topic0`.
-    function _emitted(Vm.Log[] memory logs, bytes32 topic0) internal view returns (uint256 n) {
-        for (uint256 i; i < logs.length; ++i) {
-            if (logs[i].emitter == address(core) && logs[i].topics[0] == topic0) ++n;
-        }
     }
 }

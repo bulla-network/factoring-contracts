@@ -6,6 +6,7 @@ import {ITrancheVault} from "contracts/interfaces/ITrancheVault.sol";
 import {Tranche} from "contracts/interfaces/V3Types.sol";
 import {PoolCoreBase} from "contracts/pool/PoolCoreBase.sol";
 import {PoolTestSetup} from "./PoolTestSetup.sol";
+import {PoolMockCreditModule} from "./mocks/PoolMockCreditModule.sol";
 import {PoolMockDemandBook} from "./mocks/PoolMockDemandBook.sol";
 import {PoolMockRewardHook} from "./mocks/PoolMockRewardHook.sol";
 
@@ -128,7 +129,7 @@ contract PoolCoverTest is PoolTestSetup {
     function test_bookCover_refusesADrawDuringTheMintOfCoverShares() public {
         _deposit(alice, 1_000e6);
         _queueCover(Tranche.JUNIOR, 100e6);
-        hook.drawOn(module, address(0), bob);
+        hook.callOn(address(module), abi.encodeCall(PoolMockCreditModule.draw, (1)), address(0), bob);
 
         vm.prank(bob);
         vm.expectRevert(PoolCoreBase.ReentrancyGuardReentrantCall.selector);
@@ -140,7 +141,7 @@ contract PoolCoverTest is PoolTestSetup {
         queue.setFailSettlement(true);
         _request(alice, 400e6);
         queue.setFailSettlement(false);
-        hook.drawOn(module, alice, address(0));
+        hook.callOn(address(module), abi.encodeCall(PoolMockCreditModule.draw, (1)), alice, address(0));
 
         vm.expectRevert(PoolCoreBase.ReentrancyGuardReentrantCall.selector);
         core.processRedemptions(1);

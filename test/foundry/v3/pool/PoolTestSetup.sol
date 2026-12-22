@@ -2,6 +2,7 @@
 pragma solidity ^0.8.20;
 
 import {Test} from "forge-std/Test.sol";
+import {Vm} from "forge-std/Vm.sol";
 import {Clones} from "@openzeppelin/contracts/proxy/Clones.sol";
 import {MockUSDC} from "contracts/mocks/MockUSDC.sol";
 import {IPoolCore} from "contracts/interfaces/IPoolCore.sol";
@@ -182,6 +183,13 @@ abstract contract PoolTestSetup is Test {
         uint256 bal = usdc.balanceOf(address(module));
         if (bal < need) usdc.mint(address(module), need - bal);
         module.repay(drawnClosed, principalReturned, interest);
+    }
+
+    /// @dev How many of `logs` (from `vm.getRecordedLogs()`) PoolCore emitted with `topic0`.
+    function _emittedByCore(Vm.Log[] memory logs, bytes32 topic0) internal view returns (uint256 n) {
+        for (uint256 i; i < logs.length; ++i) {
+            if (logs[i].emitter == address(core) && logs[i].topics[0] == topic0) ++n;
+        }
     }
 
     /// @dev `cash + idle + D - S - J - C` (invariant SOL-1, SOL-2).
