@@ -644,6 +644,63 @@ contract TestWaterfallMath is Test {
     }
 
     // ------------------------------------------------------------------
+    // Fixed figures
+    // ------------------------------------------------------------------
+
+    /// Three quarters of Senior switch to Junior: Senior 800, Junior 200, k 2_000, 500 accrued.
+    function test_switchToJunior_fixedFigures() public pure {
+        WaterfallMath.SwitchResult memory r =
+            WaterfallMath.switchTranche(_switchRaw(true, 600, 800, 200, 800, 200, 500, 2_000, 20));
+        assertEq(r.capitalMoved, 600);
+        // Junior's accrued part: 500 - 400 * 0.8 = 180 before, 500 - 100 * 0.8 = 420 after
+        assertEq(r.accruedMoved, 240);
+        // Junior's deposit price is (200 + 180 + 20) / 200: 840 of value buys 840 * 200 / 400 = 420 shares
+        assertEq(r.sharesMinted, 420);
+        assertTrue(r.priced);
+    }
+
+    /// A quarter of Junior switches to Senior: Senior 800, Junior 200, k 2_000, 500 accrued.
+    function test_switchToSenior_fixedFigures() public pure {
+        WaterfallMath.SwitchResult memory r =
+            WaterfallMath.switchTranche(_switchRaw(false, 50, 200, 800, 800, 200, 500, 2_000, 0));
+        assertEq(r.capitalMoved, 50);
+        // Senior's accrued part: 400 * 0.8 = 320 before, 425 * 0.8 = 340 after
+        assertEq(r.accruedMoved, 20);
+        // Senior's deposit price is (800 + 320) / 800: 70 of value buys 70 * 800 / 1_120 = 50 shares
+        assertEq(r.sharesMinted, 50);
+        assertTrue(r.priced);
+    }
+
+    /// More shares than the source tranche has: the whole tranche moves, and no more.
+    function test_switch_ofMoreSharesThanTheSupply() public pure {
+        WaterfallMath.SwitchResult memory r =
+            WaterfallMath.switchTranche(_switchRaw(false, 300, 200, 800, 800, 200, 0, 2_000, 0));
+        assertEq(r.capitalMoved, 200);
+        assertEq(r.sharesMinted, 200);
+    }
+
+    function test_valueForShares_ofATrancheWithoutShares() public pure {
+        (uint256 value, bool priced) = WaterfallMath.valueForShares(7, 0, 50);
+        assertEq(value, 7);
+        assertTrue(priced);
+    }
+
+    function test_valueForShares_ofATrancheWithoutValue() public pure {
+        (uint256 value, bool priced) = WaterfallMath.valueForShares(7, 10, 0);
+        assertEq(value, 0);
+        assertFalse(priced);
+    }
+
+    /// The pool's clock starts at `creation`: time before it does not count. PoolCore never passes such a
+    /// time, the function is total all the same.
+    function test_fade_ofTimesBeforeCreation() public pure {
+        // fixed at 0, read at 115, created at 100, half-life 10: 15 seconds count, 1_000 * 15 / 20 / 2
+        assertEq(WaterfallMath.fadeExpectedRecovery(1_000, 0, 115, 100, 10), 375);
+        // read at 50, before creation: nothing counts
+        assertEq(WaterfallMath.fadeExpectedRecovery(1_000, 0, 50, 100, 10), 1_000);
+    }
+
+    // ------------------------------------------------------------------
     // Helpers
     // ------------------------------------------------------------------
 
