@@ -115,7 +115,7 @@ contract PoolCoverTest is PoolTestSetup {
     // The one call into PoolCore a fill allows is a draw, and the fill goes on after it.
     function test_fill_allowsADrawAndGoesOn() public {
         _deposit(alice, 1_000e6);
-        mockBook.queueDraw(module, 300e6);
+        mockBook.callOnFill(address(module), abi.encodeCall(PoolMockCreditModule.draw, (300e6)));
         _queueCover(Tranche.JUNIOR, 100e6);
 
         vm.prank(bob);
@@ -124,6 +124,17 @@ contract PoolCoverTest is PoolTestSetup {
         assertEq(core.drawnCapital(), 300e6);
         assertEq(usdc.balanceOf(address(module)), 300e6);
         assertEq(coverShares, 100e6);
+    }
+
+    function test_fill_refusesTheSettlementOfARequest() public {
+        _deposit(alice, 1_000e6);
+        queue.setFailSettlement(true);
+        uint256 id = _request(alice, 100e6);
+        queue.setFailSettlement(false);
+        mockBook.callOnFill(address(queue), abi.encodeCall(queue.callSettleRequest, (id, alice, 100e6)));
+
+        vm.expectRevert(PoolCoreBase.ReentrancyGuardReentrantCall.selector);
+        core.processDemands(1);
     }
 
     function test_bookCover_refusesADrawDuringTheMintOfCoverShares() public {

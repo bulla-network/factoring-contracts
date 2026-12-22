@@ -27,6 +27,16 @@ contract PoolMockQueue is IRedemptionQueue {
         vault = vault_;
     }
 
+    /// @dev Makes a queued request one of `tranche`, as the queue would hold it for that tranche.
+    function setTranche(uint256 requestId, Tranche tranche) external {
+        _requests[requestId].tranche = tranche;
+    }
+
+    /// @dev Calls `settleRequest` on its own, not from a settlement pass PoolCore started.
+    function callSettleRequest(uint256 requestId, address owner, uint256 shares) external {
+        IPoolCore(poolCore).settleRequest(requestId, Tranche.JUNIOR, owner, shares);
+    }
+
     function setFailSettlement(bool f) external {
         failSettlement = f;
     }
