@@ -1,7 +1,21 @@
-# Nightly mutation testing of the V3 contracts (docs/v3/mutation-testing.md).
-# Each night runs one window of MAX mutants out of all targets; the window moves with the date, so the
-# whole target list is covered every ceil(total / MAX) nights. Surviving mutants do not fail the job;
-# a tooling error (exit code 2: unmutated tests fail, slither cannot parse a target, ...) does.
+# Nightly mutation testing of the V3 contracts (the tool: test/mutation/mutate.py). Never on pushes or
+# pull requests.
+#
+# Which mutants a night runs: all mutants of all targets are put in a fixed order (by a hash of each
+# mutant); a run takes MAX of them starting at SEED x MAX, wrapping around. The nightly seed is the
+# number of days since 1970-01-01, so consecutive nights take consecutive windows and every mutant runs
+# once every ceil(total / MAX) nights: with 8,992 mutants and MAX=1500, every 6 nights. A change to a
+# contract changes the ids of that file's mutants, so the windows shift: coverage is statistical.
+#
+# Sizing: measured on a 16-core machine, a mutant takes 8 s per worker on average over all targets
+# (4 s for the pool and credit files, 17 s for NoticeFifoQueue, invalid mutants about 0.4 s). Assuming a
+# GitHub runner is twice as slow per core and has 2 cores, 1,500 mutants take about 3.5 h. Each run's
+# summary.json gives the measured seconds_per_mutant_per_worker: raise MAX once a few nights show the
+# margin.
+#
+# The report goes to the job summary and to the mutation-report-<seed> artifact. Surviving mutants do
+# not fail the job; a tooling error (exit code 2: unmutated tests fail, slither cannot parse a target,
+# ...) does.
 name: Mutation testing
 
 on:
@@ -34,7 +48,7 @@ jobs:
         name: 'Mutation testing'
         runs-on: ubuntu-latest
         # GitHub stops a job at 6 h. The script stops starting mutants after BUDGET (300 min); the
-        # nightly sample is sized to finish well before that (see the doc).
+        # nightly sample is sized to finish well before that (see the header).
         timeout-minutes: 330
         env:
             MAX: ${{ github.event.inputs.max || '1500' }}

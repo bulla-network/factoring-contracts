@@ -1,5 +1,5 @@
 {
-    "_comment": "Mutation targets for `make mutation`. Each file lists the V3 test directories that exercise it; only those run for its mutants. Priority 1 runs before 2 and 3 when PRIORITY limits the set.",
+    "_comment": "Mutation targets for `make mutation`. Only the files listed here are mutated: a new V3 contract that holds logic needs an entry. Each file lists the V3 test directories that exercise it; only those run for its mutants. Priority 1 runs before 2 and 3 when PRIORITY limits the set.",
     "targets": [
         { "file": "contracts/pool/PoolCapital.sol", "priority": 1, "tests": ["test/foundry/v3/pool"] },
         { "file": "contracts/pool/PoolSettlement.sol", "priority": 1, "tests": ["test/foundry/v3/pool"] },

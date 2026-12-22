@@ -1,10 +1,28 @@
 """Mutation testing of the V3 contracts (`make mutation`).
 
+Line coverage says a line ran; it does not say a test would notice if the line were wrong. Mutation
+testing changes the code one small edit at a time (a `+` becomes `-`, a `require` is commented out, a
+function body becomes `revert()`) and runs the tests: a mutant the tests still pass on (a survivor)
+marks a behaviour no assertion checks.
+
 Mutants come from slither-mutate's mutation operators (run as a library: generation only). This script
 then applies each sampled mutant to a scratch copy of the repo (never to the working tree), runs only the
 test directories that exercise the mutated file (`test/mutation/targets.json`), and writes a report.
+slither-mutate's own runner is not used: it edits the sources in place, recompiles the whole project per
+mutant and cannot sample. Gambit (Certora) was the other candidate: its source is not reachable from our
+build machines and it needs a Rust build in CI, while slither installs from PyPI.
 
-Run through `make mutation` (it starts this script with uv and a pinned slither-analyzer). Options:
+Adding a contract: only the files listed in `test/mutation/targets.json` are mutated. A new V3 contract
+that holds logic needs an entry there (the file, a priority, the test directories that exercise it).
+Every report lists the contracts that have no entry.
+
+Run through `make mutation` (it starts this script with uv and a pinned slither-analyzer; needs `forge`,
+`uv` and `node_modules`). The options are make variables:
+
+  make mutation FILES=contracts/libraries/WaterfallMath.sol     one file, all its mutants
+  make mutation PRIORITY=1 MAX=200 SEED=0 JOBS=8                 200 mutants of the priority 1 files
+  make mutation MUTATION_ARGS=--list                             generate and list only
+  make mutation PRIORITY=2 JOBS=8 MUTATION_ARGS=--resume         continue an interrupted run
 
   --files     comma list of target paths, or empty for every target in targets.json
   --priority  only targets with priority <= this (1, 2 or 3; default 3)
@@ -13,11 +31,21 @@ Run through `make mutation` (it starts this script with uv and a pinned slither-
               each mutant), and the run takes `max` of them starting at seed * max, wrapping around.
               Consecutive seeds therefore cover consecutive windows, and every mutant is run once every
               ceil(total / max) seeds.
-  --jobs      parallel workers, each with its own scratch copy (default: cpu count / 4, at least 1)
+  --jobs      parallel workers, each with its own scratch copy (about one per two cores)
   --budget-minutes  stop starting new mutants after this many minutes (0 = no limit)
   --timeout   seconds one mutant's test run may take before it counts as killed (timeout)
   --out       output directory (default .mutation, ignored by git)
   --resume    keep the results already in <out>/results.jsonl and skip the mutants they cover
+
+Output, in <out>: `report.md` (per file the mutants generated, sampled, run, killed, survived, timed out
+and invalid, then every survivor as a diff), `results.jsonl` (one line per mutant), `summary.json` (the
+totals and the measured seconds per mutant), `mutants.json` (every generated mutant). A timeout counts as
+killed. An invalid mutant does not compile; slither emits many, they cost almost nothing and are left out
+of the score.
+
+Reading a survivor, it is one of three things: an equivalent mutant (it cannot change behaviour: ignore
+it), a path the pool cannot reach yet (Senior tranche paths in a Junior-only pool), or a real gap: write
+the test that kills it.
 
 Exit code: 0 when the run finished (survivors do not fail it), 2 on a tooling error (the unmutated tests
 fail in the scratch copy, slither cannot parse a target, forge is missing, ...).
@@ -73,6 +101,20 @@ def load_targets(files_arg: str, priority: int) -> list[dict]:
             raise ToolingError(f"not in {TARGETS_FILE.name}: {', '.join(unknown)}")
         targets = [t for t in targets if t["file"] in wanted]
     return [t for t in targets if t["priority"] <= priority]
+
+
+def contracts_without_entry() -> list[str]:
+    """The contracts `make mutation` never mutates: every source under contracts/ that is neither an
+    interface nor a mock and has no entry in targets.json. The report lists them, so a contract added
+    without an entry shows up there."""
+    listed = {t["file"] for t in json.loads(TARGETS_FILE.read_text())["targets"]}
+    found = []
+    for path in sorted((REPO / "contracts").rglob("*.sol")):
+        rel = path.relative_to(REPO).as_posix()
+        if rel.startswith(("contracts/interfaces/", "contracts/mocks/")) or rel in listed:
+            continue
+        found.append(rel)
+    return found
 
 
 def solc_version() -> str:
@@ -322,9 +364,13 @@ def main() -> int:
         "%d mutants generated, %d sampled (max %d, seed %d), %d already done, %d to run with %d workers",
         len(all_mutants), len(chosen), args.max, args.seed, len(chosen) - len(todo), len(todo), args.jobs,
     )  # fmt: skip
+    no_entry = contracts_without_entry()
+    log.info("%d contracts have no entry in %s and are never mutated", len(no_entry), TARGETS_FILE.name)
     if args.list:
         for m in chosen:
             print(f"{m['id']} {m['file']}:{m['line']} {m['operator']}")
+        for f in no_entry:
+            print(f"no entry in {TARGETS_FILE.name}: {f}")
         return 0
 
     # 3. Workers: one scratch copy each.
@@ -455,6 +501,17 @@ def write_report(out, targets, generated, chosen, results, args, elapsed, baseli
         )
     if summary["not_run"]:
         head += ["", f"{summary['not_run']} sampled mutants were not run (time budget)."]
+    no_entry = contracts_without_entry()
+    if no_entry:
+        head += [
+            "",
+            f"<details><summary>{len(no_entry)} contracts have no entry in test/mutation/targets.json and "
+            "are never mutated (interfaces and mocks not counted)</summary>",
+            "",
+            *[f"- {f}" for f in no_entry],
+            "",
+            "</details>",
+        ]
     surv = sorted(
         (r for r in results.values() if r["result"] == "survived"), key=lambda r: (r["file"], r["line"])
     )
