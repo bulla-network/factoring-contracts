@@ -10,8 +10,9 @@
         { "file": "contracts/libraries/InvoiceMath.sol", "priority": 2, "tests": ["test/foundry/v3/credit"] },
         { "file": "contracts/NoticeFifoQueue.sol", "priority": 3, "tests": ["test/foundry/v3/queue"] },
         { "file": "contracts/pool/TrancheVault.sol", "priority": 3, "tests": ["test/foundry/v3/pool"] },
-        { "file": "contracts/pool/PoolIdle.sol", "priority": 3, "tests": ["test/foundry/v3/pool"] },
+        { "file": "contracts/pool/PoolIdle.sol", "priority": 3, "tests": ["test/foundry/v3/pool", "test/foundry/v3/idle"] },
         { "file": "contracts/FeeEscrow.sol", "priority": 3, "tests": ["test/foundry/v3/small"] },
-        { "file": "contracts/underwriters/UnderwriterModuleBase.sol", "priority": 3, "tests": ["test/foundry/v3/underwriter"] }
+        { "file": "contracts/underwriters/UnderwriterModuleBase.sol", "priority": 3, "tests": ["test/foundry/v3/underwriter"] },
+        { "file": "contracts/AaveIdleVault.sol", "priority": 3, "tests": ["test/foundry/v3/idle"] }
     ]
 }
