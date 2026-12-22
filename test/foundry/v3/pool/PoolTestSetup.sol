@@ -68,6 +68,16 @@ abstract contract PoolTestSetup is Test {
         return 0;
     }
 
+    /// @dev The pool's demand book: the empty one, unless a test puts a stand-in there.
+    function _demandBook() internal view virtual returns (address) {
+        return address(book);
+    }
+
+    /// @dev The Junior vault's reward hook: none, unless a test puts a stand-in there.
+    function _rewardHook() internal view virtual returns (address) {
+        return address(0);
+    }
+
     function setUp() public virtual {
         usdc = new MockUSDC();
         registry = new PoolMockRegistry(dao, protocolFeeRecipient);
@@ -115,7 +125,7 @@ abstract contract PoolTestSetup is Test {
                 poolCore: address(core),
                 queue: address(queue),
                 tranche: Tranche.JUNIOR,
-                rewardHook: address(0),
+                rewardHook: _rewardHook(),
                 depositPermissions: address(permissions),
                 name: "Junior Pool Share",
                 symbol: "JPS"
@@ -141,7 +151,7 @@ abstract contract PoolTestSetup is Test {
             idleVault: address(idleVault),
             feeEscrow: address(escrow),
             settings: address(settings),
-            demandBook: address(book),
+            demandBook: _demandBook(),
             registry: address(registry),
             creditModule: address(module),
             bounds: _bounds()
