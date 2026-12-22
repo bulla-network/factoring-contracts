@@ -9,7 +9,8 @@ import {PoolTestSetup} from "./PoolTestSetup.sol";
 import {PoolMockDemandBook} from "./mocks/PoolMockDemandBook.sol";
 import {PoolMockRewardHook} from "./mocks/PoolMockRewardHook.sol";
 
-/// @notice `bookCover` and the fills that reach it, against a demand book stand-in.
+/// @notice `bookCover`, the fills that reach it and the calls PoolCore refuses while a cover or a
+///         settlement is booked, against a demand book and a reward hook stand-in.
 contract PoolCoverTest is PoolTestSetup {
     PoolMockDemandBook internal mockBook;
     PoolMockRewardHook internal hook;
@@ -110,14 +111,38 @@ contract PoolCoverTest is PoolTestSetup {
         core.processDemands(1);
     }
 
-    // The fill allows a draw, but not while a cover is being booked.
+    // The one call into PoolCore a fill allows is a draw, and the fill goes on after it.
+    function test_fill_allowsADrawAndGoesOn() public {
+        _deposit(alice, 1_000e6);
+        mockBook.queueDraw(module, 300e6);
+        _queueCover(Tranche.JUNIOR, 100e6);
+
+        vm.prank(bob);
+        (uint256 coverShares,) = core.processDemands(1);
+
+        assertEq(core.drawnCapital(), 300e6);
+        assertEq(usdc.balanceOf(address(module)), 300e6);
+        assertEq(coverShares, 100e6);
+    }
+
     function test_bookCover_refusesADrawDuringTheMintOfCoverShares() public {
         _deposit(alice, 1_000e6);
         _queueCover(Tranche.JUNIOR, 100e6);
-        hook.drawOnMintTo(module, bob);
+        hook.drawOn(module, address(0), bob);
 
         vm.prank(bob);
         vm.expectRevert(PoolCoreBase.ReentrancyGuardReentrantCall.selector);
         core.processDemands(1);
+    }
+
+    function test_settlement_refusesADrawDuringTheShareBurn() public {
+        _deposit(alice, 1_000e6);
+        queue.setFailSettlement(true);
+        _request(alice, 400e6);
+        queue.setFailSettlement(false);
+        hook.drawOn(module, alice, address(0));
+
+        vm.expectRevert(PoolCoreBase.ReentrancyGuardReentrantCall.selector);
+        core.processRedemptions(1);
     }
 }

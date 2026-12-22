@@ -8,6 +8,7 @@ import {IPoolCore} from "contracts/interfaces/IPoolCore.sol";
 import {Tranche} from "contracts/interfaces/V3Types.sol";
 import {PoolTestSetup} from "./PoolTestSetup.sol";
 import {PoolMockCreditModule} from "./mocks/PoolMockCreditModule.sol";
+import {PoolSameTransaction} from "./mocks/PoolSameTransaction.sol";
 
 /// @notice Returns, recoveries, deposits and the capital views of `PoolCapital`: the cases
 ///         `PoolCore.t.sol` leaves out (zero amounts, partial closes, a second loss, two modules).
@@ -103,6 +104,15 @@ contract PoolCapitalTest is PoolTestSetup {
         assertEq(vault.claimableRedeemRequest(id, alice), 400e6);
         assertEq(core.pendingClaims(id), 400e6);
         assertEq(vault.totalSupply(), 1_100e6);
+    }
+
+    function test_deposit_releasesTheLock() public {
+        PoolSameTransaction caller = new PoolSameTransaction();
+        usdc.mint(address(caller), 1_000e6);
+
+        caller.depositThenSettle(vault, core, 1_000e6);
+
+        assertEq(vault.balanceOf(address(caller)), 1_000e6);
     }
 
     // ------------------------------------------------------------------
