@@ -11,6 +11,9 @@
         { "file": "contracts/NoticeFifoQueue.sol", "priority": 3, "tests": ["test/foundry/v3/queue"] },
         { "file": "contracts/pool/TrancheVault.sol", "priority": 3, "tests": ["test/foundry/v3/pool"] },
         { "file": "contracts/pool/PoolIdle.sol", "priority": 3, "tests": ["test/foundry/v3/pool"] },
-        { "file": "contracts/FeeEscrow.sol", "priority": 3, "tests": ["test/foundry/v3/small"] }
+        { "file": "contracts/FeeEscrow.sol", "priority": 3, "tests": ["test/foundry/v3/small"] },
+        { "file": "contracts/underwriters/UnderwriterLimits.sol", "priority": 3, "tests": ["test/foundry/v3/underwriter"] },
+        { "file": "contracts/underwriters/RulesUnderwriter.sol", "priority": 3, "tests": ["test/foundry/v3/underwriter"] },
+        { "file": "contracts/underwriters/SignedApprovalsUnderwriter.sol", "priority": 3, "tests": ["test/foundry/v3/underwriter"] }
     ]
 }
